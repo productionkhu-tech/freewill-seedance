@@ -2,6 +2,8 @@
 
 import { PERSONAL } from './edition';
 
+const ASSET_GONE_RE = /asset\s+asset-[A-Za-z0-9._-]+\s+is\s+not\s+found/i;
+
 // 실사 얼굴 차단 때 쓸 수 있는 길(BytePlus 문서 seedance-portrait-asset-guide, 2026-11-19 — 오류 코드
 // InputImageSensitiveContentDetected.PrivacyInformation · InputVideoSensitiveContentDetected.PrivacyInformation, HTTP 400).
 // 실존 인물만이 아니다 — GPT 이미지로 만든 실사풍 AI 인물도 막혔다(11/23 실측). 가장 쉬운 길(라이브러리 인증)을 먼저 적는다.
@@ -44,7 +46,7 @@ export function translateError(error: string, ctx?: { hasAsset?: boolean }): str
   if (!error) return '알 수 없는 오류가 발생했습니다.';
   // 에셋을 썼는데 '못 받음 · 잘못된 값' 류로 거절되면 흔한 원인을 덧붙인다(정확한 문구는 아직 본 적 없음 — 단정하지 않는다).
   // 좁게: 에셋 · 레퍼런스 주소(…_url) · 리소스를 말하는 오류만 — 비율 · 길이 · 4K 같은 다른 거절에는 붙이지 않는다.
-  const assetHint = ctx?.hasAsset && /asset|_url|resource|not found|NotFound|permission|Forbidden|access denied/i.test(error)
+  const assetHint = ctx?.hasAsset && !ASSET_GONE_RE.test(error) && /asset|_url|resource|not found|NotFound|permission|Forbidden|access denied/i.test(error)
     ? '\n\nBytePlus 에셋(asset://)을 넣었다면: ID 가 맞는지 · 에셋이 Active 인지(처리 중 · 실패 · 거절이면 못 씀) · 지금 프로젝트 코드의 BytePlus 프로젝트에 등록된 것인지 확인해 주세요. 에셋은 등록한 프로젝트의 키로만 써져요.'
     : '';
   return translateErrorBase(error) + assetHint;
@@ -76,31 +78,15 @@ function translateErrorBase(error: string): string {
     return 'Gemini API 키가 거부되었습니다.\n앱은 켤 때 환경변수(NANOBANANA_STUDIO_KEY)를 한 번만 읽고, 자동 업데이트는 이전 프로세스의 환경을 그대로 물려받습니다. 키를 바꾼 적이 있다면 앱이 옛 값을 계속 쓰고 있을 수 있습니다.\n→ 작업 관리자에서 앱을 완전히 종료한 뒤 다시 실행해보세요. 그래도 같으면 키가 만료·삭제된 것입니다.';
   if (error.includes('Input blocked') || error.includes('Prohibited Use'))
     return '프롬프트가 Google 정책 필터에 막혔습니다. (생성 전 단계라 과금은 없습니다.)\n"연장 / 늘려줘 / extend" 처럼 작업을 지시하면 거의 항상 막힙니다 — 이어질 장면을 묘사로 적어주세요.\n장면 묘사인데도 막혔다면 필터가 원본 영상까지 함께 본 경우입니다. 같은 문장이 다른 영상에서는 통과하니, 문장을 조금 바꾸거나 다시 시도해보세요.';
-  if (error.includes('resource download failed')) return '리소스 다운로드 실패: 이미지에 접근할 수 없습니다. 파일을 다시 업로드해주세요.';
+  if (error.includes('resource download failed')) return '리소스 다운로드 실패: BytePlus 가 레퍼런스 파일(이미지 · 영상 · 오디오)을 받아 가지 못했어요. 파일을 다시 넣어 주세요.';
   const face = faceBlock(error);
   if (face) return [face.head, face.next, '다른 방법:', ...face.ways.map((w) => `  · ${w}`)].join('\n');
-  // 저작권(유명 인물 · 캐릭터 · 장면) — PrivacyInformation(아직 인증 안 된 인물)과 다르다. 에셋 인증으로 풀리지 않고, 앱도 자동 인증하지 않는다
-  // (send-request fixPlan 은 PrivacyInformation 만 본다). 문서 error-codes(11/24): Input{Image,Video,Audio}SensitiveContentDetected.PolicyViolation
-  // = "may be related to copyright restrictions".
-  if (/SensitiveContentDetected\.PolicyViolation|copyright restriction/i.test(error)) {
-    // 만들어진 영상의 '소리' 가 걸린 것(OutputAudioSensitiveContentDetected) — 음악 · 노래 · 목소리 이야기다. 얼굴 · 캐릭터 · 배우 본인 인증을 말하면
-    // 엉뚱한 데를 고치게 된다(12/1 사용자 "오디오 오류인데 왜 이렇게 뜨냐" — 예전엔 '결과물' 하나로 묶어 유명 인물 · 영화 장면 문구가 나왔다).
-    if (/OutputAudio|output audio/i.test(error)) {
-      return '만들어진 영상의 소리가 저작권에 걸릴 수 있다고 BytePlus 가 막았어요(PolicyViolation) — 음악 · 노래 · 목소리가 실제 곡이나 유명인 목소리와 비슷하게 나왔다는 뜻이에요.\n'
-        + '  · 프롬프트에서 곡 제목 · 가수 이름 · 가사 · "○○ 스타일 노래" 같은 말을 빼 주세요.\n'
-        + '  · 소리가 필요 없으면 설정의 Generate Audio 를 끄고 다시 만들면 돼요.\n'
-        + '  · 다 만든 결과를 보고 막는 거라 같은 프롬프트로 다시 만들어도 결과가 달라질 수 있어요.';
-    }
-    const which = /InputVideo|input video/i.test(error) ? '레퍼런스 영상' : /InputAudio|input audio/i.test(error) ? '레퍼런스 오디오'
-      : /InputImage|input image/i.test(error) ? '레퍼런스 이미지' : /Output/i.test(error) ? '만들어진 영상' : '레퍼런스';
-    // 받침에 따라 이/가 — '레퍼런스 영상가' · '결과물가' 처럼 나오던 것
-    const last = which.charCodeAt(which.length - 1);
-    const ga = last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 ? '이' : '가';
-    return `저작권 · 유명인 관련으로 막혔어요: ${which}${ga} 저작권(유명 인물 · 유명 캐릭터 · 영화 장면 등)에 걸릴 수 있다고 BytePlus 가 판단했어요(PolicyViolation).\n`
-      + '실사 얼굴 차단(인증 안 된 인물)과 달리 에셋 인증으로 풀리지 않아요 — 다른 소재로 바꿔 주세요. 실제 배우 본인이라면 본인 인증(Real-human) 에셋으로만 쓸 수 있어요.';
-  }
-  if (error.includes('SensitiveContentDetected') || error.includes('SensitiveContent')) return '민감 콘텐츠 감지: 레퍼런스 이미지 또는 프롬프트가 BytePlus 콘텐츠 정책에 의해 거부되었습니다.';
-  if (error.includes('rate limit') || error.includes('429')) return 'API 요청 한도 초과: 잠시 후 다시 시도해주세요.';
+  const sense = senseOf(error);
+  if (sense) return senseText(sense);
+  // 지워진 에셋(보관함 정리 · 구독 만료)을 보냄 — 실측 문구 "… is not valid: The specified asset asset-… is not found"(11/24). 보통은 보내기가 알아서
+  // 다시 등록해 다시 보내 카드에 안 남는다(send-request fixPlan 'gone'). 남았다면 이 PC 에 원본이 없는 칸이다. 예전엔 '잘못된 파라미터' 로 나갔다(12/1).
+  if (ASSET_GONE_RE.test(error)) return '레퍼런스에 넣은 에셋이 BytePlus 보관함에서 지워졌어요(오래 안 써서 자동 정리됐거나 구독 만료).\n원본이 이 PC 에 있으면 재생성(✦)할 때 앱이 다시 등록해서 보내요. 원본이 없으면 그 사진 · 영상을 다시 넣어 주세요.';
+  if (/rate ?limit|RateLimitExceeded|Too ?Many ?Requests|(?<![0-9A-Za-z])429(?![0-9A-Za-z])/i.test(error)) return 'API 요청 한도 초과: 잠시 후 다시 시도해주세요.';
   if (error.includes('No task ID')) return 'Task ID를 받지 못했습니다. API 응답을 확인해주세요.';
   if (error.includes('1080p is not supported for this account')) return '1080p는 현재 계정에서 사용할 수 없습니다. BytePlus 콘솔에서 1080p 권한을 활성화하거나 480p/720p를 사용해주세요.';
   if (error.includes('4k is not supported for this account')) return '4K는 현재 팀의 API 키에서 사용할 수 없습니다. BytePlus 콘솔에서 4K를 활성화하거나 1080p 이하를 사용해주세요.';
@@ -139,4 +125,51 @@ function translateErrorBase(error: string): string {
   if (error.includes('timeout') || error.includes('ETIMEDOUT')) return '요청 시간 초과: 네트워크 연결을 확인해주세요.';
   if (error.includes('Failed to fetch') || error.includes('NetworkError')) return '네트워크 오류: 인터넷 연결을 확인해주세요.';
   return error;
+}
+
+// ── BytePlus 콘텐츠 검사 거절(문서 error-codes, 12/1 다시 읽음) — 코드 이름이 '어디가 · 왜' 를 다 말한다 ──
+//   Input{Text,Image,Video,Audio}SensitiveContentDetected  = 넣은 것(프롬프트 · 레퍼런스)이 걸림
+//   Output{Text,Image,Video,Audio}SensitiveContentDetected = 다 만든 결과가 걸림
+//   꼬리 .PolicyViolation = 저작권 / .PrivacyInformation = 실사 얼굴(입력 이미지 · 영상만 — 위 faceBlock) / 꼬리 없음 = 그 밖의 민감한 내용
+//   앞이 없는 SensitiveContentDetected = 프롬프트 글
+// 예전엔 하나로 묶어 결과 쪽 · 글 쪽 · 소리까지 '레퍼런스 이미지 또는 프롬프트' 나 얼굴 · 배우 인증 문구로 나갔다(12/1 사용자 "오디오 오류인데
+// 왜 이렇게 뜨냐 · 다른 오류들도 저렇게 뜨는 거 아니지"). 코드가 빠지고 영어 문장만 와도 같은 뜻으로 읽는다.
+type Sense = { side: 'in' | 'out'; kind: 'Text' | 'Image' | 'Video' | 'Audio' | 'Any'; why: 'copyright' | 'sensitive' };
+function senseOf(error: string): Sense | null {
+  const copyright = /\.PolicyViolation|copyright restriction/i.test(error);
+  const m = /(Input|Output)(Text|Image|Video|Audio)SensitiveContentDetected/.exec(error);
+  if (m) return { side: m[1] === 'Input' ? 'in' : 'out', kind: m[2] as Sense['kind'], why: copyright ? 'copyright' : 'sensitive' };
+  if (!copyright && !/SensitiveContent|sensitive information/i.test(error)) return null;
+  const w = /\b(input|output|generated) (text|image|video|audio)\b/i.exec(error);
+  if (w) {
+    const k = w[2].toLowerCase();
+    return { side: w[1].toLowerCase() === 'input' ? 'in' : 'out', kind: (k[0].toUpperCase() + k.slice(1)) as Sense['kind'], why: copyright ? 'copyright' : 'sensitive' };
+  }
+  return { side: 'in', kind: /SensitiveContentDetected/.test(error) && !copyright ? 'Text' : 'Any', why: copyright ? 'copyright' : 'sensitive' };
+}
+// 받침에 따라 이/가 — 마지막 한글 글자로 본다('프롬프트(글)' → 글 → 이). '레퍼런스 영상가' · '결과물가' 처럼 나오던 것.
+const iga = (w: string) => { const h = [...w].reverse().find((ch) => ch >= '가' && ch <= '힣'); return h && (h.charCodeAt(0) - 0xac00) % 28 ? '이' : '가'; };
+function senseText(s: Sense): string {
+  const what = s.side === 'in'
+    ? { Text: '프롬프트(글)', Image: '레퍼런스 이미지', Video: '레퍼런스 영상', Audio: '레퍼런스 오디오', Any: '넣은 내용' }[s.kind]
+    : { Text: '만들어진 글', Image: '만들어진 이미지', Video: '만들어진 영상', Audio: '만들어진 영상의 소리', Any: '만들어진 결과' }[s.kind];
+  const again = '다 만든 결과를 보고 막는 거라 같은 요청도 다시 만들면 달라질 수 있어요.';
+  // 소리 — 음악 · 노래 · 목소리 이야기다. 얼굴 · 캐릭터 · 배우 본인 인증을 말하면 엉뚱한 데를 고치게 된다.
+  if (s.side === 'out' && s.kind === 'Audio') {
+    return [s.why === 'copyright'
+      ? '만들어진 영상의 소리가 저작권에 걸릴 수 있다고 BytePlus 가 막았어요(PolicyViolation) — 음악 · 노래 · 목소리가 실제 곡이나 유명인 목소리와 비슷하게 나왔다는 뜻이에요.'
+      : '만들어진 영상의 소리에 민감한 내용이 있다고 BytePlus 가 막았어요(콘텐츠 정책).',
+    s.why === 'copyright' ? '  · 프롬프트에서 곡 제목 · 가수 이름 · 가사 · "○○ 스타일 노래" 같은 말을 빼 주세요.' : '  · 프롬프트의 대사 · 소리에 관한 표현을 바꿔 주세요.',
+    '  · 소리가 필요 없으면 설정의 Generate Audio 를 끄고 다시 만들면 돼요.',
+    `  · ${again}`].join('\n');
+  }
+  if (s.why === 'copyright') {
+    const head = `저작권 · 유명인 관련으로 막혔어요: ${what}${iga(what)} 저작권(유명 인물 · 유명 캐릭터 · 영화 장면 등)에 걸릴 수 있다고 BytePlus 가 판단했어요(PolicyViolation).`;
+    if (s.side === 'out') return `${head}\n프롬프트나 레퍼런스에서 유명 작품 · 캐릭터 · 인물을 떠올리게 하는 부분을 바꿔 다시 만들어 주세요. ${again}`;
+    if (s.kind === 'Text') return `${head}\n프롬프트에서 작품 · 캐릭터 · 유명인 이름을 빼거나 바꿔 주세요.`;
+    if (s.kind === 'Audio') return `${head}\n다른 소리로 바꿔 주세요 — 실제 곡이나 유명인 목소리는 에셋 인증으로도 풀리지 않아요.`;
+    return `${head}\n실사 얼굴 차단(인증 안 된 인물)과 달리 에셋 인증으로 풀리지 않아요 — 다른 소재로 바꿔 주세요. 실제 배우 본인이라면 본인 인증(Real-human) 에셋으로만 쓸 수 있어요.`;
+  }
+  if (s.side === 'out') return `민감 콘텐츠 감지: ${what}${iga(what)} BytePlus 콘텐츠 정책에 걸려 막혔어요.\n프롬프트나 레퍼런스를 바꿔 다시 만들어 주세요. ${again}`;
+  return `민감 콘텐츠 감지: ${what}${iga(what)} BytePlus 콘텐츠 정책에 걸려 막혔어요 — 바꿔서 다시 보내 주세요.`;
 }
