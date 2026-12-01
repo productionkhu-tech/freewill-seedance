@@ -83,9 +83,20 @@ function translateErrorBase(error: string): string {
   // (send-request fixPlan 은 PrivacyInformation 만 본다). 문서 error-codes(11/24): Input{Image,Video,Audio}SensitiveContentDetected.PolicyViolation
   // = "may be related to copyright restrictions".
   if (/SensitiveContentDetected\.PolicyViolation|copyright restriction/i.test(error)) {
+    // 만들어진 영상의 '소리' 가 걸린 것(OutputAudioSensitiveContentDetected) — 음악 · 노래 · 목소리 이야기다. 얼굴 · 캐릭터 · 배우 본인 인증을 말하면
+    // 엉뚱한 데를 고치게 된다(12/1 사용자 "오디오 오류인데 왜 이렇게 뜨냐" — 예전엔 '결과물' 하나로 묶어 유명 인물 · 영화 장면 문구가 나왔다).
+    if (/OutputAudio|output audio/i.test(error)) {
+      return '만들어진 영상의 소리가 저작권에 걸릴 수 있다고 BytePlus 가 막았어요(PolicyViolation) — 음악 · 노래 · 목소리가 실제 곡이나 유명인 목소리와 비슷하게 나왔다는 뜻이에요.\n'
+        + '  · 프롬프트에서 곡 제목 · 가수 이름 · 가사 · "○○ 스타일 노래" 같은 말을 빼 주세요.\n'
+        + '  · 소리가 필요 없으면 설정의 Generate Audio 를 끄고 다시 만들면 돼요.\n'
+        + '  · 다 만든 결과를 보고 막는 거라 같은 프롬프트로 다시 만들어도 결과가 달라질 수 있어요.';
+    }
     const which = /InputVideo|input video/i.test(error) ? '레퍼런스 영상' : /InputAudio|input audio/i.test(error) ? '레퍼런스 오디오'
-      : /InputImage|input image/i.test(error) ? '레퍼런스 이미지' : /Output/i.test(error) ? '만들어진 결과물' : '레퍼런스';
-    return `저작권 · 유명인 관련으로 막혔어요: ${which}가 저작권(유명 인물 · 유명 캐릭터 · 영화 장면 등)에 걸릴 수 있다고 BytePlus 가 판단했어요(PolicyViolation).\n`
+      : /InputImage|input image/i.test(error) ? '레퍼런스 이미지' : /Output/i.test(error) ? '만들어진 영상' : '레퍼런스';
+    // 받침에 따라 이/가 — '레퍼런스 영상가' · '결과물가' 처럼 나오던 것
+    const last = which.charCodeAt(which.length - 1);
+    const ga = last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 ? '이' : '가';
+    return `저작권 · 유명인 관련으로 막혔어요: ${which}${ga} 저작권(유명 인물 · 유명 캐릭터 · 영화 장면 등)에 걸릴 수 있다고 BytePlus 가 판단했어요(PolicyViolation).\n`
       + '실사 얼굴 차단(인증 안 된 인물)과 달리 에셋 인증으로 풀리지 않아요 — 다른 소재로 바꿔 주세요. 실제 배우 본인이라면 본인 인증(Real-human) 에셋으로만 쓸 수 있어요.';
   }
   if (error.includes('SensitiveContentDetected') || error.includes('SensitiveContent')) return '민감 콘텐츠 감지: 레퍼런스 이미지 또는 프롬프트가 BytePlus 콘텐츠 정책에 의해 거부되었습니다.';
