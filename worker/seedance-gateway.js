@@ -681,7 +681,7 @@ const toMs = (t) => {
   const p = Date.parse(t);
   return Number.isFinite(p) ? p : 0;
 };
-// 이 앱이 만든 에셋 하나 지우기 — evictIdle · assetSweep 가 같이 쓴다. 지운 에셋의 KV 기록(ast:a)을 지우고 지운 기록(ast:ev)을 남긴다.
+// 에셋 하나 지우기 — evictIdle(이 앱 프로젝트) · assetSweep(계정 전체)가 같이 쓴다. 지운 에셋의 KV 기록(ast:a)을 지우고 지운 기록(ast:ev)을 남긴다.
 // lock: 잠금 자리의 'done:<id>'(만든 뒤 60초)도 지운다 — 남아 있으면 그 사진을 다시 등록할 때 '방금 만든 것' 으로 지운 옛 id 를 돌려준다
 // (11/24 시험 앱에서 찾음). assetSweep 는 24시간 넘은 것만 지워 그 표(TTL 60초)가 이미 없으니 KV 를 아끼려고 안 지운다.
 // → { ok } | { ok:false, rate?, code, message }
@@ -756,11 +756,13 @@ async function assetsEvicted(request, env, ctx, a) {
 // · 세기: 프로젝트마다 ListAssets · ListAssetGroups 를 PageNumber=1 · PageSize=1 로 — TotalCount 가 온다(문서, NextToken 방식엔 없음).
 //   계정 전체(두 팀 · 실존 인물 포함)를 센다 — 한도를 같이 쓰니까. 실존 인물(LivenessFace) · 그룹 수는 못 읽어도 막지 않는다(partial).
 //   다음 셈은 '최대 속도로 들어와도 여유선에 닿기 전' 으로 스스로 잡는다(5분~1시간). 정리하는 동안은 5분마다 다시 센다.
-// · 지우기: 이 앱 팀 키의 프로젝트(ast:proj · TEAM_PROJECTS)에서만, 이름이 내용 key 꼴(OWN_NAME_RE)인 AIGC 에셋 중 마지막으로 쓰거나 만든 지
+// · 지우기: 계정 전체 — 에셋이 있는 프로젝트 모두(우리 앱 · 미메시스 · 이비키아, 12/1 사용자 "3키 모두 총체적으로 보고 정리해 주자").
+//   한도를 같이 쓰니 한 팀 것만 지우면 나머지 팀이 채운 만큼은 못 막는다. 규칙은 어디서나 하나 — 이름이 16진수 해시 꼴(SWEEP_NAME_RE —
+//   우리 앱의 내용 key 도 이 꼴, 두 팀에도 '파일 내용 해시를 Name 으로' 라고 안내함)인 AIGC 에셋 중 마지막으로 쓰거나 만든 지
 //   ASSET_KEEP_HOURS(기본 24) 넘은 것을, 만든 순(오래된 것부터, 프로젝트를 섞어서). LastInferenceTime 으로는 정렬이 안 된다(SortBy 는
 //   CreateTime · UpdateTime · GroupId 뿐) — 만든 순으로 훑으며 최근에 쓴 것을 건너뛴다.
-//   두 팀(미메시스 · 이비키아) 프로젝트는 안 건드린다 — 그 팀들에도 '파일 해시를 Name 으로' 라고 안내해서 이름만 보고 지우면 남의 것을 지운다.
-//   실존 인물 · 콘솔에서 사람이 올린 것도 안 건드린다.
+//   해시 꼴이 아닌 이름(콘솔에서 사람이 올린 것 등 — 다시 만들 원본이 없을 수 있다) · 실존 인물(LivenessFace)은 안 건드린다.
+//   지워진 걸 쓰면 BytePlus 가 동기로 'not found' — 우리 앱은 다시 등록하고, 두 팀에는 '그러면 기억한 ID 를 버리고 다시 등록' 이라고 안내한다.
 // · 그룹은 세기만 한다 — DeleteAssetGroup 은 안의 에셋까지 지운다(문서). 그룹이 모자라면 상태에 groupsLow 로만 알린다.
 // · 지운 것은 evictIdle 과 같은 기록(ast:ev · ast:evv)을 남긴다 — 앱이 '지워짐' 으로 그리고, 쓸 때 다시 등록한다(BytePlus 의 동기 'not found').
 // · 한 실행에: KV 는 실행당 1,000번(Cloudflare 문서) — 하나 지우는 데 2번이라 400개까지. 그리고 50초 안(크론이 1분마다라 겹치지 않게).
@@ -772,32 +774,13 @@ const SWEEP_PICK_MS = 20 * 1000;   // 지울 것 고르기(목록 훑기)에 쓰
 const SWEEP_RUN_MS = 50 * 1000;    // 한 실행 전체
 const SWEEP_PAGES = 50;            // 한 실행에 프로젝트마다 훑는 쪽 수(100개씩) — 최근에 쓴 옛 에셋이 앞을 막아도 끝없이 훑지 않게
 const SWEEP_PAUSE_MS = 10 * 60 * 1000;   // 지울 것을 못 찾았으면 이만큼 쉬었다 다시
+const SWEEP_NAME_RE = /^[0-9a-f]{12,128}(\.[a-z0-9]{2,5})?$/i;   // 16진수 해시(12~128자) + 확장자는 있어도 없어도. OWN_NAME_RE 를 포함한다.
 const posInt = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : d; };
 function sweepNumbers(env) {
   const cap = posInt(env.ASSET_CAP, 1000000);
   const qpm = posInt(env.ASSET_QPM, 120);
   const headroom = Math.ceil((qpm * 40) / 1000) * 1000;
   return { cap, qpm, headroom, target: headroom * 2, keepMs: posInt(env.ASSET_KEEP_HOURS, 24) * 3600 * 1000 };
-}
-
-// 이 앱 팀 키가 든 프로젝트(지금 키의 지문과 맞는 것만 — adminStatus 와 같은 규칙). 지우는 곳은 여기뿐이다.
-async function ownProjects(env) {
-  const cache = {};
-  let cursor;
-  do {
-    const page = await env.SD_TOKENS.list({ prefix: 'ast:proj:', cursor });
-    for (const k of page.keys) cache[k.name.slice(9)] = k.metadata || {};
-    cursor = page.list_complete ? undefined : page.cursor;
-  } while (cursor);
-  const over = parseJsonVar(env.TEAM_PROJECTS);
-  const out = new Set();
-  for (const { code, key } of teamKeys(env)) {
-    const o = over[code];
-    if (typeof o === 'string' && o.trim()) { out.add(o.trim()); continue; }
-    const c = cache[code];
-    if (c && c.p && c.fp === (await sha256Hex(key)).slice(0, 16)) out.add(c.p);
-  }
-  return [...out];
 }
 
 async function countTotal(env, action, type, project) {
@@ -834,7 +817,7 @@ async function countAll(env) {
   return { ok: true, assets, groups, byProject, partial };
 }
 
-// 우리 프로젝트에서 지울 것을 만든 순으로 골라(프로젝트를 섞어서) 지운다. → { gone, failed, byProject, error? }
+// 주어진 프로젝트들(마지막 셈에서 AIGC 가 있던 곳 전부)에서 지울 것을 만든 순으로 골라(프로젝트를 섞어서) 지운다. → { gone, failed, byProject, error? }
 async function sweepDelete(env, projects, want, start, keepMs) {
   const lastOf = (x) => Math.max(toMs(x.LastInferenceTime), toMs(x.CreateTime));
   const heads = projects.map((p) => ({ p, buf: [], token: undefined, end: false, pages: 0, error: null }));
@@ -847,7 +830,7 @@ async function sweepDelete(env, projects, want, start, keepMs) {
       h.pages++;
       const now = Date.now();
       for (const x of r.result.Items || []) {
-        if (x && x.Id && typeof x.Name === 'string' && OWN_NAME_RE.test(x.Name) && now - lastOf(x) > keepMs) h.buf.push(x);
+        if (x && x.Id && typeof x.Name === 'string' && SWEEP_NAME_RE.test(x.Name) && now - lastOf(x) > keepMs) h.buf.push(x);
       }
       h.token = r.result.NextToken;
       if (!h.token) h.end = true;
@@ -914,14 +897,15 @@ async function assetSweep(env, { force = false } = {}) {
   if (s.sweeping && N.target >= N.cap) { s.sweeping = false; s.note = `한도(${N.cap})가 목표 빈자리(${N.target})보다 작아 정리하지 않음`; }
   if (s.sweeping && !paused) {
     const want = Math.min(SWEEP_MAX_DELETE, Math.max(1, N.target - est()));
-    const r = await sweepDelete(env, await ownProjects(env), want, start, N.keepMs);
+    const projects = Object.keys(s.byProject || {}).filter((p) => Number(s.byProject[p][0]) > 0);   // AIGC 가 있는 곳(셈 사이 새 곳은 다음 셈에)
+    const r = await sweepDelete(env, projects, want, start, N.keepMs);
     s.deletedSince = (s.deletedSince || 0) + r.gone.length;
     s.deletedTotal = (s.deletedTotal || 0) + r.gone.length;
     s.last = { at: start, gone: r.gone.length, byProject: r.byProject, ...(r.failed.length ? { failed: r.failed } : {}), ...(r.error ? { error: r.error } : {}) };
     if (r.gone.length) { s.pauseUntil = undefined; s.stuck = undefined; }
     else {
       s.pauseUntil = start + SWEEP_PAUSE_MS;
-      s.stuck = r.error ? `목록을 못 읽음(${r.error.project} ${r.error.code})` : `지울 수 있는 것(이 앱이 만든 것 중 ${N.keepMs / 3600000}시간 넘게 안 쓴 것)이 없음`;
+      s.stuck = r.error ? `목록을 못 읽음(${r.error.project} ${r.error.code})` : `지울 수 있는 것(이름이 해시 꼴이고 ${N.keepMs / 3600000}시간 넘게 안 쓴 것)이 없음`;
     }
     if (est() >= N.target) s.sweeping = false;
   }

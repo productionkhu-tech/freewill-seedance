@@ -794,7 +794,8 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
     };
     return e;
   };
-  // 이 앱의 프로젝트 2DT(TA · 앱이 찾아 둔 것) · AFX(Special · TEAM_PROJECTS) / 남의 프로젝트 RND_Mimesis_1
+  // 이 앱의 프로젝트 2DT(TA · 앱이 찾아 둔 것) · AFX(Special · TEAM_PROJECTS) / 다른 팀 프로젝트 RND_Mimesis_1 — 12/1 부터 다 같이 정리
+  const hex64 = (i) => i.toString(16).padStart(64, '0');
   const eS = mkEnv({ ASSET_CAP: '2400' });
   const tS = await enrollAs(eS, KEY_TA36, 'PC-S');
   await call(eS, 'GET', '/v1/assets/project', { token: tS });
@@ -804,21 +805,27 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
   const recent = Array.from({ length: 50 }, (_, i) => eS.seed('2DT', hex12(5000 + i), now - 200 * day, now - 3600e3));   // 더 옛날에 만들었지만 1시간 전에 씀
   const manual = Array.from({ length: 10 }, (_, i) => eS.seed('2DT', `hero_${i}`, now - 300 * day));                      // 콘솔에서 사람이 올린 것
   const fresh = Array.from({ length: 20 }, (_, i) => eS.seed('2DT', hex12(9000 + i), now - 3600e3));                     // 하루 안에 만든 것
-  const mim = Array.from({ length: 300 }, (_, i) => eS.seed('RND_Mimesis_1', hex12(20000 + i), now - 400 * day));         // 남의 팀 — 같은 꼴 이름
+  const mim = Array.from({ length: 300 }, (_, i) => eS.seed('RND_Mimesis_1', hex12(20000 + i), now - 400 * day + i * 60e3));   // 다른 팀 — 같은 꼴 이름
+  const mimSha = Array.from({ length: 20 }, (_, i) => eS.seed('RND_Mimesis_1', hex64(30000 + i), now - 350 * day + i * 60e3));  // 다른 팀 — sha256 꼴(확장자 없음)
+  const mimHand = Array.from({ length: 10 }, (_, i) => eS.seed('RND_Mimesis_1', `char_hero_${i}`, now - 450 * day));               // 다른 팀이 손으로 올린 것
+  const mimRecent = Array.from({ length: 30 }, (_, i) => eS.seed('RND_Mimesis_1', hex12(40000 + i), now - 500 * day, now - 3600e3)); // 다른 팀 — 1시간 전에 씀
+  mim.forEach((id, i) => eligible.push({ id, t: now - 400 * day + i * 60e3 }));
+  mimSha.forEach((id, i) => eligible.push({ id, t: now - 350 * day + i * 60e3 }));
   eS.__bp.face = { '2DT': 0 };
   eligible.sort((a, b) => a.t - b.t);
-  const keep = new Set([...recent, ...manual, ...fresh, ...mim]);
-  // 1,480개 / 한도 2,400 → 빈자리 920 < 여유 1,000 → 2,000 이 될 때까지(1,080개) 지운다 — 한 번에 400개까지
+  const keep = new Set([...recent, ...manual, ...fresh, ...mimHand, ...mimRecent]);
+  // 1,540개 / 한도 2,400 → 빈자리 860 < 여유 1,000 → 2,000 이 될 때까지(1,140개) 지운다 — 한 번에 400개까지
   const r1 = await tick(eS);
-  ok(r1.st.assets === 1480 && r1.st.sweeping === true && r1.gone.length === 400, '★ 계정 전체(남의 팀 포함 1,480)를 세고 빈자리 920 < 여유 1,000 → 이번에 400개', JSON.stringify({ a: r1.st.assets, sw: r1.st.sweeping, g: r1.gone.length }));
+  ok(r1.st.assets === 1540 && r1.st.sweeping === true && r1.gone.length === 400, '★ 계정 전체(다른 팀 포함 1,540)를 세고 빈자리 860 < 여유 1,000 → 이번에 400개', JSON.stringify({ a: r1.st.assets, sw: r1.st.sweeping, g: r1.gone.length }));
   const want1 = new Set(eligible.slice(0, 400).map((x) => x.id));
-  ok(r1.gone.every((id) => want1.has(id)), '★ 두 프로젝트를 섞어 만든 순 가장 오래된 400개(최근에 쓴 옛 것은 건너뜀)');
+  ok(r1.gone.every((id) => want1.has(id)), '★ 세 프로젝트를 섞어 만든 순 가장 오래된 400개(최근에 쓴 옛 것은 건너뜀)');
+  ok([...mim, ...mimSha].every((id) => r1.gone.includes(id)), '★ 다른 팀 프로젝트도 지운다 — 우리 꼴 이름 · sha256 꼴 이름 모두(가장 오래돼서 첫 번에)');
   ok(r1.kv <= 1000, `KV 는 실행 한 번에 1,000번 안(${r1.kv}번)`);
   const r2 = await tick(eS);
   const r3 = await tick(eS);
   const allGone = [...r1.gone, ...r2.gone, ...r3.gone];
-  ok(r2.gone.length === 400 && r3.gone.length >= 279 && r3.gone.length <= 282 && r3.st.sweeping === false, '정리 중엔 셈을 기다리지 않고 다음 분에 이어서 → 목표(빈자리 2,000)에 닿으면 멈춤', `${r2.gone.length} · ${r3.gone.length} · ${r3.st.sweeping}`);
-  ok(allGone.every((id) => !keep.has(id)), '★ 남의 팀 프로젝트 · 최근에 쓴 것 · 사람이 올린 것 · 하루 안에 만든 것은 하나도 안 지움');
+  ok(r2.gone.length === 400 && r3.gone.length >= 339 && r3.gone.length <= 342 && r3.st.sweeping === false, '정리 중엔 셈을 기다리지 않고 다음 분에 이어서 → 목표(빈자리 2,000)에 닿으면 멈춤', `${r2.gone.length} · ${r3.gone.length} · ${r3.st.sweeping}`);
+  ok(allGone.every((id) => !keep.has(id)), '★ 최근에 쓴 것 · 해시 꼴이 아닌 이름(어느 팀이든) · 하루 안에 만든 것은 하나도 안 지움');
   ok(eS.__bp.calls.DeleteAsset === allGone.length && eS.__bp.sigBad.length === 0, `DeleteAsset ${allGone.length}번 · 서명 모두 맞음`);
   const r4 = await tick(eS);
   ok(r4.gone.length === 0 && r4.bp === 0 && r4.kv === 1, '할 일 없으면 KV 한 번 읽고 끝(BytePlus 0번)', JSON.stringify({ bp: r4.bp, kv: r4.kv }));
