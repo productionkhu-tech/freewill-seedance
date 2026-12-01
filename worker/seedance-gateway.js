@@ -762,7 +762,7 @@ async function assetsEvicted(request, env, ctx, a) {
 //   다음 셈은 '최대 속도로 들어와도 여유선에 닿기 전' 으로 스스로 잡는다(5분~1시간). 정리하는 동안은 5분마다 다시 센다.
 // · 지우기: 계정 전체 — 에셋이 있는 프로젝트 모두(우리 앱 · 미메시스 · 이비키아, 12/1 사용자 "3키 모두 총체적으로 보고 정리해 주자").
 //   한도를 같이 쓰니 한 팀 것만 지우면 나머지 팀이 채운 만큼은 못 막는다. 규칙은 어디서나 하나 — AIGC 에셋 중 마지막으로 쓰거나 만든 지
-//   ASSET_KEEP_HOURS(기본 24) 넘은 것을, 만든 순(오래된 것부터, 프로젝트를 섞어서). 이름은 안 본다(12/1 사용자 "해시가 아닌 이름으로
+//   ASSET_KEEP_HOURS(기본 24) 넘은 것을, 만든 순(오래된 것부터, 프로젝트를 섞어서). 그걸로 지울 게 없으면 보호 시간을 6 → 1시간으로 줄여 간다. 이름은 안 본다(12/1 사용자 "해시가 아닌 이름으로
 //   올려도 정리가 되어야" — 이름으로 가리면 규칙을 안 지킨 만큼 못 지워서 결국 막힌다). LastInferenceTime 으로는 정렬이 안 된다(SortBy 는
 //   CreateTime · UpdateTime · GroupId 뿐) — 만든 순으로 훑으며 최근에 쓴 것을 건너뛴다. 실존 인물(LivenessFace)은 안 건드린다
 //   (사람이 얼굴 인증을 다시 해야 하고, 사람 손으로만 생겨 한도를 채울 수 없다).
@@ -781,6 +781,7 @@ const SWEEP_PICK_MS = 20 * 1000;   // 지울 것 고르기(목록 훑기)에 쓰
 const SWEEP_RUN_MS = 50 * 1000;    // 한 실행 전체
 const SWEEP_PAGES = 50;            // 한 실행에 프로젝트마다 훑는 쪽 수(100개씩) — 최근에 쓴 옛 에셋이 앞을 막아도 끝없이 훑지 않게
 const SWEEP_PAUSE_MS = 10 * 60 * 1000;   // 지울 것을 못 찾았으면 이만큼 쉬었다 다시
+const KEEP_FLOOR_MS = 60 * 60 * 1000;   // 보호 시간을 줄여 가도 이 밑으로는 안 내린다
 const SWEEP_GROUP_MAX = 250;       // 빈 그룹 정리(②) 한 실행에 지우는 수 — DeleteAssetGroup 초당 5(문서) × 50초
 const SWEEP_GROUP_PAUSE_MS = 60 * 60 * 1000;   // 그룹을 한 바퀴 다 봤는데 빈 것이 없었으면 이만큼 쉼
 const posInt = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : d; };
@@ -978,23 +979,32 @@ async function assetSweep(env, { force = false } = {}) {
   const est = () => N.cap - s.assets + (s.deletedSince || 0) - inflow();
   const estG = () => N.cap - (Number(s.groups) || 0) + (s.gDeletedSince || 0) - inflow();
   if (est() < N.headroom) s.sweeping = true;
-  if (est() >= N.target) s.sweeping = false;
+  if (est() >= N.target) { s.sweeping = false; s.keepStep = undefined; }
   if (s.sweeping && N.target >= N.cap) { s.sweeping = false; s.note = `한도(${N.cap})가 목표 빈자리(${N.target})보다 작아 정리하지 않음`; }
+  // 보호 시간 — 기본(ASSET_KEEP_HOURS)으로 지울 게 없으면 ¼ → 1시간으로 줄여 간다(12/1 사용자 "24시간 안에 쓴 것만으로 100만 되면?").
+  // 1시간 밑으로는 안 내린다 — 막 등록해 보내는 중인 것까지 지우면 다시 등록 → 또 지움으로 헛돈다. 정리가 끝나면(목표 닿음) 기본으로 돌아간다.
+  const keepSteps = [N.keepMs, Math.max(N.keepMs / 4, KEEP_FLOOR_MS), KEEP_FLOOR_MS].filter((v, i, a) => i === 0 || v < a[i - 1]);
+  const step = Math.min(Number(s.keepStep) || 0, keepSteps.length - 1);
+  const keepMs = keepSteps[step];
   if (s.sweeping && !paused) {
     const want = Math.min(SWEEP_MAX_DELETE, Math.max(1, N.target - est()));
     const projects = Object.keys(s.byProject || {}).filter((p) => Number(s.byProject[p][0]) > 0);   // AIGC 가 있는 곳(셈 사이 새 곳은 다음 셈에)
-    const r = await sweepDelete(env, projects, want, start, N.keepMs);
+    const r = await sweepDelete(env, projects, want, start, keepMs);
     s.deletedSince = (s.deletedSince || 0) + r.gone.length;
     s.deletedTotal = (s.deletedTotal || 0) + r.gone.length;
     s.gDeletedSince = (s.gDeletedSince || 0) + r.groupsGone;
     s.gDeletedTotal = (s.gDeletedTotal || 0) + r.groupsGone;
     s.last = { at: start, gone: r.gone.length, groups: r.groupsGone, byProject: r.byProject, ...(r.failed.length ? { failed: r.failed } : {}), ...(r.error ? { error: r.error } : {}) };
+    const hours = (ms) => `${Math.round((ms / 3600000) * 10) / 10}시간`;
     if (r.gone.length) { s.pauseUntil = undefined; s.stuck = undefined; }
-    else {
+    else if (!r.error && step < keepSteps.length - 1) {
+      s.keepStep = step + 1;   // 쉬지 않고 다음 분에 짧은 보호 시간으로
+      s.stuck = `${hours(keepMs)} 넘게 안 쓴 것이 없어 보호 시간을 ${hours(keepSteps[step + 1])}으로 줄임`;
+    } else {
       s.pauseUntil = start + SWEEP_PAUSE_MS;
-      s.stuck = r.error ? `목록을 못 읽음(${r.error.project} ${r.error.code})` : `지울 수 있는 것(${N.keepMs / 3600000}시간 넘게 안 쓴 것)이 없음`;
+      s.stuck = r.error ? `목록을 못 읽음(${r.error.project} ${r.error.code})` : `지울 수 있는 것(${hours(keepMs)} 넘게 안 쓴 것)이 없음`;
     }
-    if (est() >= N.target) s.sweeping = false;
+    if (est() >= N.target) { s.sweeping = false; s.keepStep = undefined; }
   }
   // ② 그룹만 모자라면 빈 그룹을 지운다 — 셀 때 정한다. 에셋도 모자라면 위 ①(그룹째)이 둘 다 비우니 여기선 안 한다.
   if (due) {

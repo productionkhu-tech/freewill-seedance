@@ -902,9 +902,23 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
   const few = [0, 1, 2].map((i) => eF.seed('2DT', hex12(i), now - 30 * day));
   for (let i = 0; i < 1100; i++) eF.seed('2DT', hex12(100 + i), now - 40 * day, now - 600e3);   // 옛날에 만들었지만 10분 전에 씀
   const tF = await enrollAs(eF, KEY_TA36, 'PC-F'); await call(eF, 'GET', '/v1/assets/project', { token: tF });
-  const f1 = await tick(eF), f2 = await tick(eF), f3 = await tick(eF);
-  ok(f1.gone.length === 3 && few.every((id) => f1.gone.includes(id)) && f2.gone.length === 0 && /없음/.test(f2.st.stuck || '') && f2.st.pauseUntil > Date.now() && f3.bp === 0,
-    '지울 게 다 떨어지면 이유를 적고 10분 쉰다(그동안 BytePlus 0번)', JSON.stringify({ g1: f1.gone.length, stuck: f2.st.stuck, b3: f3.bp }));
+  const f1 = await tick(eF), f2 = await tick(eF), f3 = await tick(eF), f4 = await tick(eF), f5 = await tick(eF);
+  ok(f1.gone.length === 3 && few.every((id) => f1.gone.includes(id)) && f2.gone.length === 0 && /6시간으로 줄임/.test(f2.st.stuck || '') && !f2.st.pauseUntil
+    && f3.gone.length === 0 && /1시간으로 줄임/.test(f3.st.stuck || '') && f4.gone.length === 0 && /1시간 넘게 안 쓴 것\)이 없음/.test(f4.st.stuck || '') && f4.st.pauseUntil > Date.now() && f5.bp === 0,
+    '지울 게 다 떨어지면 보호 시간을 24 → 6 → 1시간으로 줄여 보고, 그래도 없으면(10분 전에 쓴 것뿐) 이유를 적고 10분 쉰다(그동안 BytePlus 0번)',
+    JSON.stringify({ g1: f1.gone.length, s2: f2.st.stuck, s3: f3.st.stuck, s4: f4.st.stuck, b5: f5.bp }));
+  // 24시간 안에 쓴 것만으로 차면 — 보호 시간을 줄여 지운다(1시간 안에 쓴 것은 그래도 안 지움) · 정리가 끝나면 24시간으로 돌아간다
+  const eK = mkEnv({ ASSET_CAP: '2100' });
+  const used3h = Array.from({ length: 1098 }, (_, i) => eK.seed('2DT', hex12(i), now - 40 * day + i * 60e3, now - 3 * 3600e3));
+  const used10m = Array.from({ length: 5 }, (_, i) => eK.seed('2DT', hex12(5000 + i), now - 50 * day, now - 600e3));
+  const k1 = await tick(eK), k2 = await tick(eK), k3 = await tick(eK);
+  const kRest = []; for (let i = 0; i < 4; i++) { const x = await tick(eK); kRest.push(x); if (!x.st.sweeping) break; }
+  const kGone = [k3, ...kRest].flatMap((x) => x.gone);
+  const kLast = kRest[kRest.length - 1] || k3;
+  ok(k1.gone.length === 0 && k2.gone.length === 0 && k3.gone.length === 400 && kGone.every((id) => used3h.includes(id)) && used10m.every((id) => eK.__bp.assets.has(id))
+    && !kLast.st.sweeping && kLast.st.keepStep === undefined,
+    '★ 24시간 안에 쓴 것만으로 차면 보호 시간을 6 → 1시간으로 줄여 지운다(3시간 전에 쓴 것) · 1시간 안에 쓴 것은 안 지움 · 끝나면 24시간으로 돌아감',
+    JSON.stringify({ k: [k1, k2, k3].map((x) => x.gone.length), rest: kRest.map((x) => x.gone.length), step: kLast.st.keepStep }));
   // 셈을 못 하면 아무것도 안 지운다
   const eC = mkEnv({ ASSET_CAP: '100' });
   eC.seed('2DT', hex12(1), now - 30 * day);
