@@ -17,10 +17,13 @@ class MemKV {
   async get(k) { this.reads++; const v = this.m.get(k); return v ? v.value : null; }
   async put(k, value, o = {}) { this.writes++; this.m.set(k, { value: String(value), metadata: o.metadata, ttl: o.expirationTtl }); }
   async delete(k) { this.writes++; this.m.delete(k); }   // Cloudflare 도 지우기를 쓰기로 센다
-  async list({ prefix = '', cursor } = {}) {
+  async list({ prefix = '', cursor, limit = 1000 } = {}) {   // Cloudflare 처럼 이름순 · 한 번에 1,000개 · cursor
     this.lists++;
-    const keys = [...this.m.entries()].filter(([k]) => k.startsWith(prefix)).map(([name, v]) => ({ name, metadata: v.metadata }));
-    return { keys, list_complete: true, cursor };
+    const all = [...this.m.entries()].filter(([k]) => k.startsWith(prefix)).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    const from = Number(cursor || 0);
+    const keys = all.slice(from, from + limit).map(([name, v]) => ({ name, metadata: v.metadata }));
+    const done = from + limit >= all.length;
+    return { keys, list_complete: done, ...(done ? {} : { cursor: String(from + limit) }) };
   }
 }
 
@@ -340,8 +343,9 @@ function fakeBytePlus() {
       const g = st.groups.get(b.Id);
       if (!g || (g.ProjectName || 'default') !== (b.ProjectName || 'default')) return fault('NotFound.AssetGroup', 'The specified asset group does not exist');
       st.groups.delete(b.Id);
+      if (st.ghostGroups) (st.ghost = st.ghost || new Map()).set(b.Id, g);   // 목록이 늦게 맞춰짐 — 지운 그룹이 목록엔 한동안 더 보인다
       (st.groupsDeleted = st.groupsDeleted || []).push(b.Id);
-      for (const [aid, a] of [...st.assets.entries()]) if (a.GroupId === b.Id) { st.assets.delete(aid); (st.deleted = st.deleted || []).push(aid); }
+      for (const [aid, a] of [...st.assets.entries()]) if (a.GroupId === b.Id) { st.assets.delete(aid); if (st.ghostAssets) (st.ghostA = st.ghostA || new Map()).set(aid, a); (st.deleted = st.deleted || []).push(aid); }
       return reply({});
     }
     if (action === 'DeleteAsset') {
@@ -369,13 +373,13 @@ function fakeBytePlus() {
       if (st.countFault && b.PageNumber && st.countFault(action, b)) return fault('InternalError', 'count failed');
       let all;
       if (action === 'ListAssetGroups') {
-        all = [...st.groups.entries()].map(([Id, g]) => ({ Id, ...g, GroupType: g.GroupType || 'AIGC' }))
+        all = [...st.groups.entries(), ...(st.ghost ? st.ghost.entries() : [])].map(([Id, g]) => ({ Id, ...g, GroupType: g.GroupType || 'AIGC' }))
           .filter((g) => g.ProjectName === b.ProjectName && g.GroupType === f.GroupType && (!f.GroupIds || f.GroupIds.includes(g.Id)));
       } else if (f.GroupType === 'LivenessFace') {
         all = Array.from({ length: (st.face && st.face[b.ProjectName]) || 0 }, (_, i) => ({ Id: `face-${i}`, Name: `face-${i}`, CreateTime: '2026-11-01T00:00:00Z' }));
       } else {
         const eff = (a) => (/fail/.test(a.URL || '') ? 'Failed' : a.Status);
-        all = [...st.assets.values()].filter((a) => a.ProjectName === b.ProjectName && (!f.Name || a.Name.includes(f.Name))   // 이름은 부분 일치(문서대로)
+        all = [...st.assets.values(), ...(st.ghostA ? st.ghostA.values() : [])].filter((a) => a.ProjectName === b.ProjectName && (!f.Name || a.Name.includes(f.Name))   // 이름은 부분 일치(문서대로)
           && (!f.Statuses || f.Statuses.includes(eff(a))) && (!f.GroupIds || f.GroupIds.includes(a.GroupId))).map((a) => ({ ...a, Status: eff(a) }));
       }
       // 정렬 — 문서: SortBy 기본 CreateTime · SortOrder 기본 Desc
@@ -783,16 +787,20 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
   const hex12 = (i) => i.toString(16).padStart(12, '0') + '.png';
   const tick = async (e) => {   // 크론 한 번 — Cloudflare 처럼 scheduled(event, env, ctx)
     const waits = [];
-    const kv0 = e.SD_TOKENS.ops, bp0 = Object.values(e.__bp.calls).reduce((a, b) => a + b, 0), d0 = (e.__bp.deleted || []).length;
+    const kv0 = e.SD_TOKENS.ops, bp0 = Object.values(e.__bp.calls).reduce((a, b) => a + b, 0), d0 = (e.__bp.deleted || []).length, g0 = (e.__bp.groupsDeleted || []).length;
+    const t0 = Date.now();
     await worker.scheduled({ cron: '* * * * *', scheduledTime: Date.now() }, e, { waitUntil: (p) => waits.push(p) });
     await Promise.all(waits);
     const st = JSON.parse(e.SD_TOKENS.m.get('sweep:assets')?.value || 'null');
-    return { st, kv: e.SD_TOKENS.ops - kv0, bp: Object.values(e.__bp.calls).reduce((a, b) => a + b, 0) - bp0, gone: (e.__bp.deleted || []).slice(d0) };
+    return { st, ms: Date.now() - t0, kv: e.SD_TOKENS.ops - kv0, bp: Object.values(e.__bp.calls).reduce((a, b) => a + b, 0) - bp0,
+      gone: (e.__bp.deleted || []).slice(d0), gGone: (e.__bp.groupsDeleted || []).slice(g0) };
   };
+  const setState = (e, patch) => { const s = JSON.parse(e.SD_TOKENS.m.get('sweep:assets').value); e.SD_TOKENS.m.set('sweep:assets', { value: JSON.stringify({ ...s, ...patch }) }); };
+  // 분당 1 · 여유 30분 → 시작선 1,000 · 목표 2,000 · 40분치 1,000. 간격(초당 몇 번)은 끈다(따로 한 번 잰다).
   const mkEnv = (extra = {}) => {
     const bpS = fakeBytePlus();
     bpS.projects.push('RND_Mimesis_1');
-    const e = { ...assetEnv(bpS), ASSET_QPM: '1', TEAM_PROJECTS: '{"Special":"AFX"}', ...extra };   // 분당 1 → 여유 1,000 · 목표 2,000
+    const e = { ...assetEnv(bpS), ASSET_QPM: '1', ASSET_BUFFER_HOURS: '0.5', ASSET_SWEEP_PACE: '0', TEAM_PROJECTS: '{"Special":"AFX"}', ...extra };
     e.__bp = bpS;
     let n = 0;
     // 그룹은 기본으로 에셋마다 하나(12/1 실측: 에셋 353 · 그룹 354). gid 를 주면 그 그룹에 같이 넣는다.
@@ -810,6 +818,9 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
     };
     return e;
   };
+  const realNow = Date.now;
+  let skew = 0;
+  Date.now = () => realNow() + skew;   // 시계를 앞으로 돌리는 시험용(끝에서 되돌린다)
   // 이 앱의 프로젝트 2DT(TA · 앱이 찾아 둔 것) · AFX(Special · TEAM_PROJECTS) / 다른 팀 프로젝트 RND_Mimesis_1 — 12/1 부터 다 같이 정리
   const hex64 = (i) => i.toString(16).padStart(64, '0');
   const eS = mkEnv({ ASSET_CAP: '2400' });
@@ -832,9 +843,9 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
   eS.__bp.face = { '2DT': 0 };
   eligible.sort((a, b) => a.t - b.t);
   const keep = new Set([...recent, ...fresh, ...mimRecent]);
-  // 1,540개 / 한도 2,400 → 빈자리 860 < 여유 1,000 → 2,000 이 될 때까지(1,140개) 지운다 — 한 번에 400개까지
+  // 1,540개 / 한도 2,400 → 빈자리 860 < 시작선 1,000 → 2,000 이 될 때까지(1,140개) 지운다 — 한 번에 400개까지
   const r1 = await tick(eS);
-  ok(r1.st.assets === 1540 && r1.st.sweeping === true && r1.gone.length === 400, '★ 계정 전체(다른 팀 포함 1,540)를 세고 빈자리 860 < 여유 1,000 → 이번에 400개', JSON.stringify({ a: r1.st.assets, sw: r1.st.sweeping, g: r1.gone.length }));
+  ok(r1.st.assets === 1540 && r1.st.sweeping === true && r1.gone.length === 400, '★ 계정 전체(다른 팀 포함 1,540)를 세고 빈자리 860 < 시작선 1,000 → 이번에 400개', JSON.stringify({ a: r1.st.assets, sw: r1.st.sweeping, g: r1.gone.length }));
   const want1 = new Set(eligible.slice(0, 400).map((x) => x.id));
   ok(r1.gone.every((id) => want1.has(id)), '★ 세 프로젝트를 섞어 만든 순 가장 오래된 400개(최근에 쓴 옛 것은 건너뜀)');
   ok([...mim, ...mimSha].every((id) => r1.gone.includes(id)), '★ 다른 팀 프로젝트도 지운다 — 우리 꼴 이름 · sha256 꼴 이름 모두(가장 오래돼서 첫 번에)');
@@ -842,18 +853,46 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
   ok(r1.kv <= 1000, `KV 는 실행 한 번에 1,000번 안(${r1.kv}번)`);
   const r2 = await tick(eS);
   const r3 = await tick(eS);
-  const allGone = [...r1.gone, ...r2.gone, ...r3.gone];
-  ok(r2.gone.length === 400 && r3.gone.length >= 339 && r3.gone.length <= 342 && r3.st.sweeping === false, '정리 중엔 셈을 기다리지 않고 다음 분에 이어서 → 목표(빈자리 2,000)에 닿으면 멈춤', `${r2.gone.length} · ${r3.gone.length} · ${r3.st.sweeping}`);
+  const rMore = [];
+  let rLast = r3;
+  while (rLast.st.sweeping && rMore.length < 3) { rLast = await tick(eS); rMore.push(rLast); }
+  const allGone = [...r1.gone, ...r2.gone, ...r3.gone, ...rMore.flatMap((x) => x.gone)];
+  const rEnd = rMore.length ? rMore[rMore.length - 1] : r3;
+  ok(r2.gone.length === 400 && allGone.length >= 1140 && allGone.length <= 1143 && rEnd.st.sweeping === false && rEnd.st.scan === undefined,
+    '정리 중엔 셈을 기다리지 않고 다음 분에 이어서(읽던 자리부터) → 목표(빈자리 2,000)에 닿으면 멈추고 자리를 비움', `${r2.gone.length} · ${allGone.length} · ${rEnd.st.sweeping}`);
   ok(allGone.every((id) => !keep.has(id)), '★ 최근에 쓴 것 · 하루 안에 만든 것은 하나도 안 지움(어느 팀이든)');
   ok(eS.__bp.calls.DeleteAssetGroup === allGone.length && !eS.__bp.calls.DeleteAsset && eS.__bp.groups.size === 1540 - allGone.length && eS.__bp.sigBad.length === 0,
     `★ 에셋마다 그룹이 하나면 그룹째 지운다(DeleteAssetGroup ${eS.__bp.calls.DeleteAssetGroup}번 · DeleteAsset ${eS.__bp.calls.DeleteAsset || 0}번) — 그룹 자리도 같이 빈다 · 서명 모두 맞음`);
-  ok(r3.st.gDeletedTotal === allGone.length && !r3.st.gSweeping, '상태에 지운 그룹 수 · 에셋이 모자랄 땐 빈 그룹 훑기는 안 함(그룹째가 둘 다 비움)', JSON.stringify({ g: r3.st.gDeletedTotal, gs: r3.st.gSweeping }));
+  ok(rEnd.st.gDeletedTotal === allGone.length, '상태에 지운 그룹 수', JSON.stringify({ g: rEnd.st.gDeletedTotal }));
   const r4 = await tick(eS);
   ok(r4.gone.length === 0 && r4.bp === 0 && r4.kv === 1, '할 일 없으면 KV 한 번 읽고 끝(BytePlus 0번)', JSON.stringify({ bp: r4.bp, kv: r4.kv }));
   ok(r1.st.next - r1.st.at === 5 * 60e3, '정리 중엔 5분 뒤 다시 셈');
   const ev = await call(eS, 'POST', '/v1/assets/evicted', { token: tS, body: { since: 0 } });
   const in2DT = allGone.filter((id) => id <= 'asset-s01000' || manual.includes(id));   // s00001~s01000 · 손 이름 10개가 2DT, s01001~s01100 이 AFX
   ok(ev.status === 200 && ev.j.items.length === in2DT.length && in2DT.length > 0, `앱이 '지워짐' 을 받는다(2DT 에서 지운 ${in2DT.length}개)`, ev.text.slice(0, 120));
+  // '지워짐' 목록은 since 뒤만 읽는다 — 한 달 치가 1만 개를 넘어도 최근 것에 닿는다 · 한 번에 다 못 주면 until 을 당겨 다음에 이어 준다(12/1 검토)
+  {
+    const put = (at, id) => eS.SD_TOKENS.m.set(`ast:ev:2DT:${at}:${id}`, { value: '{}', metadata: { id, at } });
+    for (let i = 0; i < 12000; i++) put(now - 2 * day + i, `asset-old${i}`);
+    const late = Array.from({ length: 5 }, (_, i) => `asset-late${i}`);
+    late.forEach((id, i) => put(now - 600e3 + i, id));
+    eS.SD_TOKENS.m.set('ast:evv:2DT', { value: String(now) });
+    const l1 = await call(eS, 'POST', '/v1/assets/evicted', { token: tS, body: { since: now - 3600e3 } });
+    const l1ids = l1.j.items.map((x) => x.id);
+    ok(l1.status === 200 && late.every((id) => l1ids.includes(id)) && !l1ids.some((id) => id.startsWith('asset-old')) && !l1.j.more, '★ 그 앞에 1만 2천 개가 쌓여 있어도 since 뒤 것(5개 + 방금 정리한 것)만 — 옛 것은 하나도 안 섞임', l1.text.slice(0, 160));
+    const many = Array.from({ length: 25000 }, (_, i) => `asset-many${i}`);
+    many.forEach((id, i) => put(now - 3000e3 + i * 100, id));
+    const seen = new Set();
+    let since = now - 3600e3, rounds = 0, more = false;
+    for (; rounds < 5; rounds++) {
+      const q = await call(eS, 'POST', '/v1/assets/evicted', { token: tS, body: { since } });
+      q.j.items.forEach((x) => seen.add(x.id));
+      if (rounds === 0) more = q.j.more === true;
+      if (!q.j.more) break;
+      since = q.j.until;
+    }
+    ok(more && rounds >= 1 && [...many, ...late].every((id) => seen.has(id)), `★ 한 번에 다 못 주면 until 을 당겨 다음 물음이 이어 받는다(${rounds + 1}번에 25,005개 모두)`, `${seen.size}`);
+  }
   // 한 그룹에 여럿 — 고른 것이 그룹의 전부면 그룹째 한 번, 아니면(최근에 쓴 것이 같이 있으면) 에셋만
   const eSh = mkEnv({ ASSET_CAP: '2005' });   // 1,007개 → 빈자리 998 < 1,000
   for (let i = 0; i < 1003; i++) eSh.seed('2DT', hex12(100 + i), now - 40 * day, now - 600e3);
@@ -865,31 +904,79 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
     && eSh.__bp.calls.DeleteAssetGroup === 1 && eSh.__bp.calls.DeleteAsset === 1 && !eSh.__bp.groups.has('group-sh1') && eSh.__bp.groups.has('group-sh2') && evKeys.length === 3,
     '★ 한 그룹의 전부를 고르면 그룹째 한 번(두 개 같이) · 최근에 쓴 것과 같이 있는 그룹은 에셋만 지우고 그룹은 둔다 · 지운 기록 셋',
     JSON.stringify({ g: sh.gone.length, dg: eSh.__bp.calls.DeleteAssetGroup, da: eSh.__bp.calls.DeleteAsset, ev: evKeys.length }));
-  // ② 에셋은 넉넉한데 빈 그룹이 쌓여 그룹 자리만 모자라면 — 하루 넘은 빈 AIGC 그룹을 오래된 것부터 지운다
+  // ② 에셋은 넉넉한데 빈 그룹이 쌓여 그룹 자리만 모자라면 — 오래된 빈 AIGC 그룹부터 지운다
   const eE = mkEnv({ ASSET_CAP: '2400' });
-  const busyG = Array.from({ length: 300 }, (_, i) => eE.seed('2DT', hex12(i), now - 50 * day, now - 3600e3));   // 안 빈 그룹 300(에셋 300)
+  const busyG = Array.from({ length: 300 }, (_, i) => eE.seed('2DT', hex12(i), now - 50 * day, now - 600e3));   // 안 빈 그룹 300(에셋 300, 10분 전에 씀)
   const oldEmpty = new Set(Array.from({ length: 1800 }, (_, i) => eE.emptyGroup('RND_Mimesis_1', now - 100 * day + i * 60e3)));
-  const newEmpty = Array.from({ length: 20 }, () => eE.emptyGroup('RND_Mimesis_1', now - 3600e3));
+  const newEmpty = Array.from({ length: 20 }, () => eE.emptyGroup('RND_Mimesis_1', now - 1800e3));
   const faceEmpty = Array.from({ length: 5 }, () => eE.emptyGroup('RND_Mimesis_1', now - 100 * day, 'LivenessFace'));
   // 그룹 2,125 / 한도 2,400 → 그룹 빈자리 275 < 1,000 · 에셋 빈자리 2,100 → 그룹 빈자리 2,000 이 될 때까지(1,726개)
   const eRuns = [];
   for (let k = 0; k < 12; k++) { const x = await tick(eE); eRuns.push(x); if (!x.st.gSweeping) break; }
   const gDel = eE.__bp.groupsDeleted || [];
-  ok(eRuns[0].st.gSweeping === true && eRuns.length >= 7 && eRuns.length <= 8 && gDel.length >= 1726 && gDel.length <= 1760 && eRuns.every((x) => (x.st.gLast ? x.st.gLast.gone : 0) <= 251),
-    `★ 그룹만 모자라면 빈 그룹을 지운다 — ${eRuns.length}번에 ${gDel.length}개(한 번에 250개 안팎), 목표에 닿으면 멈춤`, JSON.stringify(eRuns.map((x) => x.st.gLast && x.st.gLast.gone)));
+  ok(eRuns[0].st.gSweeping === true && eRuns.length >= 7 && eRuns.length <= 8 && gDel.length >= 1726 && gDel.length <= 1760 && eRuns.every((x) => (x.st.gLast ? x.st.gLast.gone : 0) <= 250),
+    `★ 그룹만 모자라면 빈 그룹을 지운다 — ${eRuns.length}번에 ${gDel.length}개(한 번에 250개까지), 목표에 닿으면 멈춤`, JSON.stringify(eRuns.map((x) => x.st.gLast && x.st.gLast.gone)));
   ok(gDel.every((g) => oldEmpty.has(g)) && busyG.every((id) => eE.__bp.assets.has(id)) && newEmpty.every((g) => eE.__bp.groups.has(g)) && faceEmpty.every((g) => eE.__bp.groups.has(g))
     && !(eE.__bp.deleted || []).length && !eE.__bp.calls.DeleteAsset,
-    '★ 빈 그룹만 — 에셋이 든 그룹 · 하루 안에 만든 빈 그룹 · 실존 인물 그룹은 안 지우고, 에셋은 하나도 안 지움');
+    '★ 빈 그룹만 — 에셋이 든 그룹 · 1시간 안에 만든 빈 그룹 · 실존 인물 그룹은 안 지우고, 에셋은 하나도 안 지움');
   const eIdle = await tick(eE);
-  ok(eIdle.bp === 0 && eIdle.kv === 1, '그 뒤 크론은 KV 한 번 읽고 끝');
-  // 빈 AIGC 그룹이 없어 한 바퀴 돌아도 못 지우면 — 이유를 적고 1시간 쉰다
+  ok(eIdle.bp === 0 && eIdle.kv === 1 && eIdle.st.gScan === undefined && eIdle.st.gKeepStep === undefined, '그 뒤 크론은 KV 한 번 읽고 끝 · 자리 · 단계 비움');
+  // 목록이 늦게 맞춰져 지운 그룹이 다시 보여도 — '이미 없음' 은 지운 수에 안 넣는다(빈자리를 부풀려 일찍 멈추지 않게)
+  const eGh = mkEnv({ ASSET_CAP: '2400' });
+  for (let i = 0; i < 300; i++) eGh.seed('2DT', hex12(i), now - 50 * day, now - 600e3);
+  for (let i = 0; i < 600; i++) eGh.emptyGroup('RND_Mimesis_1', now - 100 * day + i * 60e3);
+  for (let i = 0; i < 600; i++) eGh.emptyGroup('RND_Mimesis_1', now - 100 * day, 'LivenessFace');
+  eGh.__bp.ghostGroups = true;
+  // 그룹 1,500 → 빈자리 900. 지울 빈 그룹은 600뿐이라 첫 바퀴 뒤 다음 바퀴에서 지운 600개를 '이미 없음' 으로 다시 만난다
+  const gh = [];
+  for (let k = 0; k < 10; k++) { const x = await tick(eGh); gh.push(x); if (!x.st.gSweeping || x.st.gPauseUntil) break; }
+  const uniq = new Set(eGh.__bp.groupsDeleted || []);
+  ok(gh.every((x) => (x.st.gLast ? x.st.gLast.gone : 0) === new Set(x.gGone).size) && gh[gh.length - 1].st.gDeletedTotal === uniq.size && uniq.size === 600 && gh.length >= 5,
+    `★ 다시 보인 지운 그룹(이미 없음)은 안 센다 — 센 수 ${gh[gh.length - 1].st.gDeletedTotal} = 실제로 지운 수 ${uniq.size}`, JSON.stringify(gh.map((x) => [x.st.gLast && x.st.gLast.gone, new Set(x.gGone).size])));
+  // 에셋도 — 지운 에셋이 목록에 다시 보여 그룹째 지우기가 '이미 없음' 이면 지운 수에 안 넣는다(빈자리를 부풀려 일찍 멈추지 않게)
+  const eGa = mkEnv({ ASSET_CAP: '2100' });
+  for (let i = 0; i < 1000; i++) eGa.seed('2DT', hex12(i), now - 50 * day, now - 600e3);
+  const gaOld = Array.from({ length: 300 }, (_, i) => eGa.seed('2DT', hex12(5000 + i), now - 40 * day + i * 60e3));
+  eGa.__bp.ghostAssets = true;
+  const ga = [];
+  for (let k = 0; k < 6; k++) { const x = await tick(eGa); ga.push(x); if (x.st.pauseUntil || !x.st.sweeping) break; }
+  const gaLast = ga[ga.length - 1];
+  ok(gaLast.st.deletedTotal === 300 && new Set(eGa.__bp.deleted).size === 300 && gaOld.every((id) => !eGa.__bp.assets.has(id)) && gaLast.st.sweeping === true && ga.length >= 3,
+    `★ 다시 보인 지운 에셋(이미 없음)은 안 센다 — 센 수 ${gaLast.st.deletedTotal} = 실제로 지운 수 300 · 그래서 목표에 닿은 척 멈추지 않음`, JSON.stringify(ga.map((x) => [x.gone.length, x.st.deletedSince, x.st.stuck])));
+  // 빈 AIGC 그룹이 없어 한 바퀴 돌아도 못 지우면 — 보호 시간을 줄여 보고, 그래도 없으면 이유를 적고 1시간 쉰다
   const eE2 = mkEnv({ ASSET_CAP: '2400' });
-  for (let i = 0; i < 300; i++) eE2.seed('2DT', hex12(i), now - 50 * day, now - 3600e3);
+  for (let i = 0; i < 300; i++) eE2.seed('2DT', hex12(i), now - 50 * day, now - 600e3);
   for (let i = 0; i < 1900; i++) eE2.emptyGroup('RND_Mimesis_1', now - 100 * day, 'LivenessFace');
-  const young2 = Array.from({ length: 20 }, () => eE2.emptyGroup('RND_Mimesis_1', now - 3600e3));   // 빈 AIGC 그룹이지만 하루 안에 만든 것(이제 막 등록하는 중일 수 있다)
-  const s1 = await tick(eE2), s2 = await tick(eE2);
-  ok(!(eE2.__bp.groupsDeleted || []).length && young2.every((g) => eE2.__bp.groups.has(g)) && /빈 그룹/.test(s1.st.gStuck || '') && s1.st.gPauseUntil > Date.now() && s2.bp === 0,
-    '★ 하루 안에 만든 빈 그룹은 안 지움 · 지울 빈 그룹이 없으면 한 바퀴 뒤 이유를 적고 쉰다(그동안 BytePlus 0번)', JSON.stringify({ stuck: s1.st.gStuck, b2: s2.bp }));
+  const young2 = Array.from({ length: 20 }, () => eE2.emptyGroup('RND_Mimesis_1', now - 1800e3));   // 빈 AIGC 그룹이지만 30분 전에 만든 것(이제 막 등록하는 중일 수 있다)
+  const e2 = [];
+  for (let k = 0; k < 5; k++) { const x = await tick(eE2); e2.push(x); if (x.st.gPauseUntil) break; }
+  const e2Last = e2[e2.length - 1];
+  const e2Idle = await tick(eE2);
+  ok(!(eE2.__bp.groupsDeleted || []).length && young2.every((g) => eE2.__bp.groups.has(g)) && /6시간으로 줄임/.test(e2[0].st.gStuck || '') && e2.length === 3
+    && /빈 그룹\(1시간 넘은 것\)이 없음/.test(e2Last.st.gStuck || '') && e2Last.st.gPauseUntil > Date.now() && e2Idle.bp === 0,
+    '★ 1시간 안에 만든 빈 그룹은 안 지움 · 한 바퀴에 못 지우면 24 → 6 → 1시간으로 줄여 보고, 그래도 없으면 이유를 적고 쉰다(그동안 BytePlus 0번)',
+    JSON.stringify({ n: e2.length, s: e2.map((x) => x.st.gStuck), b: e2Idle.bp }));
+  // 하루 안에 만든 빈 그룹만 쌓였으면 — 보호 시간을 줄여 3시간 된 빈 그룹을 지운다(12/1 검토: 줄이기가 ①에만 있었다)
+  const eE3 = mkEnv({ ASSET_CAP: '2400' });
+  const busy3 = Array.from({ length: 300 }, (_, i) => eE3.seed('2DT', hex12(i), now - 50 * day, now - 600e3));
+  const empty3h = new Set(Array.from({ length: 1800 }, (_, i) => eE3.emptyGroup('RND_Mimesis_1', now - 3 * 3600e3 + i)));
+  const e3 = [];
+  for (let k = 0; k < 14; k++) { const x = await tick(eE3); e3.push(x); if (!x.st.gSweeping) break; }
+  const g3 = eE3.__bp.groupsDeleted || [];
+  ok(e3[0].gGone.length === 0 && e3[1].gGone.length === 0 && e3[2].gGone.length > 0 && g3.length >= 1700 && g3.every((g) => empty3h.has(g)) && busy3.every((id) => eE3.__bp.assets.has(id))
+    && !e3[e3.length - 1].st.gSweeping && e3[e3.length - 1].st.gKeepStep === undefined,
+    '★ 빈 그룹도 24 → 6 → 1시간으로 줄여 3시간 된 빈 그룹을 지운다 · 에셋 든 그룹은 그대로 · 끝나면 24시간으로', JSON.stringify(e3.map((x) => x.gGone.length)));
+  // ③ 에셋은 넉넉한데 그룹 빈자리가 40분치 밑이고 빈 그룹이 다 어리면 — 오래 안 쓴 에셋을 그룹째 지워 그룹 자리를 낸다(그룹이 안 비는 지우기는 안 함)
+  const eU = mkEnv({ ASSET_CAP: '3000' });
+  const oldU = Array.from({ length: 1500 }, (_, i) => eU.seed('2DT', hex12(i), now - 40 * day + i * 60e3));
+  const sharedOld = eU.seed('2DT', hex12(9000), now - 60 * day, 0, 'group-shU'), sharedNew = eU.seed('2DT', hex12(9001), now - 60 * day, now - 600e3, 'group-shU');
+  const youngU = Array.from({ length: 698 }, () => eU.emptyGroup('RND_Mimesis_1', now - 1800e3));
+  // 에셋 1,502 → 빈자리 1,498 ≥ 1,000 / 그룹 1,501 + 698 = 2,199 → 빈자리 801 < 40분치 1,000
+  const u1 = await tick(eU), u2 = await tick(eU);
+  ok(u1.gone.length === 399 && u1.gone.every((id) => oldU.includes(id)) && u1.st.last.mode === 'groups' && !eU.__bp.calls.DeleteAsset && eU.__bp.assets.has(sharedOld) && eU.__bp.assets.has(sharedNew)
+    && youngU.every((g) => eU.__bp.groups.has(g)) && u2.gone.length === 0 && !u2.st.sweeping,
+    '★ 그룹만 급하면 오래 안 쓴 에셋을 그룹째 지워(이번에 고른 400개 중 399개) 그룹 자리를 낸다(에셋만 지우기는 안 함 · 같이 쓰는 그룹은 둠 · 어린 빈 그룹은 그대로) · 40분치를 넘기면 멈춤',
+    JSON.stringify({ g1: u1.gone.length, mode: u1.st.last && u1.st.last.mode, da: eU.__bp.calls.DeleteAsset || 0, g2: u2.gone.length }));
   // 여유가 있으면 세기만 · 다음 셈은 스스로(빈자리 ÷ 분당 한도, 5분~1시간)
   const eI = mkEnv({ ASSET_CAP: '1000000' });
   for (let i = 0; i < 30; i++) eI.seed('2DT', hex12(i), now - 50 * day);
@@ -897,7 +984,15 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
   ok(i1.gone.length === 0 && i1.st.assets === 30 && i1.st.next - i1.st.at === 60 * 60e3 && !i1.st.sweeping, '여유 많으면 세기만, 다음 셈은 1시간 뒤', JSON.stringify({ n: i1.st.next - i1.st.at }));
   const i2 = await tick(eI);
   ok(i2.bp === 0 && i2.kv === 1, '그 사이 크론은 KV 한 번 읽고 끝');
-  // 지울 것이 모자라면 — 있는 만큼 지우고, 다음엔 '없음' 을 적고 10분 쉰다
+  // 실제로 들어온 속도가 ASSET_QPM 보다 빠르면(등급을 올리고 변수를 안 바꿈) 그 속도로 어림하고 알린다
+  for (let i = 0; i < 3000; i++) eI.seed('2DT', hex12(100000 + i), now - 50 * day);
+  skew += 61 * 60e3;
+  const i3 = await tick(eI);
+  const iStat = (await call(eI, 'GET', '/admin/status', { token: eI.ADMIN_KEY })).j.assets.sweep;
+  ok(i3.st.obsQpm >= 45 && i3.st.obsQpm <= 55 && /ASSET_QPM\(1\)보다 빠름/.test(i3.st.warn || '') && iStat.rate === i3.st.obsQpm,
+    '★ 두 셈 사이 실제로 들어온 속도(분당 약 49)가 ASSET_QPM 보다 빠르면 그 속도로 어림 · 관리 화면에 알림', JSON.stringify({ obs: i3.st.obsQpm, warn: i3.st.warn }));
+  skew = 0;
+  // 지울 것이 모자라면 — 있는 만큼 지우고, 한 바퀴에 못 지우면 보호 시간을 줄여 보고, 그래도 없으면 '없음' 을 적고 10분 쉰다
   const eF = mkEnv({ ASSET_CAP: '2100' });   // 1,103개 → 빈자리 997 < 1,000 (목표 2,000 < 한도 2,100)
   const few = [0, 1, 2].map((i) => eF.seed('2DT', hex12(i), now - 30 * day));
   for (let i = 0; i < 1100; i++) eF.seed('2DT', hex12(100 + i), now - 40 * day, now - 600e3);   // 옛날에 만들었지만 10분 전에 씀
@@ -919,12 +1014,106 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
     && !kLast.st.sweeping && kLast.st.keepStep === undefined,
     '★ 24시간 안에 쓴 것만으로 차면 보호 시간을 6 → 1시간으로 줄여 지운다(3시간 전에 쓴 것) · 1시간 안에 쓴 것은 안 지움 · 끝나면 24시간으로 돌아감',
     JSON.stringify({ k: [k1, k2, k3].map((x) => x.gone.length), rest: kRest.map((x) => x.gone.length), step: kLast.st.keepStep }));
+  // 셈이 고르기 시간을 먹어도 '못 찾음' 으로 보지 않는다(12/1 검토: 고르기 시간을 셈 시작부터 재서 괜히 보호 시간을 줄였다)
+  const eT1 = mkEnv({ ASSET_CAP: '2100' });
+  const oldT1 = Array.from({ length: 1103 }, (_, i) => eT1.seed('2DT', hex12(i), now - 40 * day + i * 60e3));
+  const fT1 = eT1.FETCH;
+  eT1.FETCH = async (u, i) => { const b = JSON.parse(i.body || '{}'); if (new URL(u).searchParams.get('Action') === 'ListAssetGroups' && b.PageNumber && b.Filter.GroupType === 'LivenessFace') skew += 4000; return fT1(u, i); };
+  const t1r = await tick(eT1);
+  skew = 0; eT1.FETCH = fT1;
+  ok(t1r.gone.length > 0 && t1r.gone.every((id) => oldT1.includes(id)) && t1r.st.keepStep === undefined && !t1r.st.stuck,
+    '★ 셈이 24초 걸려도 그 뒤 15초 동안 골라 지운다 · 보호 시간을 줄이지 않는다', JSON.stringify({ g: t1r.gone.length, step: t1r.st.keepStep, stuck: t1r.st.stuck }));
+  // 앞쪽에 '옛날에 만들었지만 요즘 쓰는 것' 이 많아도 — 읽던 자리에서 이어 읽어 뒤의 지울 것에 닿는다(보호 시간은 안 줄인다)
+  const eR = mkEnv({ ASSET_CAP: '7299' });
+  for (let i = 0; i < 6000; i++) eR.seed('2DT', hex12(i), now - 100 * day + i * 1000, now - 600e3, `group-hot${Math.floor(i / 100)}`);
+  const behind = Array.from({ length: 300 }, (_, i) => eR.seed('2DT', hex12(10000 + i), now - 50 * day + i * 1000));
+  const fR = eR.FETCH;
+  eR.FETCH = async (u, i) => { const b = JSON.parse(i.body || '{}'); if (new URL(u).searchParams.get('Action') === 'ListAssets' && b.SortBy) skew += 1000; return fR(u, i); };
+  const rr = [];
+  for (let k = 0; k < 7; k++) { const x = await tick(eR); rr.push(x); if (x.gone.length) break; }
+  skew = 0; eR.FETCH = fR;
+  const rGone = rr.flatMap((x) => x.gone);
+  ok(rGone.length === 300 && rGone.every((id) => behind.includes(id)) && rr.length >= 4 && rr.every((x) => x.st.keepStep === undefined),
+    `★ 앞쪽 6,000개(10분 전에 씀)를 실행마다 이어 읽어 ${rr.length}번째에 뒤의 300개를 지운다 · 보호 시간은 그대로 24시간`, JSON.stringify(rr.map((x) => [x.gone.length, x.st.scan && x.st.scan['2DT']])));
+  // 만든 때를 못 읽는 것 · 종류 칸이 실존 인물인 것은 안 지운다(목록 거르기가 빠져도)
+  const eB = mkEnv({ ASSET_CAP: '2005' });
+  for (let i = 0; i < 1003; i++) eB.seed('2DT', hex12(100 + i), now - 40 * day, now - 600e3);
+  const badT = [eB.seed('2DT', hex12(1), now - 300 * day), eB.seed('2DT', hex12(2), now - 300 * day)];
+  eB.__bp.assets.get(badT[0]).CreateTime = 'not-a-time';
+  eB.__bp.assets.get(badT[1]).CreateTime = '';
+  const okB = eB.seed('2DT', hex12(3), now - 30 * day);
+  const badG = eB.emptyGroup('2DT', now - 300 * day); eB.__bp.groups.get(badG).CreateTime = 'garbage';
+  const lateEmpty = eB.emptyGroup('2DT', now - 35 * day);   // 목록 뒤쪽(21쪽째)의 오래된 빈 그룹 — 앞의 '못 읽는 때' 그룹을 '어린 것' 으로 보고 훑기를 끝내면 못 닿는다
+  const fB = eB.FETCH;
+  const touched = [];
+  eB.FETCH = async (u, i) => {
+    const a = new URL(u).searchParams.get('Action'), b = JSON.parse(i.body || '{}');
+    if (a === 'DeleteAsset' || a === 'DeleteAssetGroup') touched.push(b.Id);
+    const r = await fB(u, i);
+    if (a === 'ListAssets' && b.SortBy && !b.NextToken) {   // 서버 거르기가 빠진 날 — 실존 인물 항목이 섞여 온다
+      const j = await r.json();
+      j.Result.Items.unshift({ Id: 'face-x', Name: 'f', GroupType: 'LivenessFace', GroupId: 'face-g', CreateTime: iso(now - 900 * day), ProjectName: '2DT' });
+      return new Response(JSON.stringify(j));
+    }
+    return r;
+  };
+  for (let k = 0; k < 4; k++) await tick(eB);
+  ok(badT.every((id) => eB.__bp.assets.has(id)) && !eB.__bp.assets.has(okB) && eB.__bp.groups.has(badG) && !eB.__bp.groups.has(lateEmpty) && !touched.includes('face-x') && !touched.includes('face-g'),
+    '★ 만든 때를 못 읽는 에셋 · 빈 그룹은 안 지움(방금 만든 것일 수 있다) — 건너뛰기만 하고 뒤쪽 빈 그룹까지 훑음 · 종류가 실존 인물인 항목은 거르기가 빠져도 안 지움', JSON.stringify({ touched: touched.slice(0, 5), late: eB.__bp.groups.has(lateEmpty) }));
+  // 호출 하나가 멈춰도 10초(여기선 0.3초)에서 끊고 나머지를 지운다 — 다음 크론과 겹치지 않게
+  const eH = mkEnv({ ASSET_CAP: '2100', ASSET_SWEEP_CALL_MS: '300' });
+  for (let i = 0; i < 1103; i++) eH.seed('2DT', hex12(i), now - 40 * day + i * 60e3);
+  const fH = eH.FETCH;
+  let hung = false;
+  eH.FETCH = (u, i) => {
+    if (!hung && new URL(u).searchParams.get('Action') === 'DeleteAssetGroup') {
+      hung = true;
+      return new Promise((res, rej) => { const t = setTimeout(() => res(fH(u, i)), 5000); i.signal?.addEventListener('abort', () => { clearTimeout(t); rej(new Error('timed out')); }); });
+    }
+    return fH(u, i);
+  };
+  const hr = await tick(eH);
+  ok(hung && hr.ms < 3000 && hr.gone.length >= 399 && (hr.st.last.failed || []).some((f) => f.code === 'network'),
+    '★ 응답이 멈춘 호출은 끊고(network) 나머지 399개를 지운다', JSON.stringify({ ms: hr.ms, g: hr.gone.length, f: hr.st.last.failed }));
   // 셈을 못 하면 아무것도 안 지운다
   const eC = mkEnv({ ASSET_CAP: '100' });
   eC.seed('2DT', hex12(1), now - 30 * day);
   eC.__bp.countFault = (action, b) => action === 'ListAssets' && b.Filter.GroupType === 'AIGC' && b.ProjectName === 'Special';
   const c1 = await tick(eC);
-  ok(c1.gone.length === 0 && c1.st.error && c1.st.error.project === 'Special' && c1.st.next - c1.st.error.at === 5 * 60e3, '한 프로젝트라도 못 세면 안 지우고 5분 뒤 다시', JSON.stringify(c1.st.error));
+  ok(c1.gone.length === 0 && c1.st.error && c1.st.error.project === 'Special' && c1.st.next - c1.st.error.at === 5 * 60e3, '처음 보는 프로젝트를 못 세면 안 지우고 5분 뒤 다시', JSON.stringify(c1.st.error));
+  // 한 번 센 프로젝트를 못 읽으면 지난 값으로 · 처음 보는 프로젝트를 1시간 넘게 못 읽으면 0 으로 치고 넘어간다(그 하나 때문에 정리가 영영 멈추지 않게)
+  const eP = mkEnv({ ASSET_CAP: '1000000' });
+  for (let i = 0; i < 30; i++) eP.seed('AFX', hex12(i), now - 50 * day);
+  for (let i = 0; i < 20; i++) eP.seed('2DT', hex12(100 + i), now - 50 * day);
+  const p1 = await tick(eP);
+  eP.__bp.countFault = (action, b) => action === 'ListAssets' && b.Filter.GroupType === 'AIGC' && (b.ProjectName === 'AFX' || b.ProjectName === 'NEWP');
+  const p2 = (await call(eP, 'POST', '/admin/assets/sweep', { token: eP.ADMIN_KEY })).j.sweep.state;
+  eP.__bp.projects.push('NEWP');
+  const p3 = (await call(eP, 'POST', '/admin/assets/sweep', { token: eP.ADMIN_KEY })).j.sweep.state;
+  setState(eP, { countFail: { ...p3.countFail, NEWP: Date.now() - 2 * 3600e3 } });
+  const p4 = (await call(eP, 'POST', '/admin/assets/sweep', { token: eP.ADMIN_KEY })).j.sweep.state;
+  ok(p1.st.assets === 50 && !p2.error && JSON.stringify(p2.byProject.AFX) === JSON.stringify(p1.st.byProject.AFX) && p2.partial.includes('AFX') && p2.assets === 50
+    && p3.error && p3.error.project === 'NEWP' && p3.countFail.NEWP > 0 && !p4.error && p4.partial.includes('NEWP') && p4.assets === 50,
+    '★ 센 적 있는 프로젝트를 못 읽으면 지난 값(partial) · 처음 보는 프로젝트는 1시간까지 기다렸다 0 으로 치고 넘어감',
+    JSON.stringify({ p2: [p2.error, p2.partial], p3: p3.error && p3.error.project, p4: [p4.error, p4.partial] }));
+  // 30분 넘게 못 셌으면 지우지 않는다(어림은 최대 속도로 들어온다고 보니 오래 두면 끝없이 지운다)
+  const eL = mkEnv({ ASSET_CAP: '2100' });
+  for (let i = 0; i < 1103; i++) eL.seed('2DT', hex12(i), now - 40 * day + i * 60e3);
+  eL.__bp.countFault = (action, b) => action === 'ListAssets' && b.Filter.GroupType === 'AIGC' && b.ProjectName === 'RND_Mimesis_1';
+  const l0 = await tick(eL);   // 처음 셈부터 실패 → 안 지움
+  eL.__bp.countFault = null;
+  const l1 = await tick(eL);   // 셈 성공 → 정리
+  setState(eL, { at: Date.now() - 31 * 60e3, next: Date.now() + 3600e3, sweeping: true });
+  const l2 = await tick(eL);   // 마지막 셈이 31분 전 — 안 지운다
+  ok(l0.st.error && l0.gone.length === 0 && l1.gone.length > 0 && l2.bp === 0 && l2.gone.length === 0,
+    '★ 셈이 실패하면 · 마지막 셈이 30분 넘게 낡았으면 안 지운다', JSON.stringify({ l0: l0.gone.length, l1: l1.gone.length, l2: [l2.bp, l2.gone.length] }));
+  // 예외가 나도 상태에 crash 로 남기고 5분 안에 다시 센다(조용히 멈추지 않게)
+  const eX = mkEnv({ ASSET_CAP: '2100' });
+  eX.seed('2DT', hex12(1), now - 30 * day);
+  await tick(eX);
+  Object.defineProperty(eX, 'ASSET_KEEP_HOURS', { get() { throw new Error('boom'); }, configurable: true });
+  const x1 = await tick(eX);
+  ok(x1.st.crash && /boom/.test(x1.st.crash.message) && x1.st.next <= Date.now() + 5 * 60e3, '예외 → 상태에 crash · 5분 안에 다시', JSON.stringify(x1.st.crash));
   // 실존 인물 · 그룹도 센다 / 실존 인물 개수를 못 읽어도 막지 않는다(partial)
   const eG = mkEnv({ ASSET_CAP: '1000000' });
   eG.__bp.face = { '2DT': 7 };
@@ -933,27 +1122,34 @@ console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)'
   eG.__bp.countFault = (action, b) => action === 'ListAssetGroups' && b.Filter.GroupType === 'LivenessFace' && b.ProjectName === 'AFX';
   const g1 = await tick(eG);
   ok(g1.st.assets === 7 && g1.st.groups === 2 && JSON.stringify(g1.st.byProject['2DT']) === '[0,7,0]' && JSON.stringify(g1.st.partial) === '["AFX"]', '실존 인물 에셋 · 그룹(두 종류) 도 셈, 못 읽은 곳은 partial', JSON.stringify(g1.st));
-  // 끄는 스위치 · 한도가 여유선보다 작으면 안 지움
+  // 끄는 스위치 · 한도가 목표 빈자리보다 작으면 안 지움
   const eO = mkEnv({ ASSET_CAP: '1050', ASSET_SWEEP: '0' });
   eO.seed('2DT', hex12(1), now - 30 * day);
   const o1 = await tick(eO);
   ok(o1.bp === 0 && o1.kv === 0 && o1.st === null, 'ASSET_SWEEP=0 이면 아무것도 안 함');
-  const eT = mkEnv({ ASSET_CAP: '1500', ASSET_QPM: '120' });   // 여유 5,000 · 목표 10,000 > 한도 1,500
+  const eT = mkEnv({ ASSET_CAP: '1500', ASSET_QPM: '120' });   // 시작선 4,000 · 목표 8,000 > 한도 1,500
   const tT = await enrollAs(eT, KEY_TA36, 'PC-T'); await call(eT, 'GET', '/v1/assets/project', { token: tT });
   for (let i = 0; i < 10; i++) eT.seed('2DT', hex12(i), now - 30 * day);
   const t1 = await tick(eT);
   ok(t1.gone.length === 0 && /정리하지 않음/.test(t1.st.note || ''), '한도가 목표 빈자리보다 작으면(무료 등급으로 떨어졌을 때 등) 다 지우지 않는다', t1.st.note);
+  // 초당 부르는 수를 지킨다(BytePlus 한도는 계정 전체 — 앱 실시간 등록 몫을 남긴다)
+  const eQ = mkEnv({ ASSET_CAP: '1000000', ASSET_SWEEP_PACE: undefined });
+  eQ.seed('2DT', hex12(1), now - 30 * day);
+  const q1 = await tick(eQ);
+  ok(q1.ms >= 2500 && q1.st.assets === 1, `★ 셈 24번(ListAssets 12 · ListAssetGroups 12)을 초당 5 · 4번 안으로 — ${q1.ms}ms`);
   // 관리 화면 — 지금 세기(관리자 키) · 상태 보기
   const noKey = await call(eS, 'POST', '/admin/assets/sweep', {});
   const withKey = await call(eS, 'POST', '/admin/assets/sweep', { token: eS.ADMIN_KEY });
   const stS = await call(eS, 'GET', '/admin/status', { token: eS.ADMIN_KEY });
-  ok(noKey.status === 401 && withKey.status === 200 && withKey.j.sweep.cap === 2400 && withKey.j.sweep.headroom === 1000 && withKey.j.sweep.target === 2000
-    && stS.j.assets.sweep.state.assets === withKey.j.sweep.state.assets, '관리 화면: 지금 세기(키 필요) · 한도 · 여유 · 목표 · 상태', JSON.stringify(withKey.j.sweep).slice(0, 160));
-  const adv = (await call(mkEnv({ ASSET_QPM: undefined, ASSET_CAP: undefined }), 'GET', '/admin/status', { token: eS.ADMIN_KEY })).j.assets.sweep;
-  const pre = (await call(mkEnv({ ASSET_QPM: '300', ASSET_CAP: '5000000' }), 'GET', '/admin/status', { token: eS.ADMIN_KEY })).j.assets.sweep;
-  ok(adv.cap === 1000000 && adv.qpm === 120 && adv.headroom === 5000 && adv.target === 10000 && pre.headroom === 12000 && pre.target === 24000 && adv.keepHours === 24,
-    '여유선은 분당 한도에서 — 기본(Advanced) 100만 · 120 → 5,000 · 10,000 / Premium 300 → 12,000 · 24,000', JSON.stringify({ adv, pre }));
+  ok(noKey.status === 401 && withKey.status === 200 && withKey.j.sweep.cap === 2400 && withKey.j.sweep.start === 1000 && withKey.j.sweep.target === 2000
+    && stS.j.assets.sweep.state.assets === withKey.j.sweep.state.assets, '관리 화면: 지금 세기(키 필요) · 한도 · 시작선 · 목표 · 상태', JSON.stringify(withKey.j.sweep).slice(0, 160));
+  const dflt = { ASSET_QPM: undefined, ASSET_CAP: undefined, ASSET_BUFFER_HOURS: undefined };
+  const adv = (await call(mkEnv(dflt), 'GET', '/admin/status', { token: eS.ADMIN_KEY })).j.assets.sweep;
+  const pre = (await call(mkEnv({ ...dflt, ASSET_QPM: '300', ASSET_CAP: '5000000' }), 'GET', '/admin/status', { token: eS.ADMIN_KEY })).j.assets.sweep;
+  ok(adv.cap === 1000000 && adv.qpm === 120 && adv.start === 173000 && adv.target === 346000 && adv.urgent === 5000 && pre.start === 432000 && pre.target === 864000 && pre.urgent === 12000 && adv.keepHours === 24 && adv.bufferHours === 24,
+    '시작선은 분당 한도 × 하루 — 기본(Advanced) 100만 · 120 → 173,000(17%) · 목표 346,000 / Premium 300 → 432,000 · 864,000', JSON.stringify({ adv, pre }));
   ok([withKey.text, stS.text].every((t) => !t.includes(AK) && !t.includes(SK)), '상태에 AK/SK 없음');
+  Date.now = realNow;
 }
 
 console.log('\n[16] 어셋 — 팀 키를 재발급하면 프로젝트를 다시 찾는다');
