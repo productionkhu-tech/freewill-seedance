@@ -12,11 +12,13 @@ let pass = 0, fail = 0;
 const ok = (c, name, d = '') => { c ? pass++ : fail++; console.log(`  ${c ? 'PASS' : 'FAIL'}  ${name}${d ? '  — ' + d : ''}`); };
 
 class MemKV {
-  constructor() { this.m = new Map(); this.reads = 0; this.writes = 0; }
+  constructor() { this.m = new Map(); this.reads = 0; this.writes = 0; this.lists = 0; }
+  get ops() { return this.reads + this.writes + this.lists; }   // Cloudflare 는 실행 한 번에 KV 1,000번까지
   async get(k) { this.reads++; const v = this.m.get(k); return v ? v.value : null; }
   async put(k, value, o = {}) { this.writes++; this.m.set(k, { value: String(value), metadata: o.metadata, ttl: o.expirationTtl }); }
   async delete(k) { this.writes++; this.m.delete(k); }   // Cloudflare 도 지우기를 쓰기로 센다
   async list({ prefix = '', cursor } = {}) {
+    this.lists++;
     const keys = [...this.m.entries()].filter(([k]) => k.startsWith(prefix)).map(([name, v]) => ({ name, metadata: v.metadata }));
     return { keys, list_complete: true, cursor };
   }
@@ -352,12 +354,29 @@ function fakeBytePlus() {
       st.assets.set(Id, { Id, Status: 'Processing', GroupId: b.GroupId, AssetType: b.AssetType, ProjectName: b.ProjectName, URL: b.URL, Name: b.Name, CreateTime: new Date().toISOString().replace(/\.\d+Z$/, 'Z') });   // 실측 모양(ISO, 초까지)
       return reply({ Id });
     }
-    if (action === 'ListAssets') {
+    if (action === 'ListAssets' || action === 'ListAssetGroups') {
       const f = b.Filter;
-      if (!f || f.GroupType !== 'AIGC' || !b.ProjectName) return fault('InvalidParameter.Filter', 'Filter.GroupType required');
-      const eff = (a) => (/fail/.test(a.URL || '') ? 'Failed' : a.Status);
-      const all = [...st.assets.values()].filter((a) => a.ProjectName === b.ProjectName && (!f.Name || a.Name.includes(f.Name))   // 이름은 부분 일치(문서대로)
-        && (!f.Statuses || f.Statuses.includes(eff(a)))).map((a) => ({ ...a, Status: eff(a) }));
+      if (!f || !['AIGC', 'LivenessFace'].includes(f.GroupType) || !b.ProjectName) return fault('InvalidParameter.Filter', 'Filter.GroupType required');
+      (st.listBodies = st.listBodies || []).push({ action, ...b });
+      if (st.countFault && b.PageNumber && st.countFault(action, b)) return fault('InternalError', 'count failed');
+      let all;
+      if (action === 'ListAssetGroups') {
+        all = [...st.groups.entries()].map(([Id, g]) => ({ Id, ...g, GroupType: g.GroupType || 'AIGC' }))
+          .filter((g) => g.ProjectName === b.ProjectName && g.GroupType === f.GroupType);
+      } else if (f.GroupType === 'LivenessFace') {
+        all = Array.from({ length: (st.face && st.face[b.ProjectName]) || 0 }, (_, i) => ({ Id: `face-${i}`, Name: `face-${i}`, CreateTime: '2026-11-01T00:00:00Z' }));
+      } else {
+        const eff = (a) => (/fail/.test(a.URL || '') ? 'Failed' : a.Status);
+        all = [...st.assets.values()].filter((a) => a.ProjectName === b.ProjectName && (!f.Name || a.Name.includes(f.Name))   // 이름은 부분 일치(문서대로)
+          && (!f.Statuses || f.Statuses.includes(eff(a)))).map((a) => ({ ...a, Status: eff(a) }));
+      }
+      // 정렬 — 문서: SortBy 기본 CreateTime · SortOrder 기본 Desc
+      const by = b.SortBy || 'CreateTime', dir = b.SortOrder === 'Asc' ? 1 : -1;
+      all.sort((x, y) => dir * ((Date.parse(x[by]) || 0) - (Date.parse(y[by]) || 0)));
+      if (b.PageNumber) {   // 쪽 번호 방식 — TotalCount 는 이때만(문서)
+        const n = b.PageSize || 10, from = (b.PageNumber - 1) * n;
+        return reply({ Items: all.slice(from, from + n), TotalCount: all.length, PageNumber: b.PageNumber, PageSize: n });
+      }
       const from = Number(b.NextToken || 0), n = b.MaxResults || 10;
       return reply({ Items: all.slice(from, from + n), NextToken: from + n < all.length ? String(from + n) : '' });
     }
@@ -745,6 +764,118 @@ console.log('\n[15c] 어셋 — 보관함이 차면 오래 안 쓴 것부터 정
   const m3 = await reg(eE, tE, [{ key: 'abcabcabcabc.png', type: 'Image', url: 'https://r2.example/m1' }]);
   ok(m3.j.items[0].status === 'Processing' && m3.j.items[0].id !== m1id && bpE.assets.has(m3.j.items[0].id), '★ 지운 사진을 다시 등록 → 옛 id 가 아니라 새로 만듦', m3.text);
   ok(bpE.sigBad.length === 0 && (bpE.calls.DeleteAsset || 0) === (bpE.deleted || []).length, `DeleteAsset ${bpE.calls.DeleteAsset || 0}번 · 서명 모두 맞음`);
+  const evList = (bpE.listBodies || []).filter((x) => x.action === 'ListAssets' && !x.Filter.Name);
+  ok(evList.length > 0 && evList.every((x) => x.SortBy === 'CreateTime' && x.SortOrder === 'Asc'), '★ 정리 목록은 만든 순 오래된 것부터(기본 Desc 면 가장 새것 2,000개만 봤다, 12/1 고침)');
+}
+
+console.log('\n[15d] 어셋 — 보관함 미리 비우기(크론 · 26.12.01~)');
+{
+  const day = 86400e3, now = Date.now();
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+  const hex12 = (i) => i.toString(16).padStart(12, '0') + '.png';
+  const tick = async (e) => {   // 크론 한 번 — Cloudflare 처럼 scheduled(event, env, ctx)
+    const waits = [];
+    const kv0 = e.SD_TOKENS.ops, bp0 = Object.values(e.__bp.calls).reduce((a, b) => a + b, 0), d0 = (e.__bp.deleted || []).length;
+    await worker.scheduled({ cron: '* * * * *', scheduledTime: Date.now() }, e, { waitUntil: (p) => waits.push(p) });
+    await Promise.all(waits);
+    const st = JSON.parse(e.SD_TOKENS.m.get('sweep:assets')?.value || 'null');
+    return { st, kv: e.SD_TOKENS.ops - kv0, bp: Object.values(e.__bp.calls).reduce((a, b) => a + b, 0) - bp0, gone: (e.__bp.deleted || []).slice(d0) };
+  };
+  const mkEnv = (extra = {}) => {
+    const bpS = fakeBytePlus();
+    bpS.projects.push('RND_Mimesis_1');
+    const e = { ...assetEnv(bpS), ASSET_QPM: '1', TEAM_PROJECTS: '{"Special":"AFX"}', ...extra };   // 분당 1 → 여유 1,000 · 목표 2,000
+    e.__bp = bpS;
+    let n = 0;
+    e.seed = (p, Name, created, last) => {
+      const Id = `asset-s${String(++n).padStart(5, '0')}`;
+      bpS.assets.set(Id, { Id, Name, Status: 'Active', GroupId: 'g0', AssetType: 'Image', ProjectName: p, URL: 'https://x/' + Name, CreateTime: iso(created), ...(last ? { LastInferenceTime: iso(last) } : {}) });
+      return Id;
+    };
+    return e;
+  };
+  // 이 앱의 프로젝트 2DT(TA · 앱이 찾아 둔 것) · AFX(Special · TEAM_PROJECTS) / 남의 프로젝트 RND_Mimesis_1
+  const eS = mkEnv({ ASSET_CAP: '2400' });
+  const tS = await enrollAs(eS, KEY_TA36, 'PC-S');
+  await call(eS, 'GET', '/v1/assets/project', { token: tS });
+  const eligible = [];
+  for (let i = 0; i < 1000; i++) eligible.push({ id: eS.seed('2DT', hex12(i), now - 100 * day + i * 120e3), t: now - 100 * day + i * 120e3 });
+  for (let i = 0; i < 100; i++) eligible.push({ id: eS.seed('AFX', hex12(3000 + i), now - 100 * day + i * 1200e3 + 60e3), t: now - 100 * day + i * 1200e3 + 60e3 });   // 2DT 사이사이
+  const recent = Array.from({ length: 50 }, (_, i) => eS.seed('2DT', hex12(5000 + i), now - 200 * day, now - 3600e3));   // 더 옛날에 만들었지만 1시간 전에 씀
+  const manual = Array.from({ length: 10 }, (_, i) => eS.seed('2DT', `hero_${i}`, now - 300 * day));                      // 콘솔에서 사람이 올린 것
+  const fresh = Array.from({ length: 20 }, (_, i) => eS.seed('2DT', hex12(9000 + i), now - 3600e3));                     // 하루 안에 만든 것
+  const mim = Array.from({ length: 300 }, (_, i) => eS.seed('RND_Mimesis_1', hex12(20000 + i), now - 400 * day));         // 남의 팀 — 같은 꼴 이름
+  eS.__bp.face = { '2DT': 0 };
+  eligible.sort((a, b) => a.t - b.t);
+  const keep = new Set([...recent, ...manual, ...fresh, ...mim]);
+  // 1,480개 / 한도 2,400 → 빈자리 920 < 여유 1,000 → 2,000 이 될 때까지(1,080개) 지운다 — 한 번에 400개까지
+  const r1 = await tick(eS);
+  ok(r1.st.assets === 1480 && r1.st.sweeping === true && r1.gone.length === 400, '★ 계정 전체(남의 팀 포함 1,480)를 세고 빈자리 920 < 여유 1,000 → 이번에 400개', JSON.stringify({ a: r1.st.assets, sw: r1.st.sweeping, g: r1.gone.length }));
+  const want1 = new Set(eligible.slice(0, 400).map((x) => x.id));
+  ok(r1.gone.every((id) => want1.has(id)), '★ 두 프로젝트를 섞어 만든 순 가장 오래된 400개(최근에 쓴 옛 것은 건너뜀)');
+  ok(r1.kv <= 1000, `KV 는 실행 한 번에 1,000번 안(${r1.kv}번)`);
+  const r2 = await tick(eS);
+  const r3 = await tick(eS);
+  const allGone = [...r1.gone, ...r2.gone, ...r3.gone];
+  ok(r2.gone.length === 400 && r3.gone.length >= 279 && r3.gone.length <= 282 && r3.st.sweeping === false, '정리 중엔 셈을 기다리지 않고 다음 분에 이어서 → 목표(빈자리 2,000)에 닿으면 멈춤', `${r2.gone.length} · ${r3.gone.length} · ${r3.st.sweeping}`);
+  ok(allGone.every((id) => !keep.has(id)), '★ 남의 팀 프로젝트 · 최근에 쓴 것 · 사람이 올린 것 · 하루 안에 만든 것은 하나도 안 지움');
+  ok(eS.__bp.calls.DeleteAsset === allGone.length && eS.__bp.sigBad.length === 0, `DeleteAsset ${allGone.length}번 · 서명 모두 맞음`);
+  const r4 = await tick(eS);
+  ok(r4.gone.length === 0 && r4.bp === 0 && r4.kv === 1, '할 일 없으면 KV 한 번 읽고 끝(BytePlus 0번)', JSON.stringify({ bp: r4.bp, kv: r4.kv }));
+  ok(r1.st.next - r1.st.at === 5 * 60e3, '정리 중엔 5분 뒤 다시 셈');
+  const ev = await call(eS, 'POST', '/v1/assets/evicted', { token: tS, body: { since: 0 } });
+  const in2DT = allGone.filter((id) => id <= 'asset-s01000');   // s00001~s01000 이 2DT, s01001~ 이 AFX
+  ok(ev.status === 200 && ev.j.items.length === in2DT.length && in2DT.length > 0, `앱이 '지워짐' 을 받는다(2DT 에서 지운 ${in2DT.length}개)`, ev.text.slice(0, 120));
+  // 여유가 있으면 세기만 · 다음 셈은 스스로(빈자리 ÷ 분당 한도, 5분~1시간)
+  const eI = mkEnv({ ASSET_CAP: '1000000' });
+  for (let i = 0; i < 30; i++) eI.seed('2DT', hex12(i), now - 50 * day);
+  const i1 = await tick(eI);
+  ok(i1.gone.length === 0 && i1.st.assets === 30 && i1.st.next - i1.st.at === 60 * 60e3 && !i1.st.sweeping, '여유 많으면 세기만, 다음 셈은 1시간 뒤', JSON.stringify({ n: i1.st.next - i1.st.at }));
+  const i2 = await tick(eI);
+  ok(i2.bp === 0 && i2.kv === 1, '그 사이 크론은 KV 한 번 읽고 끝');
+  // 지울 것이 모자라면 — 있는 만큼 지우고, 다음엔 '없음' 을 적고 10분 쉰다
+  const eF = mkEnv({ ASSET_CAP: '2100' });   // 1,103개 → 빈자리 997 < 1,000 (목표 2,000 < 한도 2,100)
+  const few = [0, 1, 2].map((i) => eF.seed('2DT', hex12(i), now - 30 * day));
+  for (let i = 0; i < 1100; i++) eF.seed('2DT', hex12(100 + i), now - 40 * day, now - 600e3);   // 옛날에 만들었지만 10분 전에 씀
+  const tF = await enrollAs(eF, KEY_TA36, 'PC-F'); await call(eF, 'GET', '/v1/assets/project', { token: tF });
+  const f1 = await tick(eF), f2 = await tick(eF), f3 = await tick(eF);
+  ok(f1.gone.length === 3 && few.every((id) => f1.gone.includes(id)) && f2.gone.length === 0 && /없음/.test(f2.st.stuck || '') && f2.st.pauseUntil > Date.now() && f3.bp === 0,
+    '지울 게 다 떨어지면 이유를 적고 10분 쉰다(그동안 BytePlus 0번)', JSON.stringify({ g1: f1.gone.length, stuck: f2.st.stuck, b3: f3.bp }));
+  // 셈을 못 하면 아무것도 안 지운다
+  const eC = mkEnv({ ASSET_CAP: '100' });
+  eC.seed('2DT', hex12(1), now - 30 * day);
+  eC.__bp.countFault = (action, b) => action === 'ListAssets' && b.Filter.GroupType === 'AIGC' && b.ProjectName === 'Special';
+  const c1 = await tick(eC);
+  ok(c1.gone.length === 0 && c1.st.error && c1.st.error.project === 'Special' && c1.st.next - c1.st.error.at === 5 * 60e3, '한 프로젝트라도 못 세면 안 지우고 5분 뒤 다시', JSON.stringify(c1.st.error));
+  // 실존 인물 · 그룹도 센다 / 실존 인물 개수를 못 읽어도 막지 않는다(partial)
+  const eG = mkEnv({ ASSET_CAP: '1000000' });
+  eG.__bp.face = { '2DT': 7 };
+  eG.__bp.groups.set('group-x1', { Name: 'a', GroupType: 'AIGC', ProjectName: '6T' });
+  eG.__bp.groups.set('group-x2', { Name: 'b', GroupType: 'LivenessFace', ProjectName: '6T' });
+  eG.__bp.countFault = (action, b) => action === 'ListAssetGroups' && b.Filter.GroupType === 'LivenessFace' && b.ProjectName === 'AFX';
+  const g1 = await tick(eG);
+  ok(g1.st.assets === 7 && g1.st.groups === 2 && JSON.stringify(g1.st.byProject['2DT']) === '[0,7,0]' && JSON.stringify(g1.st.partial) === '["AFX"]', '실존 인물 에셋 · 그룹(두 종류) 도 셈, 못 읽은 곳은 partial', JSON.stringify(g1.st));
+  // 끄는 스위치 · 한도가 여유선보다 작으면 안 지움
+  const eO = mkEnv({ ASSET_CAP: '1050', ASSET_SWEEP: '0' });
+  eO.seed('2DT', hex12(1), now - 30 * day);
+  const o1 = await tick(eO);
+  ok(o1.bp === 0 && o1.kv === 0 && o1.st === null, 'ASSET_SWEEP=0 이면 아무것도 안 함');
+  const eT = mkEnv({ ASSET_CAP: '1500', ASSET_QPM: '120' });   // 여유 5,000 · 목표 10,000 > 한도 1,500
+  const tT = await enrollAs(eT, KEY_TA36, 'PC-T'); await call(eT, 'GET', '/v1/assets/project', { token: tT });
+  for (let i = 0; i < 10; i++) eT.seed('2DT', hex12(i), now - 30 * day);
+  const t1 = await tick(eT);
+  ok(t1.gone.length === 0 && /정리하지 않음/.test(t1.st.note || ''), '한도가 목표 빈자리보다 작으면(무료 등급으로 떨어졌을 때 등) 다 지우지 않는다', t1.st.note);
+  // 관리 화면 — 지금 세기(관리자 키) · 상태 보기
+  const noKey = await call(eS, 'POST', '/admin/assets/sweep', {});
+  const withKey = await call(eS, 'POST', '/admin/assets/sweep', { token: eS.ADMIN_KEY });
+  const stS = await call(eS, 'GET', '/admin/status', { token: eS.ADMIN_KEY });
+  ok(noKey.status === 401 && withKey.status === 200 && withKey.j.sweep.cap === 2400 && withKey.j.sweep.headroom === 1000 && withKey.j.sweep.target === 2000
+    && stS.j.assets.sweep.state.assets === withKey.j.sweep.state.assets, '관리 화면: 지금 세기(키 필요) · 한도 · 여유 · 목표 · 상태', JSON.stringify(withKey.j.sweep).slice(0, 160));
+  const adv = (await call(mkEnv({ ASSET_QPM: undefined, ASSET_CAP: undefined }), 'GET', '/admin/status', { token: eS.ADMIN_KEY })).j.assets.sweep;
+  const pre = (await call(mkEnv({ ASSET_QPM: '300', ASSET_CAP: '5000000' }), 'GET', '/admin/status', { token: eS.ADMIN_KEY })).j.assets.sweep;
+  ok(adv.cap === 1000000 && adv.qpm === 120 && adv.headroom === 5000 && adv.target === 10000 && pre.headroom === 12000 && pre.target === 24000 && adv.keepHours === 24,
+    '여유선은 분당 한도에서 — 기본(Advanced) 100만 · 120 → 5,000 · 10,000 / Premium 300 → 12,000 · 24,000', JSON.stringify({ adv, pre }));
+  ok([withKey.text, stS.text].every((t) => !t.includes(AK) && !t.includes(SK)), '상태에 AK/SK 없음');
 }
 
 console.log('\n[16] 어셋 — 팀 키를 재발급하면 프로젝트를 다시 찾는다');

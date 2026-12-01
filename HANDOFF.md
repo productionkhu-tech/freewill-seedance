@@ -833,6 +833,25 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   **정리 알아채기(11/24~, 사용자 "앱에서 안 꼬이게 잘")**: 지울 때 KV `ast:ev:<project>:<at>:<id>`(30일) 기록 → `/v1/assets/evicted`(since → 목록 · until,
   목록 지연 2분). 앱 `bp-certify checkEvicted`/`startEvictWatch`(켤 때 8초 뒤 한 번 · 1시간마다 — 26.11.25 에 10분 · 창 돌아올 때에서 줄임, 사용자 "워커에 부담")가 물어 **active 인 것만** '지워짐'
   (BpAssetEntry `gone`) · 칸 회색 배지 · 라이브러리 '지워짐' · 영상 기억 지움. 쓸 때 자동으로 다시 등록. 시험 gateway.test [15c](174 통과) · `portrait\t-evict.mjs` 12.
+  **12/1 고침**: 정리 목록을 `SortBy CreateTime · SortOrder Asc` 로 받는다 — 정렬을 안 주면 BytePlus 기본이 **Desc(가장 새것부터)** 라 2,000개만 보는
+  evictIdle 이 보관함이 클 때 하루 안에 만든 것만 보고 지울 후보 0 이었다.
+- **보관함 미리 비우기(26.12.01~, 사용자 "B2C 하면 100만 금방 참 — 주기적으로 돌면서 양 다 찬다 싶으면 정리")** — 게이트웨이 크론(`wrangler.toml [triggers]`
+  1분마다) → `assetSweep`. evictIdle 은 거절된 순간의 뒷받침으로 그대로 둔다.
+  - **숫자는 둘만**(등급마다 다르고 API 로 못 읽음): `ASSET_CAP` · `ASSET_QPM`(대시보드 변수, 기본 Advanced 1,000,000 · 120 / Premium 이면 5,000,000 · 300 —
+    BytePlus 구매 안내 등급표, 12/1 확인). 여유 = 분당 한도 × 40분(천 단위 올림: 5,000 / 12,000), 빈자리가 여유 밑이면 **여유 × 2 까지** 지운다.
+    한도 ≤ 목표 빈자리면(무료 등급으로 떨어진 경우 등) 안 지우고 `note`. `ASSET_KEEP_HOURS`(기본 24) · 끄기 `ASSET_SWEEP="0"`.
+  - **세기**: ListProjects 의 프로젝트마다 `ListAssets` · `ListAssetGroups`(AIGC · LivenessFace) 를 `PageNumber=1 · PageSize=1` → `TotalCount`
+    (쪽 번호 방식일 때만 온다 — 문서). **계정 전체(두 팀 · 실존 인물 포함)**. AIGC 를 하나라도 못 세면 안 지움(`error`, 5분 뒤). 실존 인물 · 그룹은 못 읽어도
+    막지 않고 `partial`. 다음 셈은 스스로 — (빈자리 − 여유) ÷ 분당 한도, 5분~1시간. 정리 중엔 5분. 그 사이 크론은 KV 한 번 읽고 끝.
+  - **지우기**: **이 앱 팀 키의 프로젝트만**(`ownProjects` = `ast:proj` 의 지금 키 지문 · `TEAM_PROJECTS`). 두 팀(미메시스 · 이비키아)도 '파일 해시를 Name 으로'
+    안내받아 이름 꼴이 같다 — 이름만 보고 지우면 남의 것을 지운다. 이름이 내용 key 꼴 · 24시간 넘게 안 쓴 AIGC 에셋을 **만든 순**(LastInferenceTime 정렬은
+    API 에 없음 — 만든 순으로 훑으며 최근에 쓴 것을 건너뜀, 프로젝트를 섞어서). 실행 한 번에 **400개 · 50초까지**(Cloudflare KV 실행당 1,000번, 하나에 2번 —
+    `ast:a` 지우기 · `ast:ev` 남기기. done 잠금은 TTL 60초라 이미 없음) · DeleteAsset 셋씩. 지울 게 없으면 `stuck` 적고 10분 쉼.
+  - **그룹은 세기만** — `DeleteAssetGroup` 은 안의 에셋까지 지운다(문서). 그룹 자리가 여유 밑이면 `groupsLow` 만(앱은 인물마다 그룹 하나라 B2C 땐 따로 정할 것).
+  - 상태: KV `sweep:assets`(관리 화면 '에셋 보관함' 줄 · 프로젝트별 [AIGC, 실존 인물, 그룹]) · 지금 세기 `POST /admin/assets/sweep`(관리자 키).
+  - 알려진 한계: `/v1/assets/evicted` 는 `ast:ev:<project>:` 를 오래된 것부터 10쪽(1만 개)까지만 훑는다 — 한 프로젝트에서 30일에 1만 개 넘게 지우면
+    앱의 '지워짐' 표시가 늦다(보낼 때 'not found' 로 다시 등록하는 길은 그대로).
+  - 시험 gateway.test [15d](194 통과 · 일부러 깬 8가지 모두 잡힘: 모든 프로젝트에서 지우기 · 새것부터 · 최근 것도 · 한도 막기 · 쉬기 · 한 번 2000 · 못 세도 진행 · evictIdle 정렬).
 - **영상 속 인물(앱이 안 만든 v2v 원본)**: 앱이 만든 Seedance 영상(같은 계정 · 30일 · 원본)은 그대로 통과. 그 밖의 영상은 —
   사람 없음 · 그림체면 통과 / AI 가상 인물이면 BytePlus 가 Video 에셋도 받는다(문서: 비공개 가상 인물 라이브러리 = image · video · audio, 영상은 처리가
   더 느림 · 막히면 앱이 자동으로 Video 에셋 등록 — 위 '영상(v2v) 인물도 자동 인증') / **실존 배우가 나오는 실사 플레이트는 실존 인물 길만** —

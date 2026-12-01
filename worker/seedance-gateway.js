@@ -44,6 +44,9 @@
 //   시크릿  BP_ASSET_AK · BP_ASSET_SK — 어셋 전용 IAM 사용자(seedance-asset-gateway). PC 에는 절대 내려주지 않는다.
 //   변수    TEAM_PROJECTS(JSON {"TA":"2DT"} — 찾기보다 우선) · BP_OPENAPI_HOST · BP_ASSET_HOST(시험용) · ASSET_TEST_HTTP("1" 이면
 //           http://127.0.0.1 · localhost 주소 허용 — 시험용)
+//           ASSET_CAP · ASSET_QPM(보관 한도 · CreateAsset 분당 한도 — 기본 Advanced 1000000 · 120, Premium 이면 5000000 · 300) ·
+//           ASSET_KEEP_HOURS(기본 24) · ASSET_SWEEP("0" 이면 보관함 미리 비우기 끔)
+//   크론    1분마다(wrangler.toml) — 보관함 미리 비우기(assetSweep). 셀 때가 아니면 KV 한 번 읽고 끝.
 //
 // ── KV 쓰기 (월 포함량으로 계산, 넘으면 과금, 나노바나나와 공유) ─────────────────────────────
 // 등록(PC 당 한 번) · 입장권 기억(키 하나당 한 번) · 묶음을 받은 기록(PC 당 12시간에 한 번까지, 묶음이 바뀌면 바로) ·
@@ -502,7 +505,8 @@ async function pool(list, n, fn) {
 const maskedMatch = (item, k) => Boolean(item && item.Status === 'Active' && typeof item.Key === 'string'
   && item.Key.length === k.length && item.Key.slice(0, 8) === k.slice(0, 8) && item.Key.slice(-8) === k.slice(-8));
 
-async function discoverProject(env, key) {
+// 계정의 프로젝트 이름 전부(iam ListProjects). 팀 → 프로젝트 찾기와 보관함 세기(assetSweep)가 같이 쓴다.
+async function listProjectNames(env) {
   const names = [];
   let fetched = 0;   // 받은 줄 수(이름 없는 줄 포함) — Offset 은 이걸로. 거른 수로 넘기면 같은 줄을 또 받는다.
   for (let page = 0; page < 20; page++) {
@@ -514,6 +518,13 @@ async function discoverProject(env, key) {
     for (const p of rows) { const n = p && p.ProjectName; if (typeof n === 'string' && n && !names.includes(n)) names.push(n); }
     if (rows.length < 100 || !(Number(r.result.Total) > fetched)) break;
   }
+  return { ok: true, names };
+}
+
+async function discoverProject(env, key) {
+  const pl = await listProjectNames(env);
+  if (!pl.ok) return pl;
+  const names = pl.names;
   const hits = await pool(names, 6, async (ProjectName) => {
     for (let PageNumber = 1; PageNumber <= 20; PageNumber++) {
       const r = await bpCallRetry(env, { host: openapiHost(env), service: 'ark', version: ARK_VERSION, action: 'ListApiKeys', body: { ProjectName, PageSize: 100, PageNumber } });
@@ -670,11 +681,27 @@ const toMs = (t) => {
   const p = Date.parse(t);
   return Number.isFinite(p) ? p : 0;
 };
+// 이 앱이 만든 에셋 하나 지우기 — evictIdle · assetSweep 가 같이 쓴다. 지운 에셋의 KV 기록(ast:a)을 지우고 지운 기록(ast:ev)을 남긴다.
+// lock: 잠금 자리의 'done:<id>'(만든 뒤 60초)도 지운다 — 남아 있으면 그 사진을 다시 등록할 때 '방금 만든 것' 으로 지운 옛 id 를 돌려준다
+// (11/24 시험 앱에서 찾음). assetSweep 는 24시간 넘은 것만 지워 그 표(TTL 60초)가 이미 없으니 KV 를 아끼려고 안 지운다.
+// → { ok } | { ok:false, rate?, code, message }
+async function dropAsset(env, project, x, { lock = false } = {}) {
+  const d = await bpCallRetry(env, { host: assetHost(env), service: 'ark', version: ARK_VERSION, action: 'DeleteAsset', body: { Id: x.Id, ProjectName: project } });
+  if (!d.ok && !isNotFound(d)) return d;
+  try { await env.SD_TOKENS.delete(`ast:a:${project}:${x.Name}`); } catch {}
+  if (lock) { try { await env.SD_TOKENS.delete(`ast:lock:${project}:${x.Name}`); } catch {} }
+  const at = Date.now();
+  try { await env.SD_TOKENS.put(`ast:ev:${project}:${at}:${x.Id}`, JSON.stringify({ id: String(x.Id), name: x.Name, at }), { metadata: { id: String(x.Id), at }, expirationTtl: EVICT_LOG_TTL }); } catch {}
+  return { ok: true };
+}
+
 async function evictIdle(env, project, max) {
   const all = [];
   let NextToken;
+  // 만든 순 오래된 것부터 받는다(26.12.01~) — 정렬을 안 주면 BytePlus 기본(CreateTime Desc)이라 가장 새것 2,000개만 보고,
+  // 보관함이 크면 그것들은 다 하루 안에 만든 것이라 지울 후보를 못 찾았다.
   for (let page = 0; page < 20; page++) {
-    const r = await arkCall(env, 'ListAssets', { Filter: { GroupType: 'AIGC' }, MaxResults: 100, ProjectName: project, ...(NextToken ? { NextToken } : {}) });
+    const r = await arkCall(env, 'ListAssets', { Filter: { GroupType: 'AIGC' }, SortBy: 'CreateTime', SortOrder: 'Asc', MaxResults: 100, ProjectName: project, ...(NextToken ? { NextToken } : {}) });
     if (!r.ok) return { gone: [], error: r };
     for (const x of r.result.Items || []) if (x && x.Id && typeof x.Name === 'string' && OWN_NAME_RE.test(x.Name)) all.push(x);
     NextToken = r.result.NextToken;
@@ -685,15 +712,7 @@ async function evictIdle(env, project, max) {
   const cands = all.filter((x) => now - lastOf(x) > EVICT_KEEP_MS).sort((a, b) => lastOf(a) - lastOf(b) || String(a.Id).localeCompare(String(b.Id)));
   const gone = [];
   for (const x of cands.slice(0, max)) {
-    const d = await arkCall(env, 'DeleteAsset', { Id: x.Id, ProjectName: project });
-    if (d.ok || isNotFound(d)) {
-      gone.push(String(x.Id));
-      try { await env.SD_TOKENS.delete(`ast:a:${project}:${x.Name}`); } catch {}
-      // 잠금 자리의 'done:<id>'(만든 뒤 60초)도 지운다 — 남아 있으면 그 사진을 다시 등록할 때 '방금 만든 것' 으로 지운 옛 id 를 돌려준다(11/24 시험 앱에서 찾음)
-      try { await env.SD_TOKENS.delete(`ast:lock:${project}:${x.Name}`); } catch {}
-      const at = Date.now();
-      try { await env.SD_TOKENS.put(`ast:ev:${project}:${at}:${x.Id}`, JSON.stringify({ id: String(x.Id), name: x.Name, at }), { metadata: { id: String(x.Id), at }, expirationTtl: EVICT_LOG_TTL }); } catch {}
-    }
+    if ((await dropAsset(env, project, x, { lock: true })).ok) gone.push(String(x.Id));
   }
   if (gone.length) { try { await env.SD_TOKENS.put(`ast:evv:${project}`, String(Date.now()), { expirationTtl: EVICT_LOG_TTL }); } catch {} }
   return { gone, candidates: cands.length };
@@ -726,6 +745,189 @@ async function assetsEvicted(request, env, ctx, a) {
     cursor = l.cursor;
   }
   return json({ ok: true, project, until, items });
+}
+
+// ── 보관함 미리 비우기(26.12.01~, 사용자 "B2C 하면 100만 금방 찰 거 — 주기적으로 돌면서 양 다 찬다 싶으면 정리") ──
+// 위 evictIdle 은 등록이 거절된 '그 순간' 의 뒷받침이고, 이것은 크론이 계정 전체 개수를 세어 빈자리가 모자라기 전에 미리 비운다.
+// · 등급마다 다르고 API 로 알 수 없는 숫자 둘만 둔다 — ASSET_CAP(보관 한도) · ASSET_QPM(CreateAsset 분당 한도, 계정 전체).
+//   기본은 Advanced(100만 · 120). Premium(500만 · 300)으로 올리면 대시보드 변수 두 개만 바꾼다(wrangler.toml 에 [vars] 를 두지 않는다).
+// · 나머지는 거기서 나온다(사용자와 12/1 정함): 여유 = 분당 한도 × 40분, 천 단위 올림(120 → 5,000 · 300 → 12,000).
+//   빈자리가 여유보다 적으면 여유 × 2 가 될 때까지 지운다. 들어오는 속도는 분당 한도를 못 넘으니 셈 사이에 아무리 몰려도 여유를 못 다 쓴다.
+// · 세기: 프로젝트마다 ListAssets · ListAssetGroups 를 PageNumber=1 · PageSize=1 로 — TotalCount 가 온다(문서, NextToken 방식엔 없음).
+//   계정 전체(두 팀 · 실존 인물 포함)를 센다 — 한도를 같이 쓰니까. 실존 인물(LivenessFace) · 그룹 수는 못 읽어도 막지 않는다(partial).
+//   다음 셈은 '최대 속도로 들어와도 여유선에 닿기 전' 으로 스스로 잡는다(5분~1시간). 정리하는 동안은 5분마다 다시 센다.
+// · 지우기: 이 앱 팀 키의 프로젝트(ast:proj · TEAM_PROJECTS)에서만, 이름이 내용 key 꼴(OWN_NAME_RE)인 AIGC 에셋 중 마지막으로 쓰거나 만든 지
+//   ASSET_KEEP_HOURS(기본 24) 넘은 것을, 만든 순(오래된 것부터, 프로젝트를 섞어서). LastInferenceTime 으로는 정렬이 안 된다(SortBy 는
+//   CreateTime · UpdateTime · GroupId 뿐) — 만든 순으로 훑으며 최근에 쓴 것을 건너뛴다.
+//   두 팀(미메시스 · 이비키아) 프로젝트는 안 건드린다 — 그 팀들에도 '파일 해시를 Name 으로' 라고 안내해서 이름만 보고 지우면 남의 것을 지운다.
+//   실존 인물 · 콘솔에서 사람이 올린 것도 안 건드린다.
+// · 그룹은 세기만 한다 — DeleteAssetGroup 은 안의 에셋까지 지운다(문서). 그룹이 모자라면 상태에 groupsLow 로만 알린다.
+// · 지운 것은 evictIdle 과 같은 기록(ast:ev · ast:evv)을 남긴다 — 앱이 '지워짐' 으로 그리고, 쓸 때 다시 등록한다(BytePlus 의 동기 'not found').
+// · 한 실행에: KV 는 실행당 1,000번(Cloudflare 문서) — 하나 지우는 데 2번이라 400개까지. 그리고 50초 안(크론이 1분마다라 겹치지 않게).
+//   DeleteAsset 은 초당 10 이라 셋씩 나눠 지운다. 한 실행 300~400개 > 들어오는 최대 120개/분.
+// · 크론은 1분마다 깨지만 셀 때가 아니고 정리 중도 아니면 KV 한 번 읽고 끝. ASSET_SWEEP="0" 이면 아무것도 안 한다(끄는 스위치).
+const SWEEP_KEY = 'sweep:assets';
+const SWEEP_MAX_DELETE = 400;
+const SWEEP_PICK_MS = 20 * 1000;   // 지울 것 고르기(목록 훑기)에 쓰는 시간
+const SWEEP_RUN_MS = 50 * 1000;    // 한 실행 전체
+const SWEEP_PAGES = 50;            // 한 실행에 프로젝트마다 훑는 쪽 수(100개씩) — 최근에 쓴 옛 에셋이 앞을 막아도 끝없이 훑지 않게
+const SWEEP_PAUSE_MS = 10 * 60 * 1000;   // 지울 것을 못 찾았으면 이만큼 쉬었다 다시
+const posInt = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.floor(n) : d; };
+function sweepNumbers(env) {
+  const cap = posInt(env.ASSET_CAP, 1000000);
+  const qpm = posInt(env.ASSET_QPM, 120);
+  const headroom = Math.ceil((qpm * 40) / 1000) * 1000;
+  return { cap, qpm, headroom, target: headroom * 2, keepMs: posInt(env.ASSET_KEEP_HOURS, 24) * 3600 * 1000 };
+}
+
+// 이 앱 팀 키가 든 프로젝트(지금 키의 지문과 맞는 것만 — adminStatus 와 같은 규칙). 지우는 곳은 여기뿐이다.
+async function ownProjects(env) {
+  const cache = {};
+  let cursor;
+  do {
+    const page = await env.SD_TOKENS.list({ prefix: 'ast:proj:', cursor });
+    for (const k of page.keys) cache[k.name.slice(9)] = k.metadata || {};
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  const over = parseJsonVar(env.TEAM_PROJECTS);
+  const out = new Set();
+  for (const { code, key } of teamKeys(env)) {
+    const o = over[code];
+    if (typeof o === 'string' && o.trim()) { out.add(o.trim()); continue; }
+    const c = cache[code];
+    if (c && c.p && c.fp === (await sha256Hex(key)).slice(0, 16)) out.add(c.p);
+  }
+  return [...out];
+}
+
+async function countTotal(env, action, type, project) {
+  const r = await bpCallRetry(env, { host: assetHost(env), service: 'ark', version: ARK_VERSION, action,
+    body: { Filter: { GroupType: type }, PageNumber: 1, PageSize: 1, ProjectName: project } });
+  if (!r.ok) return { ok: false, error: errOf(r) };
+  const n = Number(r.result.TotalCount);
+  return Number.isFinite(n) && n >= 0 ? { ok: true, n } : { ok: false, error: { code: 'no_total', message: `${action} 가 TotalCount 를 주지 않았습니다` } };
+}
+
+// 계정 전체 에셋 · 그룹 수. AIGC 에셋 수를 하나라도 못 읽으면 실패(모르는 채로 정리하지 않는다).
+async function countAll(env) {
+  const pl = await listProjectNames(env);
+  if (!pl.ok) return { ok: false, error: errOf(pl) };
+  const rows = await pool(pl.names, 2, async (p) => ({
+    p,
+    a: await countTotal(env, 'ListAssets', 'AIGC', p),
+    f: await countTotal(env, 'ListAssets', 'LivenessFace', p),
+    g: await countTotal(env, 'ListAssetGroups', 'AIGC', p),
+    gf: await countTotal(env, 'ListAssetGroups', 'LivenessFace', p),
+  }));
+  const bad = rows.find((r) => !r.a.ok);
+  if (bad) return { ok: false, error: { project: bad.p, ...bad.a.error } };
+  let assets = 0, groups = 0;
+  const byProject = {}, partial = [];
+  for (const r of rows) {
+    const face = r.f.ok ? r.f.n : 0;
+    const g = (r.g.ok ? r.g.n : 0) + (r.gf.ok ? r.gf.n : 0);
+    if (!r.f.ok || !r.g.ok || !r.gf.ok) partial.push(r.p);
+    assets += r.a.n + face;
+    groups += g;
+    if (r.a.n + face + g) byProject[r.p] = [r.a.n, face, g];   // [AIGC 에셋, 실존 인물 에셋, 그룹]
+  }
+  return { ok: true, assets, groups, byProject, partial };
+}
+
+// 우리 프로젝트에서 지울 것을 만든 순으로 골라(프로젝트를 섞어서) 지운다. → { gone, failed, byProject, error? }
+async function sweepDelete(env, projects, want, start, keepMs) {
+  const lastOf = (x) => Math.max(toMs(x.LastInferenceTime), toMs(x.CreateTime));
+  const heads = projects.map((p) => ({ p, buf: [], token: undefined, end: false, pages: 0, error: null }));
+  const refill = async (h) => {
+    while (!h.buf.length && !h.end && Date.now() - start < SWEEP_PICK_MS) {
+      if (h.pages >= SWEEP_PAGES) { h.end = true; break; }
+      const r = await bpCallRetry(env, { host: assetHost(env), service: 'ark', version: ARK_VERSION, action: 'ListAssets',
+        body: { Filter: { GroupType: 'AIGC' }, SortBy: 'CreateTime', SortOrder: 'Asc', MaxResults: 100, ProjectName: h.p, ...(h.token ? { NextToken: h.token } : {}) } });
+      if (!r.ok) { h.end = true; h.error = errOf(r); break; }
+      h.pages++;
+      const now = Date.now();
+      for (const x of r.result.Items || []) {
+        if (x && x.Id && typeof x.Name === 'string' && OWN_NAME_RE.test(x.Name) && now - lastOf(x) > keepMs) h.buf.push(x);
+      }
+      h.token = r.result.NextToken;
+      if (!h.token) h.end = true;
+    }
+  };
+  const pick = [];
+  while (pick.length < want && Date.now() - start < SWEEP_PICK_MS) {
+    let best = null;
+    for (const h of heads) {
+      await refill(h);
+      if (h.buf.length && (!best || toMs(h.buf[0].CreateTime) < toMs(best.buf[0].CreateTime))) best = h;
+    }
+    if (!best) break;
+    pick.push([best.p, best.buf.shift()]);
+  }
+  let stop = false;
+  const res = await pool(pick, 3, async ([p, x]) => {
+    if (stop || Date.now() - start > SWEEP_RUN_MS) return { ok: false, skipped: true };
+    const d = await dropAsset(env, p, x);
+    if (!d.ok && d.rate) stop = true;   // 한 번 더 해도 막히면 이번 실행은 여기까지
+    return d;
+  });
+  const gone = [], failed = [], byProject = {};
+  res.forEach((d, i) => {
+    const [p, x] = pick[i];
+    if (d.ok) { gone.push(String(x.Id)); byProject[p] = (byProject[p] || 0) + 1; }
+    else if (!d.skipped && failed.length < 5) failed.push({ id: String(x.Id), code: d.code });
+  });
+  const at = String(Date.now());
+  for (const p of Object.keys(byProject)) { try { await env.SD_TOKENS.put(`ast:evv:${p}`, at, { expirationTtl: EVICT_LOG_TTL }); } catch {} }
+  const listErr = heads.find((h) => h.error);
+  return { gone, failed, byProject, ...(listErr ? { error: { project: listErr.p, ...listErr.error } } : {}) };
+}
+
+// 크론 · 관리 화면이 부른다. 상태는 KV 하나(SWEEP_KEY)에 — 관리 화면이 그대로 보여 준다.
+async function assetSweep(env, { force = false } = {}) {
+  if (env.ASSET_SWEEP === '0') return { ok: true, skipped: 'off' };
+  if (!assetConfigured(env) || !env.SD_TOKENS) return { ok: true, skipped: 'not_configured' };
+  const kv = env.SD_TOKENS;
+  const start = Date.now();
+  const N = sweepNumbers(env);
+  let s = null;
+  try { s = JSON.parse((await kv.get(SWEEP_KEY)) || 'null'); } catch {}
+  if (!s || typeof s !== 'object') s = {};
+  const due = force || !s.at || start >= (Number(s.next) || 0);
+  const paused = !force && Number(s.pauseUntil) > start;
+  if (!due && (!s.sweeping || paused)) return { ok: true, idle: true, state: s };
+  if (due) {
+    const c = await countAll(env);
+    if (!c.ok) {
+      s.error = { ...c.error, at: start };
+      s.next = start + 5 * 60 * 1000;
+      try { await kv.put(SWEEP_KEY, JSON.stringify(s)); } catch {}
+      return { ok: false, error: c.error, state: s };
+    }
+    Object.assign(s, { at: start, assets: c.assets, groups: c.groups, byProject: c.byProject, partial: c.partial.length ? c.partial : undefined,
+      cap: N.cap, qpm: N.qpm, headroom: N.headroom, target: N.target, deletedSince: 0, error: undefined, note: undefined,
+      groupsLow: N.cap - c.groups < N.headroom || undefined });
+  }
+  // 지금 빈자리(어림) — 센 뒤 지운 만큼 더하고, 그동안 최대 속도로 들어왔다고 보고 뺀다(모자란 쪽으로 어림).
+  const est = () => N.cap - s.assets + (s.deletedSince || 0) - Math.ceil((N.qpm * (Date.now() - s.at)) / 60000);
+  if (est() < N.headroom) s.sweeping = true;
+  if (est() >= N.target) s.sweeping = false;
+  if (s.sweeping && N.target >= N.cap) { s.sweeping = false; s.note = `한도(${N.cap})가 목표 빈자리(${N.target})보다 작아 정리하지 않음`; }
+  if (s.sweeping && !paused) {
+    const want = Math.min(SWEEP_MAX_DELETE, Math.max(1, N.target - est()));
+    const r = await sweepDelete(env, await ownProjects(env), want, start, N.keepMs);
+    s.deletedSince = (s.deletedSince || 0) + r.gone.length;
+    s.deletedTotal = (s.deletedTotal || 0) + r.gone.length;
+    s.last = { at: start, gone: r.gone.length, byProject: r.byProject, ...(r.failed.length ? { failed: r.failed } : {}), ...(r.error ? { error: r.error } : {}) };
+    if (r.gone.length) { s.pauseUntil = undefined; s.stuck = undefined; }
+    else {
+      s.pauseUntil = start + SWEEP_PAUSE_MS;
+      s.stuck = r.error ? `목록을 못 읽음(${r.error.project} ${r.error.code})` : `지울 수 있는 것(이 앱이 만든 것 중 ${N.keepMs / 3600000}시간 넘게 안 쓴 것)이 없음`;
+    }
+    if (est() >= N.target) s.sweeping = false;
+  }
+  if (due) s.next = start + Math.min(60, Math.max(5, s.sweeping ? 5 : (est() - N.headroom) / N.qpm)) * 60 * 1000;
+  try { await kv.put(SWEEP_KEY, JSON.stringify(s)); } catch {}
+  return { ok: true, state: s };
 }
 
 async function assetsProject(env, ctx, a) {
@@ -982,8 +1184,16 @@ async function adminStatus(env) {
     bpBase: env.BP_BASE || null,
     gatewayUrl: env.GATEWAY_URL || null,
     generic,
-    assets: { configured: assetConfigured(env), projects },
+    assets: { configured: assetConfigured(env), projects, sweep: await sweepStatus(env) },
   };
+}
+
+// 보관함 미리 비우기 상태(assetSweep) — 숫자와 시각뿐(키 · 이름 없음).
+async function sweepStatus(env) {
+  let s = null;
+  try { s = JSON.parse((await env.SD_TOKENS.get(SWEEP_KEY)) || 'null'); } catch {}
+  const N = sweepNumbers(env);
+  return { on: env.ASSET_SWEEP !== '0', cap: N.cap, qpm: N.qpm, headroom: N.headroom, target: N.target, keepHours: N.keepMs / 3600000, state: s };
 }
 
 async function admin(request, env, path) {
@@ -993,6 +1203,12 @@ async function admin(request, env, path) {
   if (path === '/admin/status' && request.method === 'GET') {
     await rememberCurrentTickets(env);   // 키를 넣고 이 화면을 열면 그 키의 입장권이 기억된다
     return json(await adminStatus(env));
+  }
+
+  // 보관함을 지금 센다(필요하면 정리까지) — 크론을 기다리지 않고 배포 뒤 확인할 때
+  if (path === '/admin/assets/sweep' && request.method === 'POST') {
+    const r = await assetSweep(env, { force: true });
+    return json({ ...r, sweep: await sweepStatus(env) }, r.ok ? 200 : 502);
   }
 
   // 목록 — 원문도 해시도 내보내지 않는다. 메타데이터만(목록 한 번으로 끝나서 읽기도 1회).
@@ -1058,6 +1274,11 @@ async function load(){
   const opt=(v,label)=>v?'<span class="ok">'+label+'</span>':'<span class="muted">앱 기본값</span>';
   h+='</table><p>새 PC 등록 '+(s.enrollOpen?'<span class="ok">열림</span>':'<span class="bad">닫힘</span>')+' · v1 NCP 길 '+(s.legacyNcp?'열림':'닫힘')+' · R2 '+yes(s.r2.keys&&s.r2.endpoint&&s.r2.bucket)+' · NCP '+yes(s.ncp.keys)+' · 시트 서명 '+sig+' · 옴니 키 '+yes(s.gemini)+' · 어셋 키 '+yes(s.assets&&s.assets.configured)+'</p>';
   h+='<p class="muted">바뀔 때만 넣는 값 — 시트 주소 '+opt(s.tracker.url,'게이트웨이 값')+' · BytePlus 주소 '+opt(s.bpBase,esc(s.bpBase))+(s.gatewayUrl?' · 게이트웨이 새 주소 '+esc(s.gatewayUrl):'')+(s.generic.length?' · 그 밖에 '+s.generic.map(esc).join(', '):'')+'</p>';
+  const w=s.assets&&s.assets.sweep;if(w){const st=w.state||{};const n=x=>Number(x||0).toLocaleString('ko-KR');
+   h+='<p><b>에셋 보관함</b> '+(w.on?'':'<span class="bad">정리 꺼짐</span> ')+(st.at?'에셋 '+n(st.assets)+' / '+n(w.cap)+' · 빈자리 '+n(w.cap-st.assets)+' · 그룹 '+n(st.groups)+(st.groupsLow?' <span class="bad">그룹 자리 부족</span>':'')+' · 센 때 '+day(new Date(st.at).toISOString()):'아직 안 셈')
+    +' · '+(st.sweeping?'<span class="bad">정리 중</span>':'여유 '+n(w.headroom)+' 밑이면 '+n(w.target)+'까지 비움')+(st.deletedTotal?' · 지금까지 지움 '+n(st.deletedTotal):'')+(st.stuck?' · <span class="bad">'+esc(st.stuck)+'</span>':'')+(st.error?' · <span class="bad">셈 실패 '+esc(st.error.code)+'</span>':'')+'</p>';
+   const bp=Object.entries(st.byProject||{}).sort((a,b)=>(b[1][0]+b[1][1])-(a[1][0]+a[1][1])).slice(0,8);
+   if(bp.length)h+='<p class="muted">프로젝트별 에셋(실존 인물) · 그룹 — '+bp.map(([p,v])=>esc(p)+' '+n(v[0])+(v[1]?'('+n(v[1])+')':'')+' · '+n(v[2])).join(' / ')+'</p>';}
   document.getElementById('status').innerHTML=h;
   const t=await api('/admin/tokens');
   const rows=t.tokens.sort((a,b)=>String(a.label).localeCompare(String(b.label))||String(a.pc).localeCompare(String(b.pc)));
@@ -1125,5 +1346,10 @@ export default {
     }
 
     return json({ ok: false, error: 'not found' }, 404);
+  },
+
+  // 크론(wrangler.toml, 1분마다) — 보관함 미리 비우기. 할 일이 없으면 KV 한 번 읽고 끝(assetSweep 설명).
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(assetSweep(env).catch(() => {}));
   },
 };
