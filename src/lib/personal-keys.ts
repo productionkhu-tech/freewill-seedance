@@ -6,6 +6,8 @@ export type PersonalKeyStatus = {
   byteplus: { set: boolean; tail: string };
   gemini: { set: boolean; tail: string };
   r2: { set: boolean; bucket: string; host: string };
+  /** HappyWan(알리바바 Model Studio, 26.12.801~) — 본인 키 · 워크스페이스 주소. 옛 서버엔 없다. */
+  happywan?: { set: boolean; tail: string; host: string };
   /** 켤 때 확인해 보니 쓸 수 없는 키여서 지웠다(회사 팀 키 등) — 사용자에게 한 번 알린다. */
   refused?: string;
   /** 저장된 키를 서버가 아직 여는 중(켠 직후 암호화 준비 전) — 이때는 '키 없음' 으로 보지 않는다. */
@@ -54,5 +56,5 @@ export async function personalR2Ready(): Promise<boolean> {
 
 export const R2_NEEDED_MSG =
   '레퍼런스(이미지 · 영상 · 오디오 · 어셋)를 보내려면 R2 가 필요해요.\n'
-  + 'BytePlus 가 파일을 가져갈 수 있게 잠깐 올려 둘 곳이에요. 설정 패널 › 내 키 › R2 에 만드는 법이 있어요.\n'
+  + 'BytePlus · 알리바바가 파일을 가져갈 수 있게 잠깐 올려 둘 곳이에요. 설정 패널 › 내 키 › R2 에 만드는 법이 있어요.\n'
   + '(레퍼런스 없이 텍스트로만은 지금 바로 보낼 수 있어요.)';

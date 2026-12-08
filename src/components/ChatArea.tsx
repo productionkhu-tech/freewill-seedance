@@ -2847,7 +2847,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const st = useAppStore.getState();
     const model = st.projects.find(p => p.id === pid)?.settings.model;
     const bill = projectBilling(st, pid);
-    if (model && modelProvider(model) === 'alibaba' && !st.happywanOn) { sink.missing.push(`이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
+    if (model && modelProvider(model) === 'alibaba' && !st.happywanOn) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
     if (model && bill && !isModelAllowed(model, { billingProjectKey: bill.key, billingProjects: st.billingProjects })) {
       sink.missing.push(`프로젝트 코드 '${bill.project}' 에 ${MODELS.find(m => m.id === model)?.name || model} 권한 없음`);
     }

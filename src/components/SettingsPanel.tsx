@@ -470,7 +470,7 @@ export function SettingsPanel() {
   const currentOutputFormat = resolveOutputFormat(settings.model, settings.output_format);
   const modelPlaceholder = selectableModels.some(m => m.id === settings.model)
     ? undefined
-    : modelProvider(settings.model) === 'alibaba' && !happywanOn ? `${modelLabel} (팀 키 없음)` : `${modelLabel} (권한 없음)`;
+    : modelProvider(settings.model) === 'alibaba' && !happywanOn ? `${modelLabel} (${PERSONAL ? '키 없음' : '팀 키 없음'})` : `${modelLabel} (권한 없음)`;
   // Single store write on slider release (no-op if nothing is in flight).
   // Omni 길이 — 범위는 모델에서(1.2: 3~15s, 연장은 붙일 길이 3~10s). 보이는 값 = 보내는 값(send-request 도 같은 범위로 자른다).
   // 첫·끝 프레임 · 참조 영상 수는 길이에 따라 막히므로 슬라이더 밑에 바로 말한다(보낼 때도 같은 문구로 멈춘다).
@@ -1016,7 +1016,7 @@ export function SettingsPanel() {
           {!modelAllowed && (
             <p className="text-[11px] text-amber-600 leading-snug -mt-1">
               {modelProvider(settings.model) === 'alibaba' && !happywanOn
-                ? `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`
+                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 알리바바 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
                 : !billingProjectKey
                 ? `프로젝트 코드를 고르면 ${modelLabel} 사용 가능 여부가 확인됩니다.`
                 : `이 프로젝트 코드는 ${modelLabel} 권한이 없습니다`}

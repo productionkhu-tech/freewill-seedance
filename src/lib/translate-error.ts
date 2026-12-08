@@ -62,10 +62,10 @@ export function translateError(error: string, ctx?: { hasAsset?: boolean; model?
 // 알리바바는 실패한 작업을 과금하지 않는다(문서) — 만들기 거절도 작업이 안 생겨 과금이 없다. TaskNotFound 만 모른다.
 export function hwErrorText(error: string): string {
   const has = (re: RegExp) => re.test(error);
-  if (has(/no_happywan_key/)) return '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.';
+  if (has(/no_happywan_key/)) return PERSONAL ? 'HappyWan 키가 없어요 — 설정 › 내 키 에서 본인 알리바바 키를 넣어 주세요.' : '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.';
   if (has(/TaskNotFound/)) return '알리바바에서 이 작업을 더는 찾을 수 없어요 — 작업 기록은 24시간만 남아요.\n그 안에 끝났다면 과금됐을 수 있어요(청구서로 확인).';
   if (has(/^Canceled\b/)) return '작업이 취소됐어요(과금 없음).';
-  if (has(/InvalidApiKey/)) return 'HappyWan 키가 거부됐어요(과금 없음). 앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.';
+  if (has(/InvalidApiKey/)) return PERSONAL ? 'HappyWan 키가 거부됐어요(과금 없음) — 설정 › 내 키 에서 키와 워크스페이스 주소를 다시 넣어 주세요.' : 'HappyWan 키가 거부됐어요(과금 없음). 앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.';
   if (has(/Arrearage|overdue|good standing/i)) return '알리바바 계정의 잔액 · 결제 문제로 거절됐어요(과금 없음) — 관리자에게 알려 주세요.';
   if (has(/AccessDenied|ModelNotFound/)) return '이 키로는 이 HappyWan 모델을 쓸 수 없어요(과금 없음) — 관리자에게 알려 주세요.';
   if (has(/DataInspectionFailed|data_inspection|inappropriate/i)) return '알리바바 콘텐츠 검사에 걸렸어요(과금 없음) — 프롬프트나 레퍼런스(이미지 · 영상 · 오디오)를 바꿔 다시 보내 주세요.';

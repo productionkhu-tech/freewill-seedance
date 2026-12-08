@@ -6,6 +6,7 @@ import { useAppStore, billingKeyOf, reconcileBillingSelection } from './store';
 import { visibleProjectIds } from './lib/split';
 import { PERSONAL } from './lib/edition';
 import { PersonalKeysDialog, PersonalKeyBanner } from './components/PersonalKeys';
+import { usePersonalKeyStatus } from './lib/personal-keys';
 import { TaskFinder } from './components/TaskFinder';
 import { startMiniFeed } from './lib/mini-feed';
 import { kickBpPoll, bpScope } from './lib/bp-assets';
@@ -99,6 +100,11 @@ export default function App() {
 
   // 팀 판별 결과를 한 번 확인한다. 실패는 조용히 넘어간다 — 확인 자체가 안 되는 것을
   // 팀을 모른다고 단정하면, 서버가 잠깐 늦게 뜬 것만으로 거짓 경고가 뜬다.
+  // 개인판(26.12.801~): HappyWan 은 '내 키' 에 본인 키를 넣었을 때 보인다 — 키 창에서 저장 · 지우기를 하면 상태가 바로 바뀐다.
+  const personalKeys = usePersonalKeyStatus();
+  useEffect(() => {
+    if (PERSONAL && personalKeys && !personalKeys.pending) useAppStore.getState().setHappywanOn(!!personalKeys.happywan?.set);
+  }, [personalKeys]);
   useEffect(() => {
     if (!_hasHydrated || PERSONAL) return;   // 개인판엔 팀이 없다
     let first = true;

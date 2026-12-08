@@ -56,7 +56,7 @@ function recheckBeforePost(projectId: string, billingKey: string, model: string,
     return `보내는 사이 프로젝트 코드가 바뀌어 보내지 않았습니다(지금 ${now ? `"${now.project}"` : '고르지 않음 — 종료됐을 수 있어요'}).\n코드를 확인한 뒤 다시 보내 주세요.`;
   }
   const bo = billingOf(st, projectId);
-  if (modelProvider(model) === 'alibaba' && !st.happywanOn) return '보내는 사이 이 팀의 HappyWan 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
+  if (modelProvider(model) === 'alibaba' && !st.happywanOn) return PERSONAL ? '보내는 사이 HappyWan 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 HappyWan 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (!isModelAllowed(model, bo)) {
     return `보내는 사이 프로젝트 코드 "${now.project}" 의 ${MODELS.find(m => m.id === model)?.name || '이 모델'} 권한이 풀려 보내지 않았습니다.`;
   }
@@ -488,7 +488,9 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
   // project back to 2.0. Same rule as the 4k hydration clamp in §5-2.
   // HappyWan 은 팀 키가 있어야 한다(isModelAllowed 가 막는다) — 프로젝트 코드 권한 문제로 읽히지 않게 이유를 따로 말한다.
   if (modelProvider(settings.model) === 'alibaba' && !useAppStore.getState().happywanOn) {
-    warn('이 팀에는 HappyWan 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
+    warn(PERSONAL
+      ? 'HappyWan 키가 없어요 — 설정 › 내 키 에서 본인 알리바바 Model Studio 키와 워크스페이스 주소를 넣어 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)'
+      : '이 팀에는 HappyWan 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
     return;
   }
   if (!isModelAllowed(settings.model, billingOf(useAppStore.getState(), project.id))) {

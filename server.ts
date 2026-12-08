@@ -67,7 +67,9 @@ const hwBase = () => {
   const b = (process.env.SEEDANCE_HAPPYWAN_BASE || '').trim().replace(/\/+$/, '');
   return /^https:\/\/ws-[a-z0-9]+\.[a-z0-9-]+\.maas\.aliyuncs\.com$/.test(b) || /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : '';
 };
-const hwReady = () => !PERSONAL && !!(hwKey() && hwBase());
+// 개인판(26.12.801~)은 회사 키를 켤 때 지우고(위 PERSONAL 지우기 목록 · main.cjs COMPANY_ENV), 사용자가 '내 키' 에 넣은 본인 키만 올린다
+// (applyPersonalKeys) — 그래서 판을 가르지 않고 키 · 주소가 있는지만 본다.
+const hwReady = () => !!(hwKey() && hwBase());
 
 // BytePlus · R2 가 '키가 틀렸다' 고 하면 게이트웨이에서 한 번 다시 받아 본다 — 관리자가 Cloudflare 에서 키를 바꾼 직후
 // 켜 둔 PC 가 멈추지 않게. 평소엔 켤 때만 받는다(사용자 결정 2026-10-08). 설치본에서만 있다(main.cjs 가 단다) —
@@ -143,7 +145,7 @@ const reportedTasks = new Set<string>();
 // 사용자가 설정 › 내 키 에서 넣는다. 확인(무료 호출)을 거친 것만 저장하고, 저장은 이 PC · 이 Windows 계정만 여는 암호 파일
 // (safeStorage = DPAPI, main.cjs 가 넘겨준다). 화면은 값을 다시 받지 않는다 — 있는지 · 끝 네 글자만.
 // 서버는 다른 키처럼 process.env 에서 읽는다(아래 apiKey · r2* · 옴니) — 넣는 순간 다음 요청부터 그 키다.
-type PersonalKeys = { byteplus?: string; gemini?: string; r2?: { endpoint: string; bucket: string; keyId: string; secret: string } };
+type PersonalKeys = { byteplus?: string; gemini?: string; r2?: { endpoint: string; bucket: string; keyId: string; secret: string }; happywan?: { key: string; base: string } };
 const personalKeysFile = () => process.env.SEEDANCE_PERSONAL_KEYS_FILE
   || path.join(path.dirname(process.env.MEDIA_CACHE_DIR || path.join(process.cwd(), 'media-cache')), 'personal-keys.bin');
 function personalSafeStorage(): any {
@@ -218,6 +220,8 @@ function applyPersonalKeys(k: PersonalKeys) {
   put('SEEDANCE_GEMINI_KEY', k.gemini);
   put('R2_ENDPOINT', k.r2?.endpoint); put('R2_BUCKET', k.r2?.bucket);
   put('R2_ACCESS_KEY_ID', k.r2?.keyId); put('R2_SECRET_ACCESS_KEY', k.r2?.secret);
+  // HappyWan(알리바바 · 26.12.801~) — 본인 Model Studio 키와 그 워크스페이스 주소(둘이 같은 워크스페이스 · 지역이어야 한다)
+  put('SEEDANCE_HAPPYWAN_KEY', k.happywan?.key); put('SEEDANCE_HAPPYWAN_BASE', k.happywan?.base);
 }
 let personalRefused: string | undefined;   // 켤 때 저장된 키를 지운 이유(화면 띠에 한 번)
 const tail4 = (v?: string) => (v || '').slice(-4);
@@ -229,6 +233,7 @@ function personalStatus() {
     byteplus: { set: !!process.env.SEEDANCE_API_KEY, tail: tail4(process.env.SEEDANCE_API_KEY) },
     gemini: { set: !!process.env.SEEDANCE_GEMINI_KEY, tail: tail4(process.env.SEEDANCE_GEMINI_KEY) },
     r2: { set: r2Set, bucket: r2Set ? String(process.env.R2_BUCKET) : '', host },
+    happywan: { set: hwReady(), tail: tail4(process.env.SEEDANCE_HAPPYWAN_KEY), host: (() => { try { return hwReady() ? new URL(hwBase()).hostname : ''; } catch { return ''; } })() },
     ...(personalRefused ? { refused: personalRefused } : {}),
     ...(personalLoaded ? {} : { pending: true }),   // 저장된 키를 아직 여는 중 — 화면은 '키 넣기' 띠를 띄우지 않는다
     storage: personalStorageKind(),
@@ -275,6 +280,19 @@ async function verifyGemini(key: string): Promise<string> {
     if (r.status === 400 || r.status === 401 || r.status === 403) return 'invalid';
     return `HTTP ${r.status}`;
   } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
+}
+// HappyWan — 없는 작업을 조회해 본다(돈 안 듦). 401 · 403 이면 키 · 워크스페이스가 맞지 않는다. 다시 발급 직후 몇 초는 401 일 수 있어 몇 번 다시 묻는다.
+async function verifyHappyWan(key: string, base: string): Promise<string> {
+  for (let i = 0; i < 4; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 2000));
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 15000);
+    try {
+      const r = await fetch(`${base}/api/v1/tasks/${crypto.randomUUID()}`, { headers: { Authorization: `Bearer ${key}` }, signal: ac.signal });
+      if (r.status !== 401 && r.status !== 403) return r.status < 500 ? 'ok' : `HTTP ${r.status}`;
+    } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
+  }
+  return 'invalid';
 }
 // R2 — 작은 파일을 올리고, 서명 주소로 받아 보고(BytePlus 가 가져가는 길), 지운다. 셋 다 돼야 쓸 수 있다.
 async function verifyR2(c: { endpoint: string; bucket: string; keyId: string; secret: string }): Promise<{ ok: boolean; message: string }> {
@@ -1676,7 +1694,7 @@ async function startServer() {
   // 키가 아예 없는 경우는 여기까지 오지 않는다 — startServer() 첫 줄에서 이미
   // process.exit(1) 이다. 그래서 known:false 는 '키는 있는데 모르는 키' 하나뿐이다.
   // happywan — 이 팀에 HappyWan 키 · 주소가 왔나(26.12.08~). 없으면 화면이 모델 목록에서 HappyWan 을 숨긴다(팀별 키라 없는 팀이 있다).
-  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: false }) : res.json({
+  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady() }) : res.json({
     team: teamName(),
     known: teamName() !== 'UNKNOWN',
     happywan: hwReady(),
@@ -1702,7 +1720,7 @@ async function startServer() {
       let changed = false;
       const looksLikeKey = (v: string) => /^[\x21-\x7e]{8,512}$/.test(v);
       for (const w of Array.isArray(b.clear) ? b.clear : []) {
-        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2') continue;
+        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan') continue;
         if ((cur as any)[w]) { delete (cur as any)[w]; changed = true; }
         results[w] = { saved: true, ok: true, message: '지웠어요.' };
       }
@@ -1731,6 +1749,20 @@ async function startServer() {
           const v = await verifyGemini(k);
           if (v === 'invalid') results.gemini = { saved: false, ok: false, message: 'Google 이 이 키를 받지 않아요. 키를 다시 복사해 주세요.' };
           else { cur.gemini = k; changed = true; results.gemini = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요.` }; }
+        }
+      }
+      if (b.happywan && typeof b.happywan === 'object') {
+        const raw = b.happywan as Record<string, unknown>;
+        const key = String(raw.key || '').trim();
+        const base = String(raw.base || '').trim().replace(/\/+$/, '');
+        // 주소는 hwBase() 가 믿는 모양만 — 워크스페이스 전용 주소(https://ws-….<지역>.maas.aliyuncs.com) · 시험용 127.0.0.1
+        const baseOk = /^https:\/\/ws-[a-z0-9]+\.[a-z0-9-]+\.maas\.aliyuncs\.com$/.test(base) || /^http:\/\/127\.0\.0\.1:\d+$/.test(base);
+        if (!looksLikeKey(key)) results.happywan = { saved: false, ok: false, message: '키 모양이 아니에요 — sk- 로 시작하는 API Key 를 공백 없이 붙여 넣어 주세요.' };
+        else if (!baseOk) results.happywan = { saved: false, ok: false, message: '워크스페이스 주소는 https://ws-….〈지역〉.maas.aliyuncs.com 모양이에요(Model Studio › API Key 화면의 Base URL).' };
+        else {
+          const v = await verifyHappyWan(key, base);
+          if (v === 'invalid') results.happywan = { saved: false, ok: false, message: '알리바바가 이 키를 받지 않아요(401).\n키와 워크스페이스 주소가 같은 워크스페이스 · 같은 지역인지 확인해 주세요.' };
+          else { cur.happywan = { key, base }; changed = true; results.happywan = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요.` }; }
         }
       }
       if (b.r2 && typeof b.r2 === 'object') {
@@ -3548,14 +3580,13 @@ async function startServer() {
   const HW_TASK_RE = /^[A-Za-z0-9-]{8,64}$/;
 
   app.post('/api/happywan/tasks', async (req, res) => {
-    if (PERSONAL) return res.status(404).json({ error: { code: 'personal_edition', message: '개인판에서는 HappyWan 을 쓰지 않아요.' }, charged: 'none' });
     const psIn = findPowerShellObject(req.body);
     if (psIn) return res.status(400).json({ error: { message: `${psIn} 칸이 PowerShell 객체입니다 — 글자로 보내 주세요. ${POWERSHELL_HINT}`, code: 'powershell_object' }, charged: 'none' });
     const { project: billingProject, project_id: rawProjectId, ...body } = (req.body && typeof req.body === 'object') ? req.body : {} as any;
     const billingProjectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
     const model = String(body?.model || '');
     if (!HW_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `HappyWan 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
-    if (!hwReady()) return res.status(409).json({ error: { code: 'no_happywan_key', message: '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
+    if (!hwReady()) return res.status(409).json({ error: { code: 'no_happywan_key', message: PERSONAL ? '설정 › 내 키 에서 본인 HappyWan(알리바바 Model Studio) 키를 넣어 주세요.' : '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
     const gate = await billingGate(billingProject, billingProjectId, model, String(body?.parameters?.resolution || '').toLowerCase());
     if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
     // 워터마크는 늘 끔(API 기본값도 끔이지만 확실히). 나머지는 화면이 만든 그대로(검사는 화면 · 아래 알리바바가 한다).

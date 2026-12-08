@@ -5,7 +5,7 @@ import { KeyRound, Check, ChevronDown, X } from 'lucide-react';
 import { usePersonalKeyStatus, refreshPersonalKeyStatus, openPersonalKeys, onOpenPersonalKeys } from '../lib/personal-keys';
 
 type ItemResult = { saved: boolean; ok: boolean; message: string };
-type Which = 'byteplus' | 'gemini' | 'r2';
+type Which = 'byteplus' | 'gemini' | 'r2' | 'happywan';
 
 const card = 'bg-white dark:bg-[#1c1c1e] p-4 rounded-[12px] shadow-[0_3px_15px_rgba(0,0,0,0.03)] space-y-2';
 const input = 'w-full px-3 py-2 text-[13px] rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-[#2c2c2e] text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40 font-mono';
@@ -21,7 +21,8 @@ function Chip({ on, label, detail }: { on: boolean; label: string; detail: strin
 /** 설정 패널 맨 위 — 회사판의 '프로젝트 코드' 자리. */
 export function PersonalKeysCard() {
   const s = usePersonalKeyStatus();
-  const missing = !!s && !s.pending && !s.byteplus.set;
+  // 생성 키가 하나도 없을 때만 — BytePlus(시댄스)나 HappyWan(알리바바) 중 하나면 그 모델로 만들 수 있다(26.12.801~)
+  const missing = !!s && !s.pending && !s.byteplus.set && !s.happywan?.set;
   return (
     <div className={`${card} ${missing ? 'ring-2 ring-amber-400' : ''}`} data-personal-keys-card>
       <div className="flex items-center justify-between">
@@ -35,11 +36,12 @@ export function PersonalKeysCard() {
       ) : (
         <>
           <div className="flex flex-wrap gap-1.5">
-            <Chip on={s.byteplus.set} label="BytePlus" detail={s.byteplus.set ? ` ••••${s.byteplus.tail}` : ' 필수'} />
+            <Chip on={s.byteplus.set} label="BytePlus" detail={s.byteplus.set ? ` ••••${s.byteplus.tail}` : ' 시댄스용'} />
+            <Chip on={!!s.happywan?.set} label="HappyWan" detail={s.happywan?.set ? ` ••••${s.happywan.tail}` : ' 알리바바'} />
             <Chip on={s.r2.set} label="R2" detail={s.r2.set ? ` ${s.r2.bucket}` : ' 레퍼런스용'} />
             <Chip on={s.gemini.set} label="Gemini" detail={s.gemini.set ? ` ••••${s.gemini.tail}` : ' 옴니용'} />
           </div>
-          {missing && <p className="text-[11px] text-amber-600">본인 BytePlus 키를 넣어야 생성할 수 있어요.</p>}
+          {missing && <p className="text-[11px] text-amber-600">본인 BytePlus(시댄스) 또는 HappyWan(알리바바) 키를 넣어야 생성할 수 있어요.</p>}
           {!missing && !s.r2.set && <p className="text-[11px] text-black/45 dark:text-white/45">R2 가 없으면 레퍼런스 없이(텍스트 → 영상)만 보낼 수 있어요.</p>}
         </>
       )}
@@ -61,11 +63,11 @@ export function PersonalKeyBanner() {
       </div>
     );
   }
-  if (s.byteplus.set) return null;
+  if (s.byteplus.set || s.happywan?.set) return null;
   return (
     <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[85] w-[min(92%,32rem)] flex items-center gap-2.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl shadow-lg px-3.5 py-2.5" data-personal-key-banner>
       <KeyRound size={16} className="shrink-0 text-amber-600" />
-      <span className="text-[13px] leading-snug flex-1">개인판이에요. 생성하려면 <b>본인 BytePlus 키</b>를 넣어 주세요.</span>
+      <span className="text-[13px] leading-snug flex-1">개인판이에요. 생성하려면 <b>본인 BytePlus 키</b>(또는 HappyWan 키)를 넣어 주세요.</span>
       <button onClick={openPersonalKeys} className="shrink-0 text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 active:scale-95 transition-all">키 넣기</button>
     </div>
   );
@@ -83,6 +85,7 @@ export function PersonalKeysDialog() {
   const [bp, setBp] = useState('');
   const [gm, setGm] = useState('');
   const [r2, setR2] = useState({ endpoint: '', bucket: '', keyId: '', secret: '' });
+  const [hw, setHw] = useState({ key: '', base: '' });
   const [guide, setGuide] = useState(false);
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Partial<Record<Which | '_', ItemResult>>>({});
@@ -106,6 +109,7 @@ export function PersonalKeysDialog() {
       if (res.byteplus?.saved) setBp('');
       if (res.gemini?.saved) setGm('');
       if (res.r2?.saved) setR2({ endpoint: '', bucket: '', keyId: '', secret: '' });
+      if (res.happywan?.saved) setHw({ key: '', base: '' });
     } catch {
       setResults({ _: { saved: false, ok: false, message: '앱 서버에 닿지 않았어요. 잠시 뒤 다시 해 주세요.' } });
     } finally {
@@ -119,6 +123,7 @@ export function PersonalKeysDialog() {
     if (bp.trim()) body.byteplus = bp.trim();
     if (gm.trim()) body.gemini = gm.trim();
     if ((Object.values(r2) as string[]).some(v => v.trim())) body.r2 = { endpoint: r2.endpoint.trim(), bucket: r2.bucket.trim(), keyId: r2.keyId.trim(), secret: r2.secret.trim() };
+    if (hw.key.trim() || hw.base.trim()) body.happywan = { key: hw.key.trim(), base: hw.base.trim() };
     if (!Object.keys(body).length) { setResults({ _: { saved: false, ok: false, message: '새로 넣은 키가 없어요.' } }); return; }
     void post(body);
   };
@@ -146,7 +151,7 @@ export function PersonalKeysDialog() {
         </div>
 
         <div className={card}>
-          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">BytePlus (시댄스) <span className="text-amber-600 font-normal">필수</span></label>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">BytePlus (시댄스) <span className="text-black/40 dark:text-white/40 font-normal">시댄스 모델용</span></label>
           {savedLine(!!s?.byteplus.set, ` ••••${s?.byteplus.tail || ''}`, 'byteplus')}
           <input type="password" autoComplete="off" spellCheck={false} value={bp} onChange={(e) => setBp(e.target.value)} placeholder={s?.byteplus.set ? '바꾸려면 새 키를 넣으세요' : 'BytePlus ModelArk API Key'} className={input} data-key-input="byteplus" />
           <p className="text-[11px] text-black/45 dark:text-white/45">BytePlus 콘솔 › ModelArk › API Key 에서 만들어요. Seedance 모델을 먼저 켜 두세요(Activate). 회사 팀 키는 넣을 수 없어요.</p>
@@ -173,6 +178,15 @@ export function PersonalKeysDialog() {
             </ol>
           )}
           <Result r={results.r2} />
+        </div>
+
+        <div className={card}>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">HappyWan (알리바바) <span className="text-black/40 dark:text-white/40 font-normal">선택 · HappyWan 모델용</span></label>
+          {savedLine(!!s?.happywan?.set, ` ••••${s?.happywan?.tail || ''} (${s?.happywan?.host || ''})`, 'happywan')}
+          <input type="password" autoComplete="off" spellCheck={false} value={hw.key} onChange={(e) => setHw({ ...hw, key: e.target.value })} placeholder={s?.happywan?.set ? '바꾸려면 새 키를 넣으세요' : 'Model Studio API Key (sk-…)'} className={input} data-key-input="happywan-key" />
+          <input autoComplete="off" spellCheck={false} value={hw.base} onChange={(e) => setHw({ ...hw, base: e.target.value })} placeholder="워크스페이스 주소 (https://ws-….ap-southeast-1.maas.aliyuncs.com)" className={input} data-key-input="happywan-base" />
+          <p className="text-[11px] text-black/45 dark:text-white/45">알리바바 클라우드(국제) Model Studio › API Key 에서 키를 만들고, 같은 화면의 워크스페이스 주소(Base URL)도 같이 넣어요. 둘이 같은 워크스페이스여야 해요. 레퍼런스를 보내려면 위 R2 도 필요해요.</p>
+          <Result r={results.happywan} />
         </div>
 
         <div className={card}>

@@ -70,7 +70,7 @@ const server = http.createServer(async (req, res) => {
   // HappyWan — 만들기 · 조회 · 취소(/api/v1/*). 만들기: PENDING(hwPendMs) → RUNNING(hwRunMs) → SUCCEEDED. 프롬프트 HWFAIL → FAILED ·
   //   HWUNK → 늘 UNKNOWN · HWPEND → 2분 PENDING. state.hwRefuse → 429 · state.hw5xx → 500(남은 수만큼).
   if (u.pathname.startsWith('/api/v1/')) {
-    if ((req.headers.authorization || '') !== 'Bearer hw-test') return send(res, 401, { code: 'InvalidApiKey', message: 'Invalid API-key provided.', request_id: 'fake' });
+    if (!/^Bearer hw-test/.test(req.headers.authorization || '')) return send(res, 401, { code: 'InvalidApiKey', message: 'Invalid API-key provided.', request_id: 'fake' });
     if (req.method === 'POST' && u.pathname === '/api/v1/services/aigc/video-generation/video-synthesis') {
       let p = null; try { p = JSON.parse(body); } catch { /* 아래 */ }
       (state.hwSeen ||= []).push(p);
