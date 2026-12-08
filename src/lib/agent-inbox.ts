@@ -10,11 +10,11 @@ import {
   MODELS, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL,
   RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, OMNI_VIDEO_MAX_MB, DRAFT_RESOLUTION, DRAFT_FINAL_RESOLUTION, DRAFT_FINAL_RESOLUTIONS, fourKNeedsGrant,
   modelProvider, modelDurationRange, modelResolutions, modelSupportsDraft, draftEffective, modelOutputFormats,
-  modelOutputFormat, modelRefVideoSec, modelRefAudioSec, modelRefVideoMaxPx, refVideoMinSecFor, modelAllowsAudioOnly, modelOmniTasks,
+  modelOutputFormat, modelRefVideoSec, modelRefAudioSec, modelRefVideoMaxPx, modelMediaShape, refVideoMinSecFor, modelAllowsAudioOnly, modelOmniTasks,
   resolveOmniTask, modelHasFirstLastFrame, modelExtendMaxSrcSec, ratioLockedFor, durationLockedFor, modelGrant,
   modeRefCaps, omniTaskRefCaps, settingsDefaultsFor, defaultSettings, GenerationMode, GenerationSettings,
 } from '../store';
-import { PICKABLE_MODELS } from '../store';
+import { PICKABLE_MODELS, useAppStore } from '../store';
 import { kindOf, isPowerShellObject, POWERSHELL_HINT, AGENT_LIMITS } from './agent-input';
 import { resolveModelId } from './model-access';
 import { API_LIMITS, videoPxLabel } from './utils';
@@ -127,7 +127,7 @@ const SETTING_DOCS: Record<string, string> = {
   resolution: '해상도 — 모델의 목록 중. 안 적으면 모델 기본',
   output_count: `한 번에 만드는 개수 1~${OUTPUT_COUNT_MAX}. 안 적으면 ${defaultSettings.output_count}`,
   generate_audio: `오디오 생성 true/false — Omni 는 없음. 안 적으면 ${defaultSettings.generate_audio}`,
-  return_last_frame: `마지막 프레임도 받기 true/false — 켜면 오디오는 꺼져서 나간다. 안 적으면 ${defaultSettings.return_last_frame}`,
+  return_last_frame: `마지막 프레임도 받기 true/false — 시댄스는 켜면 오디오가 꺼져서 나간다(HappyWan 은 따로). 안 적으면 ${defaultSettings.return_last_frame}`,
   draft: '초안 true/false — 초안이 있는 모델만. 안 적으면 모델 기본(초안이 기본인 모델에 해상도를 적으려면 draft 도 같이 적는다)',
   output_format: '출력 형식 — 고를 수 있는 모델만. 안 적으면 모델 기본',
 };
@@ -166,7 +166,8 @@ const RULES = [
   '어셋 라이브러리의 엘리먼트는 프롬프트에서 @{이름} 으로 부른다 — 프로젝트에 연결된 컬렉션에서 찾고(collection.bind), 앱이 그 엘리먼트 이미지를 레퍼런스로 붙인다. 못 찾으면 보내지 않는다. 레퍼런스 이미지를 받는 모드에서만 된다 — 시댄스는 multimodal_reference · edit_video, 그리고 모드 표에서 extend_video 가 이미지를 받는 모델의 extend_video. Omni 는 reference_to_video.',
   '비율·길이·해상도·개수·오디오는 프롬프트에 쓰지 말고 설정으로 넘긴다.',
   '프롬프트 본문에 소수 길이 지시(예: "4.5초로")를 쓰지 않는다 — BytePlus 가 내부 오류로 실패한다.',
-  '오디오 생성과 마지막 프레임 받기는 같이 못 켠다 — 마지막 프레임을 켜면 오디오는 꺼져서 나간다.',
+  '시댄스는 오디오 생성과 마지막 프레임 받기를 같이 못 켠다 — 마지막 프레임을 켜면 오디오는 꺼져서 나간다(HappyWan 은 둘 다 켜진다).',
+  'HappyWan(알리바바 · happywan / happywan-prime)은 팀에 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 알리바바 표기(Image N)로 바꿔 보낸다 — 똑같이 쓰면 된다. BytePlus 에셋(asset://) · 실사 얼굴 자동 인증 · 초안 · 4K 는 없다(에셋 ID 를 넘기면 보내지 않고 거절). 회사 전체에서 동시에 5개까지 돌고 넘치면 실패가 아니라 queued(알리바바 대기열)로 오래 기다린다 — 다시 보내지 말 것. 실패 · 취소는 과금이 없다(charged "none"). 생성 중 앱을 24시간 넘게 꺼 두면 결과를 잃는다(알리바바가 작업 기록을 24시간만 둔다).',
   '과금 프로젝트(앱에서는 "프로젝트 코드", 비용이 가는 곳)는 앱 전체에 하나고 사람이 앱 설정 패널 맨 위에서 고른다 — 에이전트는 고르지 않는다. 어느 프로젝트로 보내든 그 코드로 과금된다. 코드가 없으면 앱은 요청을 가져가지 않고 기다린다(최대 10분, 작업 상태의 needsBilling) — 사람에게 시댄스의 "프로젝트 코드" 를 골라 달라고 할 것. 요청에 billing(코드 이름)을 적으면 지금 코드와 같을 때만 보낸다(다르면 실패 — 사람에게 확인).',
   '권한이 필요한 모델과 Seedance 2.5 의 4K 는 그 프로젝트 코드에 권한이 있어야 한다 — projects.list 의 allowedModels · fourK25(2.5 4K). 권한이 없으면 낮추거나 바꿔 보내지 않고 거절한다. Seedance 2.0 · Omni 의 4K 는 권한이 필요 없다(fourK 는 늘 true).',
   '비율은 앱이 미리 거르지 않는다 — 틀리면 BytePlus 가 과금 없이 거절한다.',
@@ -187,14 +188,16 @@ function fingerprint(s: string): string {
 export type AgentManual = { version: string; manual: Record<string, unknown>; text: string };
 
 export function buildAgentManual(appVersion: string): AgentManual {
-  const models = PICKABLE_MODELS.map(m => {
+  // HappyWan 은 팀 키가 있을 때만 싣는다(store isModelAllowed 와 같은 기준) — 못 쓰는 모델을 설명서에 올리지 않는다.
+  const hwOn = (useAppStore.getState() as any).happywanOn === true;
+  const models = PICKABLE_MODELS.filter(m => modelProvider(m.id) !== 'alibaba' || hwOn).map(m => {
     const id = m.id;
     const omni = modelProvider(id) === 'gemini';
     const [dMin, dMax] = modelDurationRange(id);
     const res = modelResolutions(id);
     const { resolution, ratio, duration } = settingsDefaultsFor(id, 'text_to_video');
     return {
-      id, name: m.name, provider: omni ? 'gemini' : 'byteplus',
+      id, name: m.name, provider: modelProvider(id),
       guide: m.guide ?? null,
       needsGrant: !!modelGrant(id),
       duration: { min: dMin, max: dMax, auto: !omni },
@@ -205,7 +208,8 @@ export function buildAgentManual(appVersion: string): AgentManual {
       outputFormats: modelOutputFormats(id).map(f => ({ id: f, label: OUTPUT_FORMAT_LABEL[f] || f, isDefault: f === modelOutputFormat(id) })),
       audioOnly: !omni && modelAllowsAudioOnly(id),
       refSeconds: omni ? null : { video: modelRefVideoSec(id), audio: modelRefAudioSec(id) },
-      refVideoMaxPx: omni ? null : modelRefVideoMaxPx(id),
+      refVideoMaxPx: omni || modelMediaShape(id) ? null : modelRefVideoMaxPx(id),
+      mediaShape: modelMediaShape(id) ?? null,
       modes: omni ? null : GENERATION_MODES.map(mo => ({
         id: mo.id, name: mo.name, refs: modeRefCaps(id, mo.id),
         ratioLocked: ratioLockedFor(id, mo.id), durationLocked: durationLockedFor(id, mo.id),
@@ -270,6 +274,7 @@ function manualText(m: any, version: string): string {
     if (x.provider === 'gemini') L.push(`- 비율: ${m.ratios.omni.join(' / ')} · 오디오 레퍼런스 없음 · generate_audio 설정 없음`);
     if (x.draft) L.push(`- 초안(draft): 있음${x.draft.defaultOn ? '(기본 켬)' : ''} — ${x.draft.resolution} 로 나가고, 고른 것만 앱 카드에서 ${(x.draft.finals || [x.draft.final]).join(' 또는 ')} 본편(card.final 의 resolution, 기본 ${x.draft.final})`);
     if (x.outputFormats.length) L.push(`- 출력 형식(output_format): ${x.outputFormats.map((o: any) => `${o.id}(${o.label}${o.isDefault ? ', 기본' : ''})`).join(' / ')}`);
+    if (x.mediaShape) L.push(`- 레퍼런스 파일(이 모델 — 위 공통 '파일' 대신): 이미지 한 변 ${x.mediaShape.image.minPx}~${x.mediaShape.image.maxPx}px · 영상 한 변 ${x.mediaShape.video.minPx}~${x.mediaShape.video.maxPx}px · 둘 다 긴 변이 짧은 변의 ${x.mediaShape.image.maxRatio}배 이하(화소 합 한도 없음)`);
     if (x.refVideoMaxPx) L.push(`- 레퍼런스 영상 크기: ${videoPxLabel(x.refVideoMaxPx)} 상당까지(화소 합 ${x.refVideoMaxPx})`);
     if (x.refSeconds) L.push(`- 레퍼런스 길이: 영상 ${x.refSeconds.video}초 · 오디오 ${x.refSeconds.audio}초까지(각각, 그리고 합계)${x.audioOnly ? ' · 오디오만으로도 생성 가능' : ' · 오디오만으로는 생성 불가 — 이미지나 영상을 함께'}`);
     if (x.modes) {

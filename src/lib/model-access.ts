@@ -77,6 +77,8 @@ export const FOUR_K_GRANTS: Record<string, 'allow4k25'> = {
 export const BRAND_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^dreamina-seedance-/i, 'seedance'],
   [/^gemini-/i,            'google'],
+  // 알리바바 Model Studio(26.12.08~ HappyWan). 같은 회사의 HappyHorse · Wan 도 들어오면 같은 폴더로.
+  [/^(happywan|happyhorse|wan\d)/i, 'alibaba'],
   // 새 회사는 여기 한 줄. 예) [/^kling-/i, 'kling'],
 ];
 

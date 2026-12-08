@@ -57,6 +57,8 @@ function writeKeyStatus(r) {
       team: (r && r.team) || process.env.SEEDANCE_TEAM || '',
       label: (r && r.label) || process.env.SEEDANCE_TEAM_LABEL || '',
       rev: (r && r.rev) || '', switched: !!(r && r.switched), why: (r && r.why) || '',
+      // HappyWan(알리바바, 26.12.08~) 키 · 주소를 받았나 — 참 · 거짓만(값 없음). 키 확인 bat 이 '이 팀에 HappyWan 키가 왔나' 를 보여 준다.
+      happywan: !PERSONAL && !!(process.env.SEEDANCE_HAPPYWAN_KEY && process.env.SEEDANCE_HAPPYWAN_BASE),
     };
     fs.writeFileSync(path.join(app.getPath('userData'), 'key-status.json'), JSON.stringify(st, null, 1));
   } catch {}
@@ -70,6 +72,7 @@ const COMPANY_ENV = [
   'SEEDANCE_TRACKER_URL', 'SEEDANCE_TRACKER_SECRET', 'SEEDANCE_TEAM', 'SEEDANCE_TEAM_LABEL',
   'SEEDANCE_NCP_ACCESS_KEY_ID', 'SEEDANCE_NCP_SECRET_ACCESS_KEY', 'SEEDANCE_NCP_ENDPOINT', 'SEEDANCE_NCP_BUCKET',
   'SEEDANCE_NCP_REGION', 'SEEDANCE_NCP_PRESIGN_EXPIRES_SECONDS', 'SEEDANCE_25_DEMO_KEY', 'SEEDANCE_25_DEMO_ENDPOINT',
+  'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE',   // HappyWan(알리바바, 26.12.08~) — 개인판은 1차에서 숨긴다(server.ts 도 지운다)
 ];
 function preparePersonal() {
   for (const k of COMPANY_ENV) delete process.env[k];

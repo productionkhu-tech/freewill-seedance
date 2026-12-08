@@ -101,10 +101,23 @@ export default function App() {
   // 팀을 모른다고 단정하면, 서버가 잠깐 늦게 뜬 것만으로 거짓 경고가 뜬다.
   useEffect(() => {
     if (!_hasHydrated || PERSONAL) return;   // 개인판엔 팀이 없다
-    fetch('/api/team')
+    let first = true;
+    const check = () => fetch('/api/team')
       .then(r => r.ok ? r.json() : null)
-      .then(j => { if (j && j.known === false) setTeamWarn('이 PC 의 API 키가 등록된 팀 목록에 없습니다.'); })
+      .then(j => {
+        if (first && j && j.known === false) setTeamWarn('이 PC 의 API 키가 등록된 팀 목록에 없습니다.');
+        if (j) first = false;
+        // HappyWan 키가 이 팀에 있나 — 있을 때만 모델 목록에 보인다(store isModelAllowed). 확인이 실패하면 지난 값 그대로.
+        // 5분마다 다시 본다: 보관본으로 켠 뒤 게이트웨이 새 묶음이 늦게 와도(키를 새로 넣었거나 뺐을 때) 끄고 켜지 않고 따라간다.
+        if (j) useAppStore.getState().setHappywanOn(j.happywan === true);
+      })
       .catch(() => { /* 확인 실패는 경고하지 않는다 */ });
+    void check();
+    // 켠 직후 두 번 더 — 앱은 보관해 둔 묶음으로 먼저 켜고 새 묶음은 뒤에서 받는다(게이트웨이 왕복 ≈0.5초, 12/8 실측). 업데이트 뒤 첫 실행은
+    // 보관본에 HappyWan 키가 없어서, 첫 확인이 새 묶음보다 빠르면 5분 뒤에야 모델이 보였다. 이 PC 서버에 묻는 것이라 비용은 없다.
+    const early = [10_000, 30_000].map((ms) => setTimeout(check, ms));
+    const t = setInterval(check, 5 * 60_000);
+    return () => { early.forEach(clearTimeout); clearInterval(t); };
   }, [_hasHydrated]);
 
   // Ask the browser not to throw our storage away. Without this an origin's IndexedDB is

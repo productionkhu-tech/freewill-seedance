@@ -90,7 +90,7 @@ export function buildMiniSnap(now = Date.now()): MiniSnap {
         agent, status: m.status, group: groupOf(p.id, m, agent, cancelled),
         start: m.startTime || m.timestamp, end: m.endTime, taskId: m.taskId,
         // 카드와 같은 사람 말로(26.11.2301~ — 예전엔 BytePlus 영어 원문 첫 줄이 그대로 떴다). 첫 줄만.
-        error: m.status === 'failed' ? translateError(String(m.error || '')).split('\n')[0].slice(0, 80) : undefined,
+        error: m.status === 'failed' ? translateError(String(m.error || ''), { model: us.model }).split('\n')[0].slice(0, 80) : undefined,
         ...(cancelled ? { cancelled: true } : {}),
       });
     }

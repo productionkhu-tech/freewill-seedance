@@ -1,6 +1,7 @@
 // 오류 → 사람 말(한국어). 카드 · 미니 창 · 에이전트가 같이 쓴다(26.11.2301~ ChatArea 에서 옮김). UI · 스토어를 들이지 말 것.
 
 import { PERSONAL } from './edition';
+import { brandOf } from './model-access';
 
 const ASSET_GONE_RE = /asset\s+asset-[A-Za-z0-9._-]+\s+is\s+not\s+found/i;
 
@@ -41,15 +42,41 @@ export function byteplusErrorText(data: any): string {
   return (typeof data?.msg === 'string' && data.msg) || (typeof e === 'string' && e) || JSON.stringify(data);
 }
 
-/** ctx.hasAsset — 그 요청에 BytePlus 에셋(asset://) 레퍼런스가 있었나. 에셋 쪽 오류 문구는 BytePlus 가 정확히 밝히지 않아 이것으로 덧붙인다. */
-export function translateError(error: string, ctx?: { hasAsset?: boolean }): string {
+/** ctx.hasAsset — 그 요청에 BytePlus 에셋(asset://) 레퍼런스가 있었나. 에셋 쪽 오류 문구는 BytePlus 가 정확히 밝히지 않아 이것으로 덧붙인다.
+ *  ctx.model — 카드의 모델. 알리바바(HappyWan) 카드는 BytePlus 문구('BytePlus 가 막았어요' · 에셋 인증)를 타지 않고 hwErrorText 로만 읽는다. */
+export function translateError(error: string, ctx?: { hasAsset?: boolean; model?: string }): string {
   if (!error) return '알 수 없는 오류가 발생했습니다.';
+  if (ctx?.model && brandOf(ctx.model) === 'alibaba') return hwErrorText(error);
   // 에셋을 썼는데 '못 받음 · 잘못된 값' 류로 거절되면 흔한 원인을 덧붙인다(정확한 문구는 아직 본 적 없음 — 단정하지 않는다).
   // 좁게: 에셋 · 레퍼런스 주소(…_url) · 리소스를 말하는 오류만 — 비율 · 길이 · 4K 같은 다른 거절에는 붙이지 않는다.
   const assetHint = ctx?.hasAsset && !ASSET_GONE_RE.test(error) && /asset|_url|resource|not found|NotFound|permission|Forbidden|access denied/i.test(error)
     ? '\n\nBytePlus 에셋(asset://)을 넣었다면: ID 가 맞는지 · 에셋이 Active 인지(처리 중 · 실패 · 거절이면 못 씀) · 지금 프로젝트 코드의 BytePlus 프로젝트에 등록된 것인지 확인해 주세요. 에셋은 등록한 프로젝트의 키로만 써져요.'
     : '';
   return translateErrorBase(error) + assetHint;
+}
+
+// ── HappyWan(알리바바 Model Studio, 26.12.08~) 오류 ──
+// 만들기 거절은 '코드: 메시지'(서버가 알리바바의 code · message 를 그대로 싣는다), 생성 실패는 조회의 output.code · message, 앱이 붙인 것은
+// no_happywan_key · TaskNotFound(UNKNOWN — 24시간 지남) · Canceled. 코드 이름은 문서 error-code(12/8)에서: InvalidApiKey 401 · AccessDenied 403 ·
+// Arrearage · InvalidParameter · DataInspectionFailed · InvalidFile.* · InvalidURL.* 400 · Throttling.* 429 · InternalError(.Timeout) 500 · ServiceUnavailable 503.
+// 알리바바는 실패한 작업을 과금하지 않는다(문서) — 만들기 거절도 작업이 안 생겨 과금이 없다. TaskNotFound 만 모른다.
+export function hwErrorText(error: string): string {
+  const has = (re: RegExp) => re.test(error);
+  if (has(/no_happywan_key/)) return '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.';
+  if (has(/TaskNotFound/)) return '알리바바에서 이 작업을 더는 찾을 수 없어요 — 작업 기록은 24시간만 남아요.\n그 안에 끝났다면 과금됐을 수 있어요(청구서로 확인).';
+  if (has(/^Canceled\b/)) return '작업이 취소됐어요(과금 없음).';
+  if (has(/InvalidApiKey/)) return 'HappyWan 키가 거부됐어요(과금 없음). 앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.';
+  if (has(/Arrearage|overdue|good standing/i)) return '알리바바 계정의 잔액 · 결제 문제로 거절됐어요(과금 없음) — 관리자에게 알려 주세요.';
+  if (has(/AccessDenied|ModelNotFound/)) return '이 키로는 이 HappyWan 모델을 쓸 수 없어요(과금 없음) — 관리자에게 알려 주세요.';
+  if (has(/DataInspectionFailed|data_inspection|inappropriate/i)) return '알리바바 콘텐츠 검사에 걸렸어요(과금 없음) — 프롬프트나 레퍼런스(이미지 · 영상 · 오디오)를 바꿔 다시 보내 주세요.';
+  if (has(/Throttling|(?<![0-9A-Za-z])429(?![0-9A-Za-z])/)) return '알리바바 요청 한도에 걸렸어요(과금 없음) — 잠시 뒤 다시 보내 주세요. 계속되면 관리자에게 알려 주세요.';
+  if (has(/mutually exclusive/i)) return '첫(끝) 프레임과 레퍼런스는 같이 보낼 수 없어요(과금 없음) — 모드에 맞게 칸을 정리해 주세요.';
+  if (has(/InvalidFile|InvalidURL|DownloadFailed|download/i)) return '알리바바가 레퍼런스 파일을 받지 못했거나 규격이 맞지 않아요(과금 없음).\n이미지 240~8000px · 30MB · 영상 mp4/mov 2~45초 · 24~60fps · 변 240~4096px · 200MB · 오디오 wav/mp3 2~45초 · 15MB 인지 확인해 주세요.';
+  if (has(/InternalError\.Timeout/)) return '알리바바가 3시간 안에 끝내지 못해 실패로 닫았어요(과금 없음) — 다시 보내 주세요.';
+  if (has(/InvalidParameter/)) return `알리바바가 값이 맞지 않는다고 거절했어요(과금 없음):\n${error}`;
+  if (has(/InternalError|ServiceUnavailable|SystemError/)) return '알리바바 쪽 오류로 실패했어요 — 잠시 뒤 다시 보내 주세요.';
+  if (has(/Failed to fetch|NetworkError/)) return '네트워크 오류: 인터넷 연결을 확인해 주세요.';
+  return /^[A-Za-z][\w.]*(: |$)/.test(error) ? `HappyWan(알리바바) 오류: ${error}` : error;
 }
 
 function translateErrorBase(error: string): string {

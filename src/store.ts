@@ -3,7 +3,8 @@ import { persist, type PersistStorage, type StorageValue } from 'zustand/middlew
 import { v4 as uuidv4 } from 'uuid';
 import { get, set, del, keys, createStore, promisifyRequest, entries as idbEntries, clear as idbClear } from 'idb-keyval';
 import { RECORDS_DB, RECORDS_STORE, planRecords, assembleRecords, type Written } from './lib/state-records';
-import { showNotification, setCachedBlob, getCachedBlob, downloadViaProxy, buildDownloadFilename, API_LIMITS, storeLibraryImage, syncLibraryBackup, createThumbnail, makeJpegPreview } from './lib/utils';
+import { showNotification, setCachedBlob, getCachedBlob, downloadViaProxy, buildDownloadFilename, API_LIMITS, storeLibraryImage, syncLibraryBackup, createThumbnail, makeJpegPreview, MAX_CACHE_BYTES } from './lib/utils';
+import type { MediaShape } from './lib/utils';
 import { MODEL_GRANTS, FOUR_K_GRANTS, resolveModelId , brandOf } from './lib/model-access';
 import { PERSONAL, PERSONAL_BILLING, BACKUP_FOLDER } from './lib/edition';
 import { createBackupClock } from './lib/backup-clock';
@@ -1303,6 +1304,10 @@ interface AppState {
   // and App.tsx already acts on it — but the UI had no way to see it, so a dead tracker
   // was reported to the user as "your PM never registered you". Transient, never persisted.
   trackerReachable: boolean | null;
+  // Transient: 이 PC 의 팀에 HappyWan(알리바바) 키가 있나 — 서버 /api/team 의 happywan(App.tsx 가 켤 때 한 번 묻는다). 저장하지 않는다:
+  // 키가 빠진 뒤 옛 값이 남아 모델이 보이면 안 된다. 모르는 동안(false)은 숨긴다 — 서버도 키가 없으면 생성 전에 거절한다(409).
+  happywanOn: boolean;
+  setHappywanOn: (v: boolean) => void;
   setBillingProjects: (list: BillingProject[]) => void;
   setTrackerReachable: (v: boolean) => void;
   // Transient (NOT persisted): # of images from elements currently @mentioned in
@@ -1600,10 +1605,38 @@ export const OUTPUT_COUNT_MAX = 3;
 // Omni 편집·연장·참조 영상의 크기 상한(MB) — 첨부(attachFiles 의 옴니 분기)와 설명서.
 export const OMNI_VIDEO_MAX_MB = 50;
 
+// ── HappyWan (알리바바 Model Studio · 26.12.08~) — 세 번째 제공처 ─────────────────────────────────────────────
+// 문서(happywan-video-generation-api-reference, 2026-12-08)와 실측(12/8 happywan 480P 2초 글→영상 — PENDING 3분 26초 → RUNNING
+// 3분 20초 → 끝, H.264 High 854x480 24fps mp4):
+//   모드: 글→영상 · 첫 프레임 · 첫+끝 프레임(레퍼런스와 못 섞음) · 레퍼런스(이미지 50 · 영상 10(합계 45초) · 오디오 10(합계 45초)) ·
+//         편집(비율 adaptive · 길이 -1) · 연장(영상만 · 비율 adaptive). 모드는 reference_task_type 으로 못 박는다(auto|reference|edit|extend).
+//   해상도 480P · 720P · 1080P(API 기본 1080P — 앱 기본은 720p, 값 때문) · 비율 adaptive + 6가지 · 길이 2~45초 또는 -1(자동) · 소리 켬/끔 값 같음.
+//   영상 파일: mp4/mov · H.264/H.265 · 2~45초 · 24~60fps · 변 240~4096px · 200MB. 이미지 240~8000px · 30MB. 오디오 wav/mp3 15MB.
+//   과금: 초당(입력 영상 초도) · 실패는 무료. 동시 5개(계정 전체) — 넘치면 거절하지 않고 PENDING 대기열. 결과 · 작업 기록 24시간.
+// 시댄스와 모양이 같아 패널 · 첨부 검사 · 에이전트 설명서는 이 데이터를 따라온다. 보내기 · 폴링은 서버의 /api/happywan/tasks 가
+// 알리바바 응답을 BytePlus 모양으로 바꿔 준다(server.ts). 팀별 키가 있는 팀만 목록에 보인다(/api/team happywan).
+const HAPPYWAN = {
+  provider: 'alibaba' as const,
+  res: ['480p', '720p', '1080p'],
+  dur: [2, 45] as [number, number],
+  imgMax: 50, vidMax: 10, audMax: 10,
+  refVideoSec: 45, refAudioSec: 45,
+  // 레퍼런스 파일 모양(문서): 이미지 변 240~8000px · 영상 변 240~4096px · 둘 다 8:1 이하 · 화소 합 한도 없음 — 첨부 검사기가 BytePlus 숫자 대신 이걸 본다.
+  mediaShape: { image: { minPx: 240, maxPx: 8000, maxRatio: 8 }, video: { minPx: 240, maxPx: 4096, maxRatio: 8 } } as MediaShape,
+  editVidMax: 10, extendVidMax: 10, extendImgMax: 0, extendAudMax: 0,
+  outputFormat: 'mp4', outputFormats: ['mp4', 'mov'],
+  adaptiveOnly: ['edit_video', 'extend_video'] as GenerationMode[],
+  autoDurationOnly: ['edit_video'] as GenerationMode[],
+  refTaskTypes: { multimodal_reference: 'reference', edit_video: 'edit', extend_video: 'extend' } as Partial<Record<GenerationMode, string>>,
+  defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
+};
+
 export const MODELS: {
-  id: string; name: string; provider?: 'byteplus' | 'gemini';
+  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba';
   res?: string[]; dur?: [number, number]; imgMax?: number; vidMax?: number; audMax?: number;
   refVideoSec?: number; refAudioSec?: number; refVideoMaxPx?: number;
+  // 레퍼런스 파일 모양(변 · 비율)이 BytePlus 와 다른 모델만(26.12.08~ HappyWan). 없으면 utils API_LIMITS.
+  mediaShape?: MediaShape;
   // Shortest reference video the EDITING task accepts, when the model states one.
   editRefVideoMinSec?: number;
   // 편집 · 연장에 붙일 수 있는 수(26.10.2801~ · 연장 오디오 2802~). 없으면 예전 그대로 — 편집 영상 1(새로 넣으면 교체) · 연장 영상 3 ·
@@ -1644,7 +1677,17 @@ export const MODELS: {
   // ★ 모델을 추가하면 이 둘도 적는다 — 팀원 PC 의 에이전트는 이걸 읽고 그 모델을 쓴다(커넥터는 손댈 필요 없음).
   guide?: string; notes?: string[];
 }[] = [
-  // 이 순서가 패널 목록 순서다 — 2.5 가 맨 위(사용자 2026-11-05). 새 프로젝트 기본값은 defaultSettings.model 이 따로 정하고, 목록 첫 줄을 고르는 곳은 없다.
+  // 이 순서가 패널 목록 순서다 — HappyWan 이 맨 위, 그 아래 2.5(사용자 2026-12-08 "해피 완은 시댄스 2.5 위로 · 디폴트는 시댄스").
+  // 새 프로젝트 기본값은 defaultSettings.model 이 따로 정하고, 목록 첫 줄을 고르는 곳은 없다 — 순서를 바꿔도 기본값은 그대로다.
+  // ── HappyWan (알리바바, 26.12.08~) — 위 HAPPYWAN 주석. prime 은 빠른 판(기능 같음 · 생성 값이 약 1.4배 · 동시 한도가 하루 단위로 늘어남). ──
+  { id: 'happywan', name: 'HappyWan', ...HAPPYWAN,
+    notes: ['알리바바 모델 — 팀에 HappyWan 키가 있을 때만 보인다. 길이 2~45초(또는 -1 자동), 480p · 720p · 1080p.',
+      '회사 전체에서 동시에 5개까지 돈다 — 넘치면 실패가 아니라 대기열(queued)이다. 6~15분 걸리는 게 보통이니 다시 보내지 말 것.',
+      '편집은 비율 adaptive · 길이 -1 로만, 연장은 영상만 받는다. 프롬프트에서 레퍼런스는 Image 1 · Video 1 · Audio 1 처럼 부른다.',
+      'BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다.'] },
+  { id: 'happywan-prime', name: 'HappyWan Prime', ...HAPPYWAN,
+    notes: ['HappyWan 의 빠른 판 — 기능은 같고 생성 값이 약 1.4배(넣은 영상 값은 더 싸다). 급할 때만.',
+      '팀에 HappyWan 키가 있을 때만 보인다. 회사 전체 동시 한도를 같이 쓴다(넘치면 대기열).'] },
   // ── Seedance 2.5 (official, 2026-08-07) ─────────────────────────────────────────────
   // The demo endpoint that used to sit beside this row was retired 2026-08-14; projects
   // saved on it are moved here at hydration (LEGACY_MODEL_IDS in src/lib/model-access.ts),
@@ -1789,6 +1832,9 @@ export function modelAudioMax(model: string): number {
 }
 export function modelRefVideoSec(model: string): number {
   return MODELS.find(m => m.id === model)?.refVideoSec ?? API_LIMITS.video.maxDuration;
+}
+export function modelMediaShape(model: string): MediaShape | undefined {
+  return MODELS.find(m => m.id === model)?.mediaShape;
 }
 export function modelRefVideoMaxPx(model: string): number {
   return MODELS.find(m => m.id === model)?.refVideoMaxPx ?? API_LIMITS.video.maxTotalPx;
@@ -2222,8 +2268,13 @@ export function settingsDefaultsFor(model: string, mode: GenerationMode): { reso
 // Which backend a model routes to. Gemini Omni → Interactions API (server
 // /api/gemini/*, key NANOBANANA_STUDIO_KEY); everything else → BytePlus. This is
 // the single switch the send path / settings UI branch on. Default byteplus.
-export function modelProvider(model: string): 'byteplus' | 'gemini' {
+export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' {
   return MODELS.find(m => m.id === model)?.provider || 'byteplus';
+}
+// 작업 조회 · 취소 주소 — 카드의 모델로 고른다(26.12.08~ HappyWan). 서버가 알리바바 응답을 BytePlus 모양으로 바꿔 주므로
+// 폴링 · 취소 코드는 같다. 모르는 모델 · 옛 카드는 BytePlus 그대로.
+export function taskApiBase(model?: string): string {
+  return modelProvider(model || '') === 'alibaba' ? '/api/happywan/tasks' : '/api/byteplus/tasks';
 }
 
 // ── Resolution: three layers, deliberately separate ─────────────────────────
@@ -2403,6 +2454,9 @@ export function isModelAllowed(model: string, state: {
   billingProjectKey: string;
   billingProjects: BillingProject[];
 }): boolean {
+  // HappyWan 은 팀에 키가 있을 때만(26.12.08~). 여기 한 곳에서 막으면 패널 목록 · 보내기 · 보내기 직전 확인 · 에이전트 허용 목록이 다 따라온다.
+  // (useAppStore 는 아래에서 만들어지지만 이 함수는 앱이 뜬 뒤에만 불린다.)
+  if (modelProvider(model) === 'alibaba' && !(useAppStore.getState() as any).happywanOn) return false;
   const grant = MODEL_GRANTS[model];
   if (!grant) return true;
   return findBillingProject(state.billingProjects, state.billingProjectKey)?.[grant] === true;
@@ -2454,6 +2508,8 @@ export const useAppStore = create<AppState>()(
       // 저장하고 백업을 다시 예약한다 — 1분마다 도는 트래커 확인이 이것으로 1분마다 33MB 를 다시 썼고, 백업이
       // 기다리던 '5분 조용한 틈' 을 없앴다(2026-10-07 실측, 26.10.701 고침).
       setTrackerReachable: (v) => { if (get().trackerReachable !== v) set({ trackerReachable: v }); },
+      happywanOn: false,
+      setHappywanOn: (v) => { if (get().happywanOn !== v) set({ happywanOn: v }); },
       mentionedElementImages: 0,
       setMentionedElementImages: (n) => set({ mentionedElementImages: n }),
       // ─── 작업창 나누기 (26.10.2001~) — 규칙은 src/lib/split.ts ───
@@ -3044,7 +3100,7 @@ export const useAppStore = create<AppState>()(
 
         try {
           console.log(`[Poll] Checking ${taskId}...`);
-          const res = await fetch(`/api/byteplus/tasks/${taskId}`, { signal: ac.signal });
+          const res = await fetch(`${taskApiBase(message.usedSettings?.model)}/${taskId}`, { signal: ac.signal });
           if (!res.ok) {
             // Transient HTTP error (5xx, 502, etc.) — leave status unchanged so the next
             // interval retries. Only AbortError + JSON parse fall through to the catch.
@@ -3094,6 +3150,11 @@ export const useAppStore = create<AppState>()(
               fetch(url, { signal: pAc.signal })
                 .then(r => {
                   if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                  // 메모리 캐시(setCachedBlob)는 MAX_CACHE_BYTES 까지만 담는다 — 그보다 큰 결과는 다 받고 버리던 것을 받기 전에 끊는다
+                  // (같은 영상을 한 번 더 받고 메모리만 튀었다. HappyWan mov · 2.5 4K 처럼 큰 결과, 26.12.08~). 재생 · 다운로드는 서버의
+                  // 로컬 사본 · NCP 로 간다. 크기를 안 밝히면(0) 예전처럼 받는다.
+                  const len = Number(r.headers.get('content-length')) || 0;
+                  if (len > MAX_CACHE_BYTES) { pAc.abort(); throw new Error(`too big for memory cache (${Math.round(len / 1048576)}MB) — skipped`); }
                   return r.blob();
                 })
                 .then(b => {
@@ -3126,6 +3187,9 @@ export const useAppStore = create<AppState>()(
               error: (typeof errorData?.code === 'string' && typeof errorData?.message === 'string' && errorData.code && !errorData.message.includes(errorData.code))
                 ? `${errorData.code}: ${errorData.message}` : (errorData?.message || errorData || status),
               endTime: Date.now(),
+              // HappyWan 길(server hwNormalize)만 싣는다 — 알리바바는 실패 · 취소를 과금하지 않는다. BytePlus 응답에는 이 칸이 없어 그대로다.
+              ...(data.charged === 'none' ? { charged: 'none' as const } : {}),
+              ...(data.canceled === 'task' ? { canceled: 'task' as const } : {}),
             });
             showNotification('영상 생성 실패', { body: errorData?.message || '오류가 발생했습니다.' });
           } else {
@@ -3167,7 +3231,8 @@ export const useAppStore = create<AppState>()(
       // for and the tracker records it.
       cancelTask: async (projectId, messageId, taskId) => {
         try {
-          const res = await fetch(`/api/byteplus/tasks/${taskId}`, { method: 'DELETE' });
+          const card = get().projects.find(p => p.id === projectId)?.messages.find(m => m.id === messageId);
+          const res = await fetch(`${taskApiBase(card?.usedSettings?.model)}/${taskId}`, { method: 'DELETE' });
           if (!res.ok) {
             let code = '';
             try { code = (await res.json())?.error?.code || ''; } catch { /* body may be empty */ }

@@ -43,7 +43,8 @@ const PERSONAL = process.env.SEEDANCE_EDITION === 'personal';
 if (PERSONAL) {
   for (const k of ['SEEDANCE_API_KEY', 'R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'NANOBANANA_STUDIO_KEY', 'SEEDANCE_GEMINI_KEY',
     'SEEDANCE_TRACKER_URL', 'SEEDANCE_TRACKER_SECRET', 'SEEDANCE_TEAM', 'SEEDANCE_TEAM_LABEL',
-    'SEEDANCE_NCP_ACCESS_KEY_ID', 'SEEDANCE_NCP_SECRET_ACCESS_KEY', 'SEEDANCE_NCP_ENDPOINT', 'SEEDANCE_NCP_BUCKET']) delete process.env[k];
+    'SEEDANCE_NCP_ACCESS_KEY_ID', 'SEEDANCE_NCP_SECRET_ACCESS_KEY', 'SEEDANCE_NCP_ENDPOINT', 'SEEDANCE_NCP_BUCKET',
+    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE']) delete process.env[k];
 }
 
 // 키 · 주소는 쓸 때마다 process.env 에서 읽는다(26.10.802~). 설치본은 앱을 켤 때 게이트웨이(electron/gateway.cjs)에서
@@ -58,6 +59,16 @@ const bpTasks = () => {
   const b = (process.env.SEEDANCE_BP_BASE || '').trim().replace(/\/+$/, '');
   return `${trustedUrl(b) ? b : BP_BASE_DEFAULT}/contents/generations/tasks`;
 };
+// HappyWan(알리바바 Model Studio · 26.12.08~) — 팀별 키(SEEDANCE_HAPPYWAN_KEY)와 워크스페이스 주소(SEEDANCE_HAPPYWAN_BASE)는
+// 게이트웨이 묶음으로 온다(Cloudflare 비밀값 PC_SEEDANCE_HAPPYWAN_KEY__<팀> · PC_SEEDANCE_HAPPYWAN_BASE — 게이트웨이 코드는 그대로).
+// 주소는 워크스페이스 전용 주소({WorkspaceId}.{지역}.maas.aliyuncs.com) 모양만 믿는다. 개인판은 쓰지 않는다(1차).
+const hwKey = () => process.env.SEEDANCE_HAPPYWAN_KEY || '';
+const hwBase = () => {
+  const b = (process.env.SEEDANCE_HAPPYWAN_BASE || '').trim().replace(/\/+$/, '');
+  return /^https:\/\/ws-[a-z0-9]+\.[a-z0-9-]+\.maas\.aliyuncs\.com$/.test(b) || /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : '';
+};
+const hwReady = () => !PERSONAL && !!(hwKey() && hwBase());
+
 // BytePlus · R2 가 '키가 틀렸다' 고 하면 게이트웨이에서 한 번 다시 받아 본다 — 관리자가 Cloudflare 에서 키를 바꾼 직후
 // 켜 둔 PC 가 멈추지 않게. 평소엔 켤 때만 받는다(사용자 결정 2026-10-08). 설치본에서만 있다(main.cjs 가 단다) —
 // 개발 실행 · 맥 소스 실행에선 없고 false.
@@ -353,7 +364,12 @@ function signedTrackerUrl(base: string): string {
 // 매핑은 보고 뒤에도 지우지 않는다(14일 TTL 이 치운다) — 같은 작업을 다시 묻는 일이 있어도 같은 프로젝트를 본다.
 // sweep: 26.10.2001 판부터 만든 작업 — 서버 확인(sweepTasks)은 이것만 챙긴다. 이전 판에서 지운 카드의 옛 작업을 올리는 순간
 //   몰아서 보고하면 이미 지난 주의 시트가 바뀐다.
-type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number };
+// provider: 'happywan' 이면 알리바바 작업이다(없으면 BytePlus — 옛 기록 그대로). 서버 확인(sweep)이 이걸 보고 알맞은 곳에 묻는다
+//   (26.12.08 검수: 안 가르면 HappyWan 의 UUID 를 BytePlus 에 물어 404 → '끝남' 으로 찍혀 시트에 영영 안 남는다).
+// hw: HappyWan 이 성공했을 때의 사용량(초 · 해상도). 알리바바는 작업 기록을 24시간만 두므로 보고에 필요한 값을 처음 본 순간
+//   디스크에 남긴다 — 시트 보고가 늦어져도(GAS 가 아직 안 나감 · 연결 끊김) 알리바바에 다시 묻지 않고 이 값으로 보낸다.
+type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number };
+type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan'; model?: string; hw?: HwUsage };
 const taskToProject = new Map<string, TaskProject>();
 // Same directory CACHE_DIR resolves to further down (userData/media-cache in the packaged
 // app), resolved independently because that constant is declared inside startServer().
@@ -368,15 +384,19 @@ function loadTaskProjects() {
   try {
     // 옛 모양({ project, at })도 읽는다 — 업데이트 순간 진행 중이던 작업의 보고가 프로젝트를
     // 잃지 않게. 그때는 projectId 가 '' 이고, 트래커는 이름으로 찾는다.
-    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number }>;
+    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage }>;
     const now = Date.now();
     let kept = 0;
     for (const [id, v] of Object.entries(raw || {})) {
       // 보고한 표시는 프로젝트가 비어 있어도 남긴다 — 다시 보고하지 않는 것이 그 줄의 일이다.
       if ((!v?.project && !v?.projectId && !v?.reported) || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
+      const hw = v.hw && typeof v.hw === 'object' && Number.isFinite(Number(v.hw.outSec)) ? {
+        model: String(v.hw.model || ''), resolution: String(v.hw.resolution || ''), ratio: String(v.hw.ratio || ''),
+        inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0 } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
-        ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}) });
+        ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}),
+        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}) });
       taskProjectAt.set(id, v.at);
       if (v.reported) reportedTasks.add(id);
       kept++;
@@ -390,10 +410,10 @@ function loadTaskProjects() {
 // a task created seconds before the app quits is precisely the one that needs the write.
 function saveTaskProjects() {
   try {
-    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number }> = {};
+    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage }> = {};
     for (const [id, t] of taskToProject) out[id] = { project: t.project, projectId: t.projectId, at: taskProjectAt.get(id) || Date.now(),
       ...(t.reported ? { reported: true } : {}), ...(t.done ? { done: true } : {}), ...(t.sweep ? { sweep: true } : {}),
-      ...(t.reportTries ? { reportTries: t.reportTries } : {}) };
+      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}) };
     if (!fs.existsSync(TASK_PROJECT_DIR)) fs.mkdirSync(TASK_PROJECT_DIR, { recursive: true });
     fs.writeFileSync(TASK_PROJECT_FILE, JSON.stringify(out));
   } catch (e: any) {
@@ -601,8 +621,12 @@ async function startServer() {
   });
   app.use(express.json({ limit: '200mb' }));
 
-  // Download proxy (SSRF-safe: BytePlus CDN only)
+  // Download proxy (SSRF-safe: BytePlus CDN · 알리바바 결과 저장소만)
   const ALLOWED_DOWNLOAD_HOSTS = ['bytepluses.com', 'byteplus.com', 'bytedance.com', 'volccdn.com', 'volces.com', 'ibytedtos.com', 'volceapplog.com'];
+  // 알리바바(HappyWan) 결과 주소 — 실측 12/8: dashscope-463f.oss-accelerate.aliyuncs.com. aliyuncs.com 전체를 열지 않고 결과 버킷 모양만.
+  const ALIBABA_RESULT_HOST = /^dashscope-[a-z0-9-]+\.oss[a-z0-9-]*\.aliyuncs\.com$/;
+  // 점 경계로 본다(26.12.08~) — 예전 endsWith(d) 는 'evilbyteplus.com' 같은 이름도 통과시켰다.
+  const downloadHostOk = (h: string) => ALLOWED_DOWNLOAD_HOSTS.some(d => h === d || h.endsWith('.' + d)) || ALIBABA_RESULT_HOST.test(h);
 
   app.get('/api/download', async (req, res) => {
     const { url, filename, check } = req.query;
@@ -610,7 +634,7 @@ async function startServer() {
 
     try {
       const parsed = new URL(url);
-      if (!ALLOWED_DOWNLOAD_HOSTS.some(d => parsed.hostname.endsWith(d))) {
+      if (!downloadHostOk(parsed.hostname)) {
         return res.status(403).json({ error: 'Domain not allowed' });
       }
     } catch { return res.status(400).json({ error: 'Invalid URL' }); }
@@ -1651,9 +1675,11 @@ async function startServer() {
   // 더 나쁘다 — 집계는 나중에 고칠 수 있어도 멈춘 작업은 못 되돌린다.
   // 키가 아예 없는 경우는 여기까지 오지 않는다 — startServer() 첫 줄에서 이미
   // process.exit(1) 이다. 그래서 known:false 는 '키는 있는데 모르는 키' 하나뿐이다.
-  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true }) : res.json({
+  // happywan — 이 팀에 HappyWan 키 · 주소가 왔나(26.12.08~). 없으면 화면이 모델 목록에서 HappyWan 을 숨긴다(팀별 키라 없는 팀이 있다).
+  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: false }) : res.json({
     team: teamName(),
     known: teamName() !== 'UNKNOWN',
+    happywan: hwReady(),
   }));
 
   // ── 개인판 내 키(26.10.2005~) ── 회사판에서는 없다. 값은 받기만 하고 돌려주지 않는다(끝 네 글자만).
@@ -2320,6 +2346,10 @@ async function startServer() {
       const range = req.headers.range;
       const upstream = await fetch(url, { headers: range ? { Range: range } : {} });
       if (!upstream.ok && upstream.status !== 206) {
+        // NCP(또는 보관 전 원본 주소)가 '없다'(404) — 30일 수명 규칙이 지운 보관본이다. 화면에도 404 로 넘긴다: 화면(VideoPlayer)은
+        // 마스터 404 만 '보관 기간이 지남' 으로 읽고 첫 장면 '이미지 다운로드' 를 보여 준다. 502 로 감싸 넘기면 '지금 못 불러옴 ·
+        // 보관본은 남아 있음 · 다시 시도' 로 잘못 나가고 이미지 받기가 안 떴다(26.12.08 사용자 캡처 — 10/7 카드, 색인은 남고 NCP 는 지움).
+        if (upstream.status === 404) return res.status(404).json({ error: 'archive gone (NCP 404 — 보관 기간 지남)' });
         return res.status(502).json({ error: `NCP ${upstream.status}` });
       }
       res.status(upstream.status);
@@ -2366,7 +2396,9 @@ async function startServer() {
       }
       if (cachePath.startsWith(CACHE_DIR)) touchCache(cachePath); // 전송에 쓰임 → 30일 시계 리셋
       const fileBuffer = fs.readFileSync(cachePath);
-      const publicUrl = await uploadToR2(originalBytesForByteplus(fileBuffer, req.params.cacheId), path.basename(cachePath));
+      // ?hours=24 — HappyWan 은 알리바바 대기열(PENDING)이 길 수 있어 서명을 24시간으로(R2 수명 규칙 1일과 같음). 그 밖은 기본 12시간.
+      const hours = Number(req.query.hours) === 24 ? 24 : 12;
+      const publicUrl = await uploadToR2(originalBytesForByteplus(fileBuffer, req.params.cacheId), path.basename(cachePath), { expiresIn: hours * 60 * 60 });
       console.log(`[Re-upload] R2 OK → ${publicUrl.substring(0, 80)}...`);
       res.json({ url: publicUrl });
     } catch (error: any) {
@@ -2681,7 +2713,8 @@ async function startServer() {
       const cachePath = path.join(CACHE_DIR, cacheId);
       if (!fs.existsSync(cachePath)) fs.writeFileSync(cachePath, fileBuffer);
       else touchCache(cachePath);
-      const publicUrl = await uploadToR2(originalBytesForByteplus(fileBuffer, filename), filename);
+      const hours = Number(req.body?.hours) === 24 ? 24 : 12;   // HappyWan 은 24시간(위 /api/reupload 와 같은 까닭)
+      const publicUrl = await uploadToR2(originalBytesForByteplus(fileBuffer, filename), filename, { expiresIn: hours * 60 * 60 });
       console.log(`[Re-upload from path] R2 OK → ${publicUrl.substring(0, 80)}... (re-cached: ${cacheId})`);
       res.json({ url: publicUrl, cacheId });
     } catch (error: any) {
@@ -3048,6 +3081,60 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // ── 생성 전 과금 확인 — BytePlus · HappyWan 생성 길이 같이 쓴다(26.12.08~ BytePlus 길에서 떼어 냄, 문구 · 순서 그대로) ──
+  // 태스크가 만들어지기 전이라 여기서 거절하면 과금 0. 개인판은 시트를 쓰지 않으니 통과.
+  async function billingGate(billingProject: unknown, billingProjectId: string, model: string, resolution: string): Promise<{ status: number; message: string } | null> {
+    if (PERSONAL) return null;
+    // 회사판: 개인판의 코드 자리(edition.ts PERSONAL_BILLING)는 시트에 없는 이름이다 — 시트 목록을 못 받은 순간(아래 fail-open)에도 받지 않는다.
+    if (billingProjectId === PERSONAL_BILLING.id) {
+      return { status: 400, message: '개인판의 코드로는 회사판에서 보낼 수 없습니다. 설정 패널 맨 위 "프로젝트 코드" 를 골라 주세요.' };
+    }
+    // 프로젝트 코드(과금) 없이는 만들지 않는다(26.10.2001~). 화면은 이미 막지만(handleSend · 본편), 어느 길로든 코드 없이
+    // 만들어지면 시트에 주인 없는 줄이 남는다 — 조용히 틀리느니 여기서 분명히 거절한다. 태스크가 만들어지기 전이라 과금 0.
+    if (!(typeof billingProject === 'string' && billingProject.trim()) && !billingProjectId) {
+      console.warn('[Tracker] 프로젝트 코드 없는 생성 요청 — 거절');
+      return { status: 400, message: '프로젝트 코드(과금)가 없어 보내지 않았습니다. 설정 패널 맨 위 "프로젝트 코드" 를 골라 주세요.' };
+    }
+    // 그 코드가 지금 시트에서 '진행' 인지 · 4K 면 4K 권한이 있는지(26.10.2004~). 화면도 막지만(보낼 때 · 요청 직전) 화면의 목록은
+    // 저장본이라, 앱이 꺼진 사이 종료된 코드는 켠 직후 첫 목록 확인 전까지 보낼 수 있었다. 서버가 가진 시트 목록으로 한 번 더.
+    // 목록을 아직 못 받았으면(트래커가 죽었거나 콜드) 예전처럼 보낸다 — 시트가 늦다고 일을 멈추지 않는다(권한 모델은 아래가 막음).
+    const roster = await getRosterFast();
+    if (roster) {
+      const row = (billingProjectId && roster.find((p: any) => String(p?.id || p?.project_id || '').trim() === billingProjectId))
+        || roster.find((p: any) => String(p?.project) === String(billingProject));
+      if (!row || String(row.status) !== '진행') {
+        console.warn(`[Billing] 종료 · 목록에 없는 코드로 생성 요청 — 거절 (${billingProject || '-'} id=${billingProjectId || '-'} status=${row?.status ?? '없음'})`);
+        return { status: 403, message: `프로젝트 코드 "${row?.project || billingProject || ''}" 가 종료됐거나 시트 목록에 없어 보내지 않았습니다. 설정 패널 맨 위 "프로젝트 코드" 를 다시 골라 주세요.` };
+      }
+      // 4K 는 FOUR_K_GRANTS 의 모델만 묻는다(26.11.1801~ — 2.5 만, 시트 F열 '2.5 4K 허용' → allow4k25). 2.0 4K 는 누구나.
+      // 초안 → 본편도 같은 길이다(본문의 model 이 2.5, resolution 이 '4k').
+      const fourKGrant = FOUR_K_GRANTS[model];
+      if (resolution === '4k' && fourKGrant && row[fourKGrant] !== true) {
+        console.warn(`[Billing] 2.5 4K 권한 없는 코드로 4K 요청 — 거절 (${row.project})`);
+        return { status: 403, message: `"${row.project}" 는 2.5 4K 권한이 없어 보내지 않았습니다(크레딧 시트 F열 · 2.5 4K 허용). 해상도를 낮춰 다시 보내 주세요.` };
+      }
+    }
+    // Gated models (2.5) must be granted to the SELECTED billing project. Checked here,
+    // against the tracker, so no amount of switching app projects / models / stored state
+    // gets a request through.
+    // ★ id 가 있으면 id 로 찾는다 — 이름은 PM 프로그램에서 바뀔 수 있고, 이름으로만 찾던 때는
+    //   이름이 바뀐 직후(앱 목록이 아직 옛 이름) 권한 없음으로 막혔다. id 가 없거나(트래커 전용
+    //   프로젝트) 로스터에 아직 없으면 이름으로 찾는다.
+    const grant = MODEL_GRANTS[model];
+    if (grant) {
+      const full = await getRoster();
+      if (!full) return { status: 503, message: '크레딧 시트를 확인할 수 없어 이 모델을 사용할 수 없습니다. 잠시 후 다시 시도해주세요.' };
+      const row = (billingProjectId && full.find((p: any) => String(p?.id || p?.project_id || '').trim() === billingProjectId))
+        || full.find((p: any) => String(p?.project) === String(billingProject));
+      if (row?.[grant] !== true) {
+        const shown = row?.project || billingProject || '선택 없음';   // 문구엔 지금 이름
+        console.warn(`[Grant] blocked ${model} for project "${shown}" id=${billingProjectId || '-'} (${grant}=${row?.[grant]})`);
+        return { status: 403, message: `"${shown}" 프로젝트는 이 모델 권한이 없습니다.` };
+      }
+    }
+    return null;
+  }
+
   app.post('/api/byteplus/tasks', async (req, res) => {
     console.log('[BytePlus API] Creating task...');
 
@@ -3064,59 +3151,8 @@ async function startServer() {
     if (PERSONAL && !apiKey()) {
       return res.status(400).json({ error: { message: '본인 BytePlus 키를 먼저 넣어 주세요 — 설정 패널 맨 위 "내 키".' } });
     }
-    // 회사판: 개인판의 코드 자리(edition.ts PERSONAL_BILLING)는 시트에 없는 이름이다 — 시트 목록을 못 받은 순간(아래 fail-open)에도 받지 않는다.
-    if (!PERSONAL && billingProjectId === PERSONAL_BILLING.id) {
-      return res.status(400).json({ error: { message: '개인판의 코드로는 회사판에서 보낼 수 없습니다. 설정 패널 맨 위 "프로젝트 코드" 를 골라 주세요.' } });
-    }
-    // 프로젝트 코드(과금) 없이는 만들지 않는다(26.10.2001~). 화면은 이미 막지만(handleSend · 본편), 어느 길로든 코드 없이
-    // 만들어지면 시트에 주인 없는 줄이 남는다 — 조용히 틀리느니 여기서 분명히 거절한다. 태스크가 만들어지기 전이라 과금 0.
-    if (!PERSONAL && !(typeof billingProject === 'string' && billingProject.trim()) && !billingProjectId) {
-      console.warn('[Tracker] 프로젝트 코드 없는 생성 요청 — 거절');
-      return res.status(400).json({ error: { message: '프로젝트 코드(과금)가 없어 보내지 않았습니다. 설정 패널 맨 위 "프로젝트 코드" 를 골라 주세요.' } });
-    }
-
-    // 그 코드가 지금 시트에서 '진행' 인지 · 4K 면 4K 권한이 있는지(26.10.2004~). 화면도 막지만(보낼 때 · 요청 직전) 화면의 목록은
-    // 저장본이라, 앱이 꺼진 사이 종료된 코드는 켠 직후 첫 목록 확인 전까지 보낼 수 있었다. 서버가 가진 시트 목록으로 한 번 더.
-    // 목록을 아직 못 받았으면(트래커가 죽었거나 콜드) 예전처럼 보낸다 — 시트가 늦다고 일을 멈추지 않는다(권한 모델은 아래가 막음).
-    if (!PERSONAL) {
-      const roster = await getRosterFast();
-      if (roster) {
-        const row = (billingProjectId && roster.find((p: any) => String(p?.id || p?.project_id || '').trim() === billingProjectId))
-          || roster.find((p: any) => String(p?.project) === String(billingProject));
-        if (!row || String(row.status) !== '진행') {
-          console.warn(`[Billing] 종료 · 목록에 없는 코드로 생성 요청 — 거절 (${billingProject || '-'} id=${billingProjectId || '-'} status=${row?.status ?? '없음'})`);
-          return res.status(403).json({ error: { message: `프로젝트 코드 "${row?.project || billingProject || ''}" 가 종료됐거나 시트 목록에 없어 보내지 않았습니다. 설정 패널 맨 위 "프로젝트 코드" 를 다시 골라 주세요.` } });
-        }
-        // 4K 는 FOUR_K_GRANTS 의 모델만 묻는다(26.11.1801~ — 2.5 만, 시트 F열 '2.5 4K 허용' → allow4k25). 2.0 4K 는 누구나.
-        // 초안 → 본편도 같은 길이다(본문의 model 이 2.5, resolution 이 '4k').
-        const fourKGrant = FOUR_K_GRANTS[String(byteplusBody.model)];
-        if (String(byteplusBody.resolution) === '4k' && fourKGrant && row[fourKGrant] !== true) {
-          console.warn(`[Billing] 2.5 4K 권한 없는 코드로 4K 요청 — 거절 (${row.project})`);
-          return res.status(403).json({ error: { message: `"${row.project}" 는 2.5 4K 권한이 없어 보내지 않았습니다(크레딧 시트 F열 · 2.5 4K 허용). 해상도를 낮춰 다시 보내 주세요.` } });
-        }
-      }
-    }
-
-    // Gated models (2.5) must be granted to the SELECTED billing project. Checked here,
-    // against the tracker, so no amount of switching app projects / models / stored state
-    // gets a request through.
-    // ★ id 가 있으면 id 로 찾는다 — 이름은 PM 프로그램에서 바뀔 수 있고, 이름으로만 찾던 때는
-    //   이름이 바뀐 직후(앱 목록이 아직 옛 이름) 권한 없음으로 막혔다. id 가 없거나(트래커 전용
-    //   프로젝트) 로스터에 아직 없으면 이름으로 찾는다.
-    const grant = MODEL_GRANTS[byteplusBody.model as string];
-    if (grant && !PERSONAL) {   // 개인판은 본인 계정 — 모델 권한은 BytePlus 가 정한다
-      const roster = await getRoster();
-      if (!roster) {
-        return res.status(503).json({ error: { message: '크레딧 시트를 확인할 수 없어 이 모델을 사용할 수 없습니다. 잠시 후 다시 시도해주세요.' } });
-      }
-      const row = (billingProjectId && roster.find((p: any) => String(p?.id || p?.project_id || '').trim() === billingProjectId))
-        || roster.find((p: any) => String(p?.project) === String(billingProject));
-      if (row?.[grant] !== true) {
-        const shown = row?.project || billingProject || '선택 없음';   // 문구엔 지금 이름
-        console.warn(`[Grant] blocked ${byteplusBody.model} for project "${shown}" id=${billingProjectId || '-'} (${grant}=${row?.[grant]})`);
-        return res.status(403).json({ error: { message: `"${shown}" 프로젝트는 이 모델 권한이 없습니다.` } });
-      }
-    }
+    const gate = await billingGate(billingProject, billingProjectId, String(byteplusBody.model), String(byteplusBody.resolution));
+    if (gate) return res.status(gate.status).json({ error: { message: gate.message } });
 
     try {
       const create = () => fetchUnlessSent(() => fetch(bpTasks(), {
@@ -3184,72 +3220,117 @@ async function startServer() {
   // 성공이면 시트 보고(한 번만 — reportedTasks · 디스크의 reported) · NCP 보관 예약, 끝났으면 R2 정리.
   // 보고하는 프로젝트는 '보낼 때' 디스크에 적어 둔 것(taskToProject)이다 — 화면에서 칸을 바꾸든 자리를 바꾸든 그 프로젝트의
   // 코드를 바꾸든, 이미 보낸 작업의 보고는 바뀌지 않는다.
-  function markTask(taskId: string, flags: { reported?: boolean; done?: boolean; reportTries?: number }) {
+  function markTask(taskId: string, flags: { reported?: boolean; done?: boolean; reportTries?: number; hw?: HwUsage }) {
     const cur = taskToProject.get(taskId) || { project: '', projectId: '' };
     taskToProject.set(taskId, { ...cur, ...flags });
     if (!taskProjectAt.has(taskId)) taskProjectAt.set(taskId, Date.now());
     saveTaskProjects();
   }
+  // 시트에 한 줄 보내기 — 시댄스(usage_log, 토큰) · HappyWan(usage_sec, 초)이 같이 쓴다(26.12.08~ handleTaskStatus 에서 떼어 냄).
+  // 부르는 쪽이 reportedTasks 에 넣고 reported:true 를 디스크에 쓴 뒤 부른다. 결과에 따라 '다시 보냄' 만 여기서 정한다.
+  // 26.10.2004~ 결과를 본다(예전엔 .catch(() => {}) 로 버려, GAS 가 콜드로 404 를 주거나 잠금 대기에 밀리면 그 줄이 시트에
+  // 영영 안 남았다). 다시 보내는 것은 '확실히 안 적힌' 경우만 — GAS doPost 는 task_id 로 겹침을 거르지 않고 appendRow 와
+  // Project_Status 토큰 더하기를 하므로, 적혔는지 모르는데 다시 보내면 시트가 부푼다(사용자 절대 원칙: 부풀림 없음).
+  //   · 확실히 안 적힘 → 다시: HTTP 오류(스크립트가 안 돌았다) · { ok:false }(적기 전에 실패 — 잠금 · 시트 오류 · 아직 모르는 action) ·
+  //     연결 자체가 안 됨(ECONNREFUSED · ENOTFOUND 등 — 요청이 나가지 않았다). 보고 표시를 풀어 서버 확인(sweep)이 다시 보낸다.
+  //   · 적혔는지 모름(응답 전에 끊김 · 시간 초과) → 다시 보내지 않고 로그만. 시트 쪽에서 task_id 로 찾아 메울 수 있다.
+  // maxTries — 시댄스 30번(45분쯤). HappyWan 은 300번(서버 확인이 처음 20번은 90초마다, 그 뒤 15분마다 → 3일쯤): 새 탭 가지(usage_sec)를
+  //   받는 GAS 가 앱보다 늦게 나가도 줄을 잃지 않게. 사용량은 디스크(hw)에 있어 알리바바에 다시 묻지 않는다.
+  // opt.retryUncertain — 적혔는지 모를 때(시간 초과 · 응답을 못 읽음)도 다시 보낸다. 받는 쪽이 task_id 로 겹침을 거를 때만(usage_sec).
+  // opt.onOk — 적혔다고 확인된 뒤에 할 일(HappyWan 은 그때 디스크에 '보고함' 을 쓴다).
+  function sendTrackerRow(taskId: string, row: Record<string, unknown>, maxTries: number, opt: { retryUncertain?: boolean; onOk?: () => void } = {}) {
+    const tries = (taskToProject.get(taskId)?.reportTries || 0) + 1;
+    const retryLater = (why: string) => {
+      console.warn(`[Tracker] 보고 실패(${tries}번째) ${taskId} — ${why}${tries < maxTries ? ' · 서버 확인이 다시 보냄' : ' · 더 보내지 않음'}`);
+      if (tries >= maxTries) return;   // 그래도 안 되면 사람이 본다(로그)
+      reportedTasks.delete(taskId);
+      markTask(taskId, { reported: false, reportTries: tries });
+    };
+    const ac = new AbortController();
+    const reportTimer = setTimeout(() => ac.abort(), 60000);
+    fetch(trackerUrl(), {
+      method: 'POST',
+      signal: ac.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...(trackerAuth() || {}), ...row }),   // ts + proof
+    }).then(async r => {
+      const text = await r.text().catch(() => '');
+      let body: any = null; try { body = JSON.parse(text); } catch { /* GAS 오류 쪽은 HTML 이다 */ }
+      if (r.ok && body?.ok === true) { try { opt.onOk?.(); } catch { /* 표시 실패는 보고와 무관 */ } return; }
+      if (!r.ok) return retryLater(`HTTP ${r.status}`);
+      if (body?.ok === false) return retryLater(`ok:false ${String(body.error || '').slice(0, 120)}`);
+      if (opt.retryUncertain) return retryLater(`응답을 읽지 못함(HTTP ${r.status}) — 받는 쪽이 겹침을 거르므로 다시`);
+      console.warn(`[Tracker] 보고 응답을 읽지 못함 ${taskId} (HTTP ${r.status}) — 적혔는지 몰라 다시 보내지 않음`);
+    }, (err: any) => {
+      const code = err?.cause?.code || err?.code || '';
+      if (['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code)) return retryLater(`연결 안 됨(${code})`);
+      if (opt.retryUncertain) return retryLater(`응답 전에 끊김(${err?.name === 'AbortError' ? '60초 초과' : code || err?.message}) — 받는 쪽이 겹침을 거르므로 다시`);
+      console.warn(`[Tracker] 보고 응답 전에 끊김 ${taskId} (${err?.name === 'AbortError' ? '60초 초과' : code || err?.message}) — 적혔는지 몰라 다시 보내지 않음`);
+    }).finally(() => clearTimeout(reportTimer));
+  }
+
+  // HappyWan 한 줄(시트의 새 탭 usage_sec — usage_log 와 섞지 않는다: 그 탭은 GAS · 대시보드 · 주간 리포트가 모두 '시댄스 토큰'
+  // 으로 읽어, 섞으면 편수 · 남은 영상 수가 부풀고 시댄스 청구액 나누기가 깨진다 — 26.12.08 검수). 금액은 앱이 셈하지 않는다
+  // (단가는 시트의 단가 탭에서 GAS 가 — 공개 저장소에 단가를 두지 않는다). 디스크의 hw 로만 보낸다.
+  const HW_REPORT_TRIES = 300;
+  function reportHappyWan(taskId: string) {
+    const t = taskToProject.get(taskId);
+    if (PERSONAL || !t?.hw || t.reported || reportedTasks.has(taskId)) return;
+    // 이 실행 안에서 겹쳐 보내지 않게(메모리). 디스크의 '보고함' 은 시트가 받았다고 답한 뒤에 쓴다(onOk) — 보내는 중 앱이 꺼져도
+    // 다음 실행이 다시 보내고, 시트(usage_sec)가 task_id 로 겹침을 걸러 한 줄만 남긴다(시댄스 토큰 줄은 겹침을 못 걸러 먼저 쓴다).
+    reportedTasks.add(taskId);
+    sendTrackerRow(taskId, {
+      action: 'usage_sec',
+      team: teamName(),
+      project: t.project || '',
+      project_id: t.projectId || '',
+      task_id: taskId,
+      provider: 'alibaba',
+      model: t.hw.model,
+      resolution: t.hw.resolution,
+      ratio: t.hw.ratio,
+      input_video_sec: t.hw.inSec,
+      output_video_sec: t.hw.outSec,
+      source: 'app',
+      // 끝난 시각으로 적는다(알리바바 end_time) — 늦게 보내도 그날 · 그 주에 들어가게. 모르면 지금.
+      timestamp: t.hw.endAt > 0 ? t.hw.endAt : Date.now(),
+    }, HW_REPORT_TRIES, { retryUncertain: true, onOk: () => markTask(taskId, { reported: true }) });
+  }
+
   function handleTaskStatus(taskId: string, data: any, via: 'client' | 'sweep' = 'client') {
+    // HappyWan — 처음 성공을 본 순간 사용량을 디스크에 남기고 보고(위 reportHappyWan). 아래 토큰 보고는 시댄스만.
+    const isHw = taskToProject.get(taskId)?.provider === 'happywan';
+    if (!PERSONAL && isHw && data?.status === 'succeeded' && !reportedTasks.has(taskId)) {
+      if (!taskToProject.get(taskId)?.hw && data?.hw) markTask(taskId, { hw: data.hw });
+      reportHappyWan(taskId);
+    }
     // Fire-and-forget report to the credit tracker. Only fires once per task
     // (reportedTasks dedupes), only on success with valid usage data, and any
     // failure here is swallowed so the polling response to the frontend is
     // never delayed or corrupted.
-    if (!PERSONAL && data?.status === 'succeeded' && data?.usage?.total_tokens && !reportedTasks.has(taskId)) {
+    if (!PERSONAL && !isHw && data?.status === 'succeeded' && data?.usage?.total_tokens && !reportedTasks.has(taskId)) {
       reportedTasks.add(taskId);
       markTask(taskId, { reported: true });   // 디스크에 — 다시 켜도 두 번 보고하지 않게
-      // 26.10.2004~ 결과를 본다(예전엔 .catch(() => {}) 로 버려, GAS 가 콜드로 404 를 주거나 잠금 대기에 밀리면 그 줄이 시트에
-      // 영영 안 남았다). 다시 보내는 것은 '확실히 안 적힌' 경우만 — GAS doPost 는 task_id 로 겹침을 거르지 않고 appendRow 와
-      // Project_Status 토큰 더하기를 하므로, 적혔는지 모르는데 다시 보내면 시트가 부푼다(사용자 절대 원칙: 부풀림 없음).
-      //   · 확실히 안 적힘 → 다시: HTTP 오류(스크립트가 안 돌았다) · { ok:false }(적기 전에 실패 — 잠금 · 시트 오류) ·
-      //     연결 자체가 안 됨(ECONNREFUSED · ENOTFOUND 등 — 요청이 나가지 않았다). 보고 표시를 풀어 서버 확인(sweep)이 다시 보낸다.
-      //   · 적혔는지 모름(응답 전에 끊김 · 시간 초과) → 다시 보내지 않고 로그만. 시트 쪽에서 task_id 로 찾아 메울 수 있다.
-      const tries = (taskToProject.get(taskId)?.reportTries || 0) + 1;
-      const retryLater = (why: string) => {
-        console.warn(`[Tracker] 보고 실패(${tries}번째) ${taskId} — ${why}${tries < 30 ? ' · 서버 확인이 다시 보냄' : ' · 더 보내지 않음'}`);
-        if (tries >= 30) return;   // 45분쯤 — 그래도 안 되면 사람이 본다(로그)
-        reportedTasks.delete(taskId);
-        markTask(taskId, { reported: false, reportTries: tries });
-      };
-      const ac = new AbortController();
-      const reportTimer = setTimeout(() => ac.abort(), 60000);
-      fetch(trackerUrl(), {
-        method: 'POST',
-        signal: ac.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(trackerAuth() || {}),   // ts + proof
-          team: teamName(),
-          project: taskToProject.get(taskId)?.project || '', // billing project (may be '')
-          // 트래커가 이 id 로 프로젝트를 찾아 '지금 이름' 으로 적는다. 이름이 그 사이 바뀌었어도
-          // 기록이 한 프로젝트로 모인다. 없으면('') 트래커가 project(이름)로 찾는다.
-          project_id: taskToProject.get(taskId)?.projectId || '',
-          task_id: taskId,
-          total_tokens: data.usage.total_tokens,
-          completion_tokens: data.usage.completion_tokens,
-          // Sent but NOT currently logged: the tracker deliberately drops these to keep
-          // usage_log thin (it's past 20k rows and gets fully re-read every 30 min).
-          // Costs a few bytes here and means turning resolution breakdown back on is a
-          // one-line change in the Apps Script, with no app redeploy. BytePlus echoes
-          // both on the succeeded response — verified 2026-07-27.
-          resolution: data.resolution || '',
-          model: data.model || '',
-          source: 'app',
-          // 서버 확인(sweep)이 늦게 찾은 작업은 끝난 시각으로 — 지금 시각으로 적으면 다른 날 · 다른 주로 들어간다.
-          timestamp: via === 'sweep' && Number(data.updated_at) > 0 ? Number(data.updated_at) * 1000 : Date.now(),
-        }),
-      }).then(async r => {
-        const text = await r.text().catch(() => '');
-        let body: any = null; try { body = JSON.parse(text); } catch { /* GAS 오류 쪽은 HTML 이다 */ }
-        if (r.ok && body?.ok === true) return;
-        if (!r.ok) return retryLater(`HTTP ${r.status}`);
-        if (body?.ok === false) return retryLater(`ok:false ${String(body.error || '').slice(0, 120)}`);
-        console.warn(`[Tracker] 보고 응답을 읽지 못함 ${taskId} (HTTP ${r.status}) — 적혔는지 몰라 다시 보내지 않음`);
-      }, (err: any) => {
-        const code = err?.cause?.code || err?.code || '';
-        if (['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code)) return retryLater(`연결 안 됨(${code})`);
-        console.warn(`[Tracker] 보고 응답 전에 끊김 ${taskId} (${err?.name === 'AbortError' ? '60초 초과' : code || err?.message}) — 적혔는지 몰라 다시 보내지 않음`);
-      }).finally(() => clearTimeout(reportTimer));
+      sendTrackerRow(taskId, {
+        team: teamName(),
+        project: taskToProject.get(taskId)?.project || '', // billing project (may be '')
+        // 트래커가 이 id 로 프로젝트를 찾아 '지금 이름' 으로 적는다. 이름이 그 사이 바뀌었어도
+        // 기록이 한 프로젝트로 모인다. 없으면('') 트래커가 project(이름)로 찾는다.
+        project_id: taskToProject.get(taskId)?.projectId || '',
+        task_id: taskId,
+        total_tokens: data.usage.total_tokens,
+        completion_tokens: data.usage.completion_tokens,
+        // Sent but NOT currently logged: the tracker deliberately drops these to keep
+        // usage_log thin (it's past 20k rows and gets fully re-read every 30 min).
+        // Costs a few bytes here and means turning resolution breakdown back on is a
+        // one-line change in the Apps Script, with no app redeploy. BytePlus echoes
+        // both on the succeeded response — verified 2026-07-27.
+        resolution: data.resolution || '',
+        model: data.model || '',
+        source: 'app',
+        // 서버 확인(sweep)이 늦게 찾은 작업은 끝난 시각으로 — 지금 시각으로 적으면 다른 날 · 다른 주로 들어간다.
+        timestamp: via === 'sweep' && Number(data.updated_at) > 0 ? Number(data.updated_at) * 1000 : Date.now(),
+      }, 30);
     }
 
     // 성공 → NCP 보관 예약. 폴더 이름이 '보낼 때의 프로젝트' 라 taskToProject 에서 읽는다(26.10.2001~ 매핑은 지우지 않는다).
@@ -3315,15 +3396,42 @@ async function startServer() {
   const SWEEP_IDLE_MS = 60_000;     // 화면이 이만큼 안 물었으면 서버가 묻는다
   const SWEEP_MIN_AGE_MS = 120_000; // 막 만든 작업은 화면이 곧 묻는다
   let sweeping = false;
+  let sweepRound = 0;   // HappyWan 보고 재전송 간격(아래)
   async function sweepTasks() {
     if (sweeping || PERSONAL) return;   // 개인판은 시트에 보고하지 않는다 — 챙길 것이 없다
     sweeping = true;
+    sweepRound++;
+    // HappyWan 보고 다시 보내기는 한 번 확인에 3건까지, 20번 넘게 실패한 줄은 10번에 한 번(약 15분)만 — GAS 가 모르는 동안(가지 배포 전)
+    // PC 마다 90초에 몇십 건씩 몰려 GAS 잠금을 다투면 시댄스 토큰 줄(30번만 다시)이 밀려 잃을 수 있다(26.12.08 검수).
+    let hwResendLeft = 3;
     try {
       const now = Date.now();
       for (const [taskId, t] of [...taskToProject]) {
         if (!t.sweep || t.reported || t.done) continue;
         if (now - (taskProjectAt.get(taskId) || 0) < SWEEP_MIN_AGE_MS) continue;
         if (now - (lastClientPoll.get(taskId) || 0) < SWEEP_IDLE_MS) continue;
+        // HappyWan(26.12.08~) — 알리바바에 묻는다. 성공 사용량을 이미 디스크에 남겼으면(보고만 아직) 묻지 않고 다시 보낸다 —
+        // 알리바바는 작업 기록을 24시간만 두므로 그 뒤엔 물어도 UNKNOWN 이다.
+        if (t.provider === 'happywan') {
+          if (t.hw) {
+            if (hwResendLeft > 0 && ((t.reportTries || 0) < 20 || sweepRound % 10 === 0)) { hwResendLeft--; reportHappyWan(taskId); }
+            continue;
+          }
+          if (!hwReady()) continue;   // 키가 없으면(아직 안 받음 · 끊김) 다음 확인에
+          try {
+            // 8초 — 알리바바가 느려도 같은 순서를 기다리는 시댄스 작업 확인이 오래 밀리지 않게.
+            const q = await hwQuery(taskId, 8_000);
+            if (!q.ok) {
+              // 만든 지 24시간이 넘었는데 4xx(401 · 429 빼고) — 알리바바에 더는 없는 작업이다(BytePlus 404 와 같은 뜻). 더 묻지 않는다.
+              const s = q.status || 0;
+              if (s >= 400 && s < 500 && s !== 401 && s !== 429 && now - (taskProjectAt.get(taskId) || 0) > 24 * 3600_000) markTask(taskId, { done: true });
+              continue;
+            }
+            if (q.data.status === 'succeeded' && !t.reported) console.log(`[Tracker] 화면이 묻지 않던 HappyWan 작업 ${taskId} 를 서버가 확인해 보고`);
+            handleTaskStatus(taskId, q.data, 'sweep');
+          } catch { /* 다음 확인에 */ }
+          continue;
+        }
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), 15_000);
         try {
@@ -3361,6 +3469,189 @@ async function startServer() {
       // Still try to clean up R2 even if the cancel call itself blew up
       scheduleR2Delete(req.params.id);
       res.status(500).json({ error: error.message });
+    }
+  });
+
+  // ── HappyWan(알리바바 Model Studio) 길 (26.12.08~) ─────────────────────────────────────────────────────────────
+  // 화면 · 카드 · 폴링 · 보관 · R2 정리 · 시트 보고는 BytePlus 응답 모양(status 소문자 · content.video_url · error{code,message})으로
+  // 짜여 있고 중복 과금을 막는 장치도 거기 걸려 있다(26.12.08 검수). 그래서 알리바바 응답을 그 모양으로 바꿔 돌려준다 — 화면은 주소만 다르다.
+  // 알리바바: 만들기 POST(X-DashScope-Async) → output.task_id · PENDING. 조회 GET /api/v1/tasks/{id}(같은 계정이면 어느 키로든,
+  // 계정 전체 초당 20번). 결과 주소와 작업 기록은 24시간. 동시 한도(계정 5개)를 넘으면 거절하지 않고 PENDING 으로 줄 세운다.
+  // 실패한 작업은 과금 없음(문서). 다시 보내면 다시 과금 — 만들기는 fetchUnlessSent(보내던 중 끊기면 다시 안 보냄)로만.
+  const HW_STATUS: Record<string, string> = { PENDING: 'queued', RUNNING: 'running', SUCCEEDED: 'succeeded', FAILED: 'failed', CANCELED: 'failed', UNKNOWN: 'expired' };
+  // 알리바바 시각('YYYY-MM-DD HH:mm:ss.SSS')은 중국 시각(UTC+8)이다 — 12/8 실측(submit 11:34 = 한국 12:34).
+  const hwTimeMs = (s: unknown): number => {
+    const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d{1,3}))?$/.exec(String(s || '').trim());
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 8, +m[5], +m[6], Number((m[7] || '0').padEnd(3, '0'))) : 0;
+  };
+  function hwNormalize(j: any, fallbackModel: string): any {
+    const o = j?.output || {};
+    const raw = String(o.task_status || '').toUpperCase();
+    // 모르는 상태는 '진행 중' 으로 — 끝난 것으로 잘못 닫으면 과금된 영상을 버린다. 끝나면 다음 조회가 알맞은 상태를 받는다.
+    const status = HW_STATUS[raw] || 'running';
+    const u = j?.usage || {};
+    const sr = Number(u.SR) || 0;
+    const model = typeof j?.model === 'string' && j.model ? j.model : fallbackModel;
+    const end = hwTimeMs(o.end_time), submit = hwTimeMs(o.submit_time);
+    const out: any = { id: String(o.task_id || ''), model, status, provider: 'happywan', raw_status: raw };
+    if (o.video_url) out.content = { video_url: String(o.video_url), ...(o.last_frame_url ? { last_frame_url: String(o.last_frame_url) } : {}) };
+    if (status === 'failed' || status === 'expired') {
+      out.error = raw === 'CANCELED' ? { code: 'Canceled', message: '작업이 취소됐어요(과금 없음).' }
+        : raw === 'UNKNOWN' ? { code: 'TaskNotFound', message: '알리바바에서 이 작업을 더는 찾을 수 없어요(24시간이 지났거나 없는 작업). 과금 여부는 청구서로 확인해야 해요.' }
+        : { code: String(o.code || 'Failed'), message: String(o.message || '생성에 실패했어요(과금 없음).') };
+      // 알리바바는 실패 · 취소를 과금하지 않는다(문서). 카드가 '과금 없음' 을 보이게 실어 준다 — UNKNOWN 은 모르니 싣지 않는다.
+      if (raw === 'FAILED' || raw === 'CANCELED') out.charged = 'none';
+      if (raw === 'CANCELED') out.canceled = 'task';
+    }
+    if (sr) out.resolution = `${sr}p`;
+    if (end) out.updated_at = Math.floor(end / 1000);
+    if (submit) out.created_at = Math.floor(submit / 1000);
+    out.usage = { duration: Number(u.duration) || 0, input_video_duration: Number(u.input_video_duration) || 0,
+      output_video_duration: Number(u.output_video_duration) || 0, fps: Number(u.fps) || 0, SR: sr, ratio: String(u.ratio || '') };
+    // 성공인데 사용량(나온 영상 초)이 아직 없으면 hw 를 싣지 않는다 — 0초 줄이 시트에 영구히 남지 않게. 다음 조회(서버 확인)가 다시 본다
+    // (handleTaskStatus 는 성공을 '끝' 으로 표시하지 않아 보고할 때까지 묻는다). 시댄스가 total_tokens 없으면 미루는 것과 같다.
+    const outSec = Number(u.output_video_duration ?? u.duration) || 0;
+    if (status === 'succeeded' && outSec > 0) {
+      out.hw = { model, resolution: sr ? `${sr}p` : '', ratio: String(u.ratio || ''),
+        inSec: Number(u.input_video_duration) || 0, outSec, endAt: end } as HwUsage;
+    }
+    return out;
+  }
+  type HwQ = { ok: boolean; data?: any; status?: number; error?: { code: string; message: string } };
+  let hwRefreshAt = 0;
+  // 진행 중인 작업 조회를 15초 기억한다 — 화면은 진행 중인 카드를 10초마다 다 묻는데, 알리바바 조회는 계정 전체 초당 20번이라
+  // 대기열(PENDING) 카드가 많은 PC 하나로도 넘칠 수 있다(26.12.08 검수). 끝난 상태는 기억하지 않는다.
+  const hwSeen = new Map<string, { at: number; data: any }>();   // 이 저장소는 strict 가 꺼져 있어 유니온이 좁혀지지 않는다 — 평평한 모양
+  async function hwQuery(taskId: string, timeoutMs: number): Promise<HwQ> {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const r = await fetch(`${hwBase()}/api/v1/tasks/${encodeURIComponent(taskId)}`, { headers: { Authorization: `Bearer ${hwKey()}` }, signal: ac.signal });
+      // 401 — 키가 바뀌었을 수 있다. 다시 받기는 10분에 한 번만: 게이트웨이 다시 받기는 2분에 한 번이라 BytePlus · R2 와 같이 쓴다 —
+      // 키가 계속 틀린 HappyWan 카드가 10초마다 그 창을 차지하면 BytePlus 키를 바꾼 직후의 자동 복구가 막힌다(26.12.08 검수).
+      if (r.status === 401 && Date.now() - hwRefreshAt > 10 * 60_000) { hwRefreshAt = Date.now(); refreshKeys('HappyWan 401').catch(() => {}); }
+      const j: any = await r.json().catch(() => null);
+      if (!r.ok || !j?.output) return { ok: false, status: r.status || 502, error: { code: String(j?.code || `http_${r.status}`), message: String(j?.message || '') } };
+      const data = hwNormalize(j, taskToProject.get(taskId)?.model || '');
+      // UNKNOWN 은 '24시간 지남 · 없는 작업' 인데, 만든 지 23시간이 안 됐으면 다른 까닭(키 · 워크스페이스가 바뀜 등)이다 — 닫으면 과금된 영상 ·
+      // 보고를 잃고 R2 를 일찍 지운다. 진행 중으로 두고 계속 묻는다(23시간이 지나면 그때 만료로). 만든 때를 모르면(옛 기록) 만료로.
+      const madeAt = taskProjectAt.get(taskId) || 0;
+      if (data.raw_status === 'UNKNOWN' && madeAt && Date.now() - madeAt < 23 * 3600_000) {
+        data.status = 'running'; delete data.error;
+      }
+      return { ok: true, data };
+    } catch (e: any) {
+      return { ok: false, status: 502, error: { code: 'network', message: e?.name === 'AbortError' ? '알리바바가 제때 답하지 않았어요' : String(e?.message || e) } };
+    } finally { clearTimeout(timer); }
+  }
+  const HW_MODEL_RE = /^happywan(-prime)?$/;
+  const HW_TASK_RE = /^[A-Za-z0-9-]{8,64}$/;
+
+  app.post('/api/happywan/tasks', async (req, res) => {
+    if (PERSONAL) return res.status(404).json({ error: { code: 'personal_edition', message: '개인판에서는 HappyWan 을 쓰지 않아요.' }, charged: 'none' });
+    const psIn = findPowerShellObject(req.body);
+    if (psIn) return res.status(400).json({ error: { message: `${psIn} 칸이 PowerShell 객체입니다 — 글자로 보내 주세요. ${POWERSHELL_HINT}`, code: 'powershell_object' }, charged: 'none' });
+    const { project: billingProject, project_id: rawProjectId, ...body } = (req.body && typeof req.body === 'object') ? req.body : {} as any;
+    const billingProjectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
+    const model = String(body?.model || '');
+    if (!HW_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `HappyWan 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
+    if (!hwReady()) return res.status(409).json({ error: { code: 'no_happywan_key', message: '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
+    const gate = await billingGate(billingProject, billingProjectId, model, String(body?.parameters?.resolution || '').toLowerCase());
+    if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
+    // 워터마크는 늘 끔(API 기본값도 끔이지만 확실히). 나머지는 화면이 만든 그대로(검사는 화면 · 아래 알리바바가 한다).
+    const send = { model, input: body.input || {}, parameters: { ...(body.parameters || {}), watermark: false } };
+    try {
+      const create = () => fetchUnlessSent(() => fetch(`${hwBase()}/api/v1/services/aigc/video-generation/video-synthesis`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${hwKey()}`, 'X-DashScope-Async': 'enable' },
+        body: JSON.stringify(send),
+      }));
+      let response = await create();
+      // 401 = 키가 틀렸다(게이트웨이에서 바꿈). 만들기는 401 이면 태스크가 안 생기므로 다시 보내도 두 번 만들어지지 않는다.
+      if (response.status === 401 && await refreshKeys('HappyWan 401') && hwReady()) response = await create();
+      const text = await response.text();
+      let j: any = null; try { j = JSON.parse(text); } catch { /* 아래 */ }
+      const taskId = typeof j?.output?.task_id === 'string' ? j.output.task_id : '';
+      if (!response.ok || !taskId || !HW_TASK_RE.test(taskId)) {
+        // 알리바바 오류는 맨 위에 { code, message, request_id } — 4xx 는 생성 전 거절이라 과금 없음. 5xx · 408(시간 초과)은 알리바바가 받은 뒤
+        // 넘어졌을 수 있어 모른다(BytePlus 길도 5xx 는 '모름'). 200 인데 작업 번호를 못 읽었어도 모른다.
+        const charged = response.ok || response.status >= 500 || response.status === 408 ? 'unknown' : 'none';
+        console.warn(`[HappyWan] 만들기 실패 HTTP ${response.status} ${String(j?.code || '')} ${String(j?.message || text).slice(0, 200)}`);
+        return res.status(response.ok ? 502 : response.status).json({
+          error: { code: String(j?.code || `http_${response.status}`), message: String(j?.message || (response.ok ? '작업 번호를 읽지 못했어요 — 만들어졌는지 몰라요. 다시 만들기 전에 확인해 주세요.' : `HTTP ${response.status}`)) },
+          request_id: j?.request_id, charged,
+        });
+      }
+      // R2 정리 — BytePlus 길과 같이 이 작업이 쓰는 R2 파일을 센다(같은 파일을 시댄스 카드와 같이 써도 먼저 끝난 쪽이 지우지 못하게).
+      const media = Array.isArray(send.input?.media) ? send.input.media : [];
+      const keys = media.map((m: any) => m?.url).filter((u: any) => typeof u === 'string' && isR2Url(u)).map((u: string) => extractR2Key(u)).filter((k: any): k is string => !!k);
+      if (keys.length) {
+        taskToR2Keys.set(taskId, keys);
+        for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
+      }
+      // 보낼 때의 과금 프로젝트 · 제공처 · 모델을 바로 디스크에 — 재시작을 넘겨 보고 · 보관 · 서버 확인이 알리바바에 묻게.
+      taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: true, provider: 'happywan', model });
+      taskProjectAt.set(taskId, Date.now());
+      saveTaskProjects();
+      console.log(`[HappyWan] 만듦 ${taskId} (${model} · ${String(send.parameters?.resolution || '')} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
+      res.json({ id: taskId, status: 'queued', provider: 'happywan', request_id: j?.request_id });
+    } catch (error: any) {
+      console.error('[HappyWan] 만들기 오류:', error?.message || error);
+      const net = error?.message === 'fetch failed' || error?.name === 'TypeError';
+      const msg = neverSent(error) ? `알리바바에 연결하지 못했어요(${error?.cause?.code || '연결 실패'}) — 요청이 나가지 않아 과금이 없어요. 인터넷을 확인하고 재생성(✦)하세요.`
+        : net ? `알리바바에 보내는 중 연결이 끊겨 답을 받지 못했어요(${error?.cause?.code || '끊김'}) — 요청이 들어갔다면 과금됐을 수 있어요. 다시 만들기 전에 필요한지 확인해 주세요.`
+        : String(error?.message || error);
+      res.status(500).json({ error: msg, ...(neverSent(error) ? { charged: 'none' } : net ? { charged: 'unknown' } : {}) });
+    }
+  });
+
+  app.get('/api/happywan/tasks/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!HW_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    // 이 PC 가 BytePlus 로 보낸 작업이면 손대지 않는다 — 알리바바가 모르는 id 라 UNKNOWN 을 주면 그 작업의 R2 · 보고를 잘못 닫는다.
+    if (taskToProject.has(id) && taskToProject.get(id)?.provider !== 'happywan') return res.status(409).json({ error: { code: 'wrong_provider', message: '알리바바 작업이 아니에요.' } });
+    if (!hwReady()) return res.status(503).json({ error: { code: 'no_happywan_key', message: 'HappyWan 키가 없어 확인하지 못했어요(다음 확인에 다시).' } });
+    lastClientPoll.set(id, Date.now());
+    const seen = hwSeen.get(id);
+    if (seen && Date.now() - seen.at < 15_000) return res.json(seen.data);
+    const q = await hwQuery(id, 7000);
+    // 조회 실패(429 · 5xx · 끊김)는 화면이 '다음 주기에 다시' 로 읽는다(HTTP 오류). 끝난 것으로 닫지 않는다.
+    if (!q.ok) return res.status(q.status >= 400 ? q.status : 502).json({ error: q.error });
+    // 처음 성공을 본 순간: 보관 예약 · 시트 보고 · R2 정리를 화면에 알리기 '전에' 한다(검수: 화면이 썸네일을 먼저 올리면 빈 자리
+    // 행이 생겨 보관 요청이 무시된다).
+    handleTaskStatus(id, q.data);
+    const { hw: _hw, ...forClient } = q.data;
+    if (forClient.status === 'queued' || forClient.status === 'running') hwSeen.set(id, { at: Date.now(), data: forClient }); else hwSeen.delete(id);
+    res.json(forClient);
+  });
+
+  // 취소 — 알리바바는 PENDING(대기열)인 작업만 받는다. 이미 생성 중이면 409 로 돌려줘 화면이 '이미 시작됨' 을 알리고 계속 폴링하게
+  // 한다(돈 낸 영상을 받고 시트에 남게). 취소가 받아들여졌을 때만 R2 를 정리한다 — 받아들여지지 않았으면 아직 그 파일을 쓸 수 있다.
+  app.delete('/api/happywan/tasks/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!HW_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    if (taskToProject.has(id) && taskToProject.get(id)?.provider !== 'happywan') return res.status(409).json({ error: { code: 'wrong_provider', message: '알리바바 작업이 아니에요.' } });
+    if (!hwReady()) return res.status(503).json({ error: { code: 'no_happywan_key', message: 'HappyWan 키가 없어 취소하지 못했어요.' } });
+    try {
+      // 15초 — 오래 매달리면 화면의 취소 버튼이 멈춘 것처럼 보인다. 시간이 넘으면 아래 catch → 화면은 '취소 요청 실패 · 계속 확인'.
+      const cancel = () => fetch(`${hwBase()}/api/v1/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: { Authorization: `Bearer ${hwKey()}` }, signal: AbortSignal.timeout(15_000) });
+      let r = await cancel();
+      if (r.status === 401 && await refreshKeys('HappyWan 401')) r = await cancel();
+      const j: any = await r.json().catch(() => null);
+      if (r.ok && !(j && typeof j === 'object' && j.code)) {
+        scheduleR2Delete(id);
+        hwSeen.delete(id);
+        markTask(id, { done: true });
+        console.log(`[HappyWan] 취소함 ${id}`);
+        return res.status(204).end();
+      }
+      const q = await hwQuery(id, 7000);
+      const started = q.ok && (q.data.status === 'running' || q.data.status === 'succeeded');
+      return res.status(started ? 409 : (r.status >= 400 ? r.status : 502)).json({
+        error: { code: started ? 'RunningTaskDeletion' : String(j?.code || `http_${r.status}`), message: String(j?.message || (started ? '이미 생성이 시작됐어요.' : '취소하지 못했어요.')) },
+      });
+    } catch (e: any) {
+      res.status(500).json({ error: { code: 'network', message: String(e?.message || e) } });
     }
   });
 

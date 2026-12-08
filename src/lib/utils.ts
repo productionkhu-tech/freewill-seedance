@@ -156,6 +156,14 @@ export const API_LIMITS = {
   totalRequestMB: 64,
 };
 
+// 모델마다 다른 레퍼런스 파일 모양(26.12.08~ HappyWan — 알리바바 문서: 이미지 변 240~8000px · 영상 변 240~4096px · 둘 다 긴 변 ÷ 짧은 변 8 이하,
+// 화소 합 한도 없음). 모델 표(store MODELS.mediaShape)에 적고 검사기에 넘긴다. 안 넘기면 위 API_LIMITS(BytePlus) 그대로 — 기존 모델은 그대로다.
+export type MediaShape = {
+  image: { minPx: number; maxPx: number; maxRatio: number };
+  video: { minPx: number; maxPx: number; maxRatio: number };
+};
+const longOverShort = (w: number, h: number) => Math.max(w, h) / Math.max(1, Math.min(w, h));
+
 // Validate image file before reading
 export function validateImageFile(file: File): string | null {
   const sizeMB = file.size / (1024 * 1024);
@@ -171,7 +179,7 @@ export function validateImageFile(file: File): string | null {
 
 // Validate image dimensions (async — needs to load the image)
 // Accepts File (preferred) or data URL string
-export function validateImageDimensions(source: File | string): Promise<string | null> {
+export function validateImageDimensions(source: File | string, shape?: MediaShape): Promise<string | null> {
   return new Promise((resolve) => {
     const isFile = source instanceof File;
     const objectUrl = isFile ? URL.createObjectURL(source) : null;
@@ -179,13 +187,15 @@ export function validateImageDimensions(source: File | string): Promise<string |
     img.onload = () => {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       const { width, height } = img;
-      const { minPx, maxPx } = API_LIMITS.image;
+      const { minPx, maxPx } = shape?.image ?? API_LIMITS.image;
       // No aspect-ratio check — BytePlus center-crops out-of-range images.
-      // Only the px bounds are real hard limits.
+      // Only the px bounds are real hard limits. (모델이 모양을 주면 그 비율 상한은 본다 — HappyWan 8:1.)
       if (width < minPx || height < minPx) {
         resolve(`이미지 해상도 너무 작음: ${width}x${height} (최소 ${minPx}x${minPx})`);
       } else if (width > maxPx || height > maxPx) {
         resolve(`이미지 해상도 초과: ${width}x${height} (최대 ${maxPx}x${maxPx})`);
+      } else if (shape && longOverShort(width, height) > shape.image.maxRatio) {
+        resolve(`이미지 비율 벗어남: ${width}x${height} (긴 변이 짧은 변의 ${shape.image.maxRatio}배 이하)`);
       } else {
         resolve(null);
       }
@@ -204,7 +214,8 @@ export const videoPxLabel = (px: number) => (px >= 8847360 ? '4096x2160' : '3840
 // (every pre-existing caller) → the original API_LIMITS values, so behaviour for
 // 2.0/Fast/Mini/Omni is unchanged.
 // maxPx: per-model total-pixel cap (2.5 계열 4096×2160). 안 넘기면 2.0 값.
-export function validateVideoFile(file: File, maxSec?: number, minSec?: number, maxPx?: number): Promise<string | null> {
+// shape: 모델의 파일 모양(HappyWan) — 주면 변 · 비율을 그것으로 보고 화소 합(maxPx · minTotalPx)은 보지 않는다.
+export function validateVideoFile(file: File, maxSec?: number, minSec?: number, maxPx?: number, shape?: MediaShape): Promise<string | null> {
   return new Promise((resolve) => {
     const sizeMB = file.size / (1024 * 1024);
     if (sizeMB > API_LIMITS.video.maxSizeMB) { resolve(`비디오 크기 초과: ${sizeMB.toFixed(1)}MB (최대 ${API_LIMITS.video.maxSizeMB}MB)`); return; }
@@ -234,7 +245,11 @@ export function validateVideoFile(file: File, maxSec?: number, minSec?: number, 
       // [0.4, 2.5], total pixels in [640×640, 3326×2494] (up to 4k input allowed)
       const h = video.videoHeight;
       const w = video.videoWidth;
-      if (h > 0 && w > 0) {
+      if (h > 0 && w > 0 && shape) {
+        const v = shape.video;
+        if (w < v.minPx || h < v.minPx || w > v.maxPx || h > v.maxPx) { resolve(`비디오 해상도 범위 초과: ${w}x${h} (각 변 ${v.minPx}~${v.maxPx}px)`); return; }
+        if (longOverShort(w, h) > v.maxRatio) { resolve(`비디오 비율 벗어남: ${w}x${h} (긴 변이 짧은 변의 ${v.maxRatio}배 이하)`); return; }
+      } else if (h > 0 && w > 0) {
         const { minPx, maxPx: maxSide, minRatio, maxRatio, minTotalPx } = API_LIMITS.video;
         const maxTotalPx = maxPx ?? API_LIMITS.video.maxTotalPx;
         if (w < minPx || h < minPx || w > maxSide || h > maxSide) {
@@ -442,8 +457,9 @@ export async function readCacheAsDataUrl(cacheId: string): Promise<string> {
 }
 
 // Re-upload from local cache → new public URL
-export async function reuploadFromCache(cacheId: string): Promise<string> {
-  const res = await fetch(`/api/reupload/${cacheId}`, { method: 'POST' });
+// hours: 서명 유효 시간. 비우면 서버 기본(12시간). HappyWan 은 24 — 알리바바 대기열(PENDING)이 길 수 있다(26.12.08~).
+export async function reuploadFromCache(cacheId: string, hours?: 24): Promise<string> {
+  const res = await fetch(`/api/reupload/${cacheId}${hours ? `?hours=${hours}` : ''}`, { method: 'POST' });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
     throw new Error(err.error || 'Re-upload failed');
@@ -481,11 +497,11 @@ export async function cacheFromPath(originalPath: string, expectCacheId?: string
 // absolute path. Used when the server media-cache entry is gone. Re-caches
 // server-side, so returns a fresh { url, cacheId } the caller should persist.
 // VIDEO-ONLY — image/audio uses cacheFromPath (no R2 round-trip).
-export async function reuploadFromPath(originalPath: string, expectCacheId?: string): Promise<{ url: string; cacheId: string }> {
+export async function reuploadFromPath(originalPath: string, expectCacheId?: string, hours?: 24): Promise<{ url: string; cacheId: string }> {
   const res = await fetch('/api/reupload-from-path', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ originalPath, expectCacheId }),
+    body: JSON.stringify({ originalPath, expectCacheId, ...(hours ? { hours } : {}) }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -664,7 +680,7 @@ export async function fetchElementPackByLink(url: string): Promise<string> {
 // In-memory blob cache — pre-fetched on generation success, used by both preview and download.
 // LRU with 200MB cap so memory never balloons indefinitely.
 const blobCache = new Map<string, Blob>(); // insertion order = LRU recency
-const MAX_CACHE_BYTES = 200 * 1024 * 1024;
+export const MAX_CACHE_BYTES = 200 * 1024 * 1024;   // store 의 미리 받기도 이 값으로 큰 것을 건너뛴다
 
 function totalCacheBytes(): number {
   let s = 0;

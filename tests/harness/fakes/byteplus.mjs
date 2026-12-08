@@ -2,6 +2,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 const DIR = process.env.FAKE_CLIPS;   // 결과 영상(fixtures 가 만든다)
 const FAKE_PORT = Number(process.env.FAKE_PORT || 3946);   // 슬롯(병렬 시험, 11/24)
 const state = { delayMs: 3500, queue: [], tasks: {}, n: 0, seen: [] };
@@ -14,6 +15,33 @@ const ROSTER = [
 const send = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
 const read = (req) => new Promise((r) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => r(Buffer.concat(c))); });
 const clips = () => fs.readdirSync(DIR).filter((f) => f.endsWith('.mp4')).sort();
+// ── 가짜 알리바바 Model Studio(HappyWan, 26.12.08~) — 문서(happywan-video-generation-api-reference, 12/8)의 규칙을 어기면 400 InvalidParameter.
+//   시험은 앱이 모드마다 규칙대로 보내는지를 이것으로 본다. 키는 'hw-test'(fakes/app.cjs 가 앱에 준다).
+const HW_MEDIA = ['first_frame', 'last_frame', 'reference_image', 'reference_video', 'reference_audio'];
+function hwInvalid(p) {
+  if (!p || !/^happywan(-prime)?$/.test(String(p.model))) return 'model';
+  const media = (p.input && p.input.media) || [], par = p.parameters || {};
+  const types = media.map((m) => m.type);
+  if (types.some((t) => !HW_MEDIA.includes(t))) return `media.type ${types.join(',')}`;
+  if (media.some((m) => !/^https?:\/\//.test(String(m.url || '')))) return 'media.url must be http(s)';
+  const frames = types.filter((t) => t.endsWith('_frame')), refs = types.filter((t) => t.startsWith('reference_'));
+  if (frames.length && refs.length) return 'The two modes are mutually exclusive. Do not pass reference_xx and first_frame/last_frame at the same time.';
+  if (types.filter((t) => t === 'first_frame').length > 1 || types.filter((t) => t === 'last_frame').length > 1) return 'at most one first_frame / last_frame';
+  const task = par.reference_task_type || 'auto';
+  if (!['auto', 'reference', 'edit', 'extend'].includes(task)) return 'reference_task_type';
+  if ((frames.length || !media.length) && task !== 'auto') return 'For text-to-video and image-to-video tasks, reference_task_type must be auto';
+  if ((task === 'edit' || task === 'extend') && !types.includes('reference_video')) return `${task} needs reference_video`;
+  if (task === 'extend' && types.some((t) => t !== 'reference_video')) return 'extend: media.type must be reference_video';
+  if ((task === 'edit' || task === 'extend') && par.ratio !== 'adaptive') return `${task}: ratio must be adaptive`;
+  if (task === 'edit' && par.duration !== -1) return 'edit: duration must be -1';
+  if (par.resolution !== undefined && !['480P', '720P', '1080P'].includes(par.resolution)) return 'resolution';
+  if (par.ratio !== undefined && !['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(par.ratio)) return 'ratio';
+  if (par.duration !== undefined && par.duration !== -1 && !(Number.isInteger(par.duration) && par.duration >= 2 && par.duration <= 45)) return 'duration';
+  if (par.output_format !== undefined && !['mp4', 'mov'].includes(par.output_format)) return 'output_format';
+  if (par.audio !== undefined && typeof par.audio !== 'boolean') return 'audio';
+  return '';
+}
+const hwTime = (ms) => new Date(ms + 8 * 3600000).toISOString().replace('T', ' ').replace('Z', '');   // 알리바바 시각 = UTC+8 문자열
 const serveFile = (req, res, file) => {
   const size = fs.statSync(file).size;
   const m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
@@ -38,6 +66,59 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === '/__down') { send(res, 200, { ok: true }); setTimeout(() => { server.close(); server.closeAllConnections(); setTimeout(() => server.listen(FAKE_PORT, '127.0.0.1'), Number(u.searchParams.get('ms')) || 3000); }, 50); return; }
   if (u.pathname === '/__marks') return send(res, 200, state.marks || []);
   if (u.pathname === '/__tasks') return send(res, 200, state.tasks);
+  if (u.pathname === '/__hw') return send(res, 200, { seen: state.hwSeen || [], usage: state.usageSec || [], usagePosts: state.usageSecPosts || 0, cancels: state.hwCancels || [] });
+  // HappyWan — 만들기 · 조회 · 취소(/api/v1/*). 만들기: PENDING(hwPendMs) → RUNNING(hwRunMs) → SUCCEEDED. 프롬프트 HWFAIL → FAILED ·
+  //   HWUNK → 늘 UNKNOWN · HWPEND → 2분 PENDING. state.hwRefuse → 429 · state.hw5xx → 500(남은 수만큼).
+  if (u.pathname.startsWith('/api/v1/')) {
+    if ((req.headers.authorization || '') !== 'Bearer hw-test') return send(res, 401, { code: 'InvalidApiKey', message: 'Invalid API-key provided.', request_id: 'fake' });
+    if (req.method === 'POST' && u.pathname === '/api/v1/services/aigc/video-generation/video-synthesis') {
+      let p = null; try { p = JSON.parse(body); } catch { /* 아래 */ }
+      (state.hwSeen ||= []).push(p);
+      if (req.headers['x-dashscope-async'] !== 'enable') return send(res, 400, { code: 'InvalidParameter', message: 'current user api does not support synchronous calls', request_id: 'fake' });
+      if (state.hwRefuse > 0) { state.hwRefuse--; return send(res, 429, { code: 'Throttling.RateQuota', message: 'Requests rate limit exceeded, please try again later.', request_id: 'fake' }); }
+      if (state.hw5xx > 0) { state.hw5xx--; return send(res, 500, { code: 'InternalError', message: 'An internal error has occured, please try again later.', request_id: 'fake' }); }
+      const why = hwInvalid(p);
+      if (why) return send(res, 400, { code: 'InvalidParameter', message: why, request_id: 'fake' });
+      const id = crypto.randomUUID();
+      const prompt = String((p.input && p.input.prompt) || '');
+      const list = clips();
+      state.tasks[id] = { clip: list[(++state.n - 1) % list.length], at: Date.now(), delay: 0, hw: true, p,
+        pend: prompt.includes('HWPEND') ? 120000 : (state.hwPendMs ?? 1500), run: state.hwRunMs ?? 2500,
+        fail: prompt.includes('HWFAIL'), unk: prompt.includes('HWUNK'), canceled: false };
+      return send(res, 200, { output: { task_id: id, task_status: 'PENDING' }, request_id: 'fake' });
+    }
+    const tm = /^\/api\/v1\/tasks\/([^/]+)(\/cancel)?$/.exec(u.pathname);
+    if (tm) {
+      const t = state.tasks[tm[1]];
+      const stOf = () => { if (!t || t.unk) return 'UNKNOWN'; if (t.canceled) return 'CANCELED'; const age = Date.now() - t.at; if (age < t.pend) return 'PENDING'; if (age < t.pend + t.run) return 'RUNNING'; return t.fail ? 'FAILED' : 'SUCCEEDED'; };
+      if (tm[2] && req.method === 'POST') {
+        (state.hwCancels ||= []).push({ id: tm[1], st: stOf() });
+        if (stOf() !== 'PENDING') return send(res, 400, { code: 'UnsupportedOperation', message: 'Failed to cancel the task, please confirm if the task is in PENDING status.', request_id: 'fake' });
+        t.canceled = true; return send(res, 200, { request_id: 'fake' });
+      }
+      const st = stOf(), par = (t && t.p && t.p.parameters) || {};
+      const out = { task_id: tm[1], task_status: st, ...(t ? { submit_time: hwTime(t.at) } : {}) };
+      let usage;
+      if (st === 'SUCCEEDED') {
+        out.end_time = hwTime(t.at + t.pend + t.run);
+        out.video_url = `http://127.0.0.1:${FAKE_PORT}/v/${tm[1]}.mp4?Expires=1&Signature=x`;
+        const inSec = ((t.p.input && t.p.input.media) || []).some((m) => m.type === 'reference_video') ? 3 : 0;
+        const outSec = par.duration > 0 ? par.duration : 5;
+        usage = { duration: inSec + outSec, input_video_duration: inSec, output_video_duration: outSec, SR: { '480P': 480, '720P': 720, '1080P': 1080 }[par.resolution] || 1080, ratio: par.ratio || 'adaptive', fps: 24, video_count: 1 };
+      }
+      if (st === 'FAILED') { out.code = 'DataInspectionFailed'; out.message = 'Output data may contain inappropriate content.'; }
+      return send(res, 200, { request_id: 'fake', output: out, ...(usage ? { usage } : {}) });
+    }
+    return send(res, 404, { code: 'NotFound', request_id: 'fake' });
+  }
+  // 시트 HappyWan 줄(action usage_sec) — task_id 로 겹침을 거른다(GAS v63~ 와 같은 답)
+  if (req.method === 'POST' && body.includes('"usage_sec"')) {
+    const q = JSON.parse(body);
+    state.usageSecPosts = (state.usageSecPosts || 0) + 1;
+    const dup = (state.usageSec ||= []).some((x) => x.task_id === q.task_id);
+    if (!dup) state.usageSec.push(q);
+    return send(res, 200, dup ? { ok: true, duplicate: true } : { ok: true });
+  }
   if (u.searchParams.get('action') === 'projects') return send(res, 200, { ok: true, projects: ROSTER });
   if (u.pathname === '/__puts') return send(res, 200, state.puts || []);
   if (req.method === 'POST' && u.pathname.endsWith('/contents/generations/tasks')) {

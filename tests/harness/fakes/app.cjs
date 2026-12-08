@@ -28,6 +28,9 @@ Object.assign(process.env, {
   R2_BUCKET: 'fake',
   R2_ACCESS_KEY_ID: 'fake',
   R2_SECRET_ACCESS_KEY: 'fake',
+  // HappyWan(알리바바, 26.12.08~) — 가짜 서버의 /api/v1/* 로(server.ts hwBase 는 http://127.0.0.1:포트 를 받는다)
+  SEEDANCE_HAPPYWAN_KEY: 'hw-test',
+  SEEDANCE_HAPPYWAN_BASE: FAKE,
 });
 
 app.setPath('userData', path.join(ROOT, 'user'));

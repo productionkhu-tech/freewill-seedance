@@ -10,7 +10,7 @@ import { HoverZoom } from './HoverZoom';
 import { RevealSourceButton, REVEAL_ON_THUMB } from './RevealSource';
 import { findSourcePath, sourcePathOf } from '../lib/source-path';
 import { Send, Loader2, AlertCircle, Play, UploadCloud, Video, Music, Image as ImageIcon, Download, RefreshCw, X, Trash2, Search, LayoutGrid, ArrowUp, ArrowDown, Eye, ChevronDown, ChevronUp, Copy, Check, FolderOpen, Sparkles, Star, ArrowLeftRight, ClipboardCopy, ImageDown, ShieldCheck, Hourglass } from 'lucide-react';
-import { PICKABLE_MODELS, modelExtendAddRange } from '../store';
+import { PICKABLE_MODELS, modelExtendAddRange, modelMediaShape } from '../store';
 import { getAssetNames, getPlainText, OMNI_TASK_LABELS, sendRequest, attachFilesTo, projectAssetSink, memoryAssetSink, attachAssetRefTo } from '../lib/send-request';
 import { agentSettings, buildAgentManual, AGENT_COMMANDS, AGENT_FEATURES } from '../lib/agent-inbox';
 import { visibleProjectIds } from '../lib/split';
@@ -874,8 +874,13 @@ const agentResolveProject = (projectId: unknown, name: unknown, what = '보낼 �
 let agentWaitingPrev: Record<string, number> = {};
 
 // 에이전트 설명서(src/lib/agent-inbox.ts) — 모듈 상수에서 만들므로 한 번만 만든다(바뀌려면 앱을 다시 켜야 한다).
-let agentManualCache: ReturnType<typeof buildAgentManual> | null = null;
-const agentManual = () => (agentManualCache ??= buildAgentManual(__APP_VERSION__));
+// 예외: 팀의 HappyWan 키 여부(happywanOn — 켠 뒤 /api/team 이 늦게 알려 준다)가 바뀌면 다시 만든다. 설명서 버전이 바뀌어 에이전트가 다시 읽는다.
+let agentManualCache: { hw: boolean; m: ReturnType<typeof buildAgentManual> } | null = null;
+const agentManual = () => {
+  const hw = useAppStore.getState().happywanOn;
+  if (!agentManualCache || agentManualCache.hw !== hw) agentManualCache = { hw, m: buildAgentManual(__APP_VERSION__) };
+  return agentManualCache.m;
+};
 
 
 // Settings chips for a message / preview card. Omni shows its task + fixed 720p (its
@@ -1787,7 +1792,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
               <div data-card-error className="min-w-0 flex-1 [overflow-wrap:anywhere]">{/* 요청 번호 · 주소처럼 끊을 곳 없는 긴 글이 상자 밖으로 나가지 않게 */}
                 <p className="font-medium">생성 실패</p>
                 {(() => {
-                  const face = faceBlock(msg.error || '');
+                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' ? null : faceBlock(msg.error || '');   // 얼굴 자동 인증은 BytePlus 것
                   if (face) return <>
                     <p className="text-red-500 mt-0.5 text-[13px] break-keep">{face.head}</p>
                     <p className="text-red-600 mt-1 text-[13px] font-medium break-keep">{face.next}</p>
@@ -1798,7 +1803,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
                     <p className="text-red-400 mt-1.5 text-[11px] font-mono">{face.raw}</p>
                   </>;
                   // 에셋(asset://)을 넣은 요청이면 에셋 쪽 흔한 원인을 덧붙인다(lib/translate-error.ts). 줄바꿈이 든 안내라 pre-line.
-                  const friendly = translateError(msg.error || '', { hasAsset: !!(msg as any).bpAssetRefs || (msg.usedAssets || []).some((a: any) => isAssetUri(a?.url)) });
+                  const friendly = translateError(msg.error || '', { model: msg.usedSettings?.model, hasAsset: !!(msg as any).bpAssetRefs || (msg.usedAssets || []).some((a: any) => isAssetUri(a?.url)) });
                   return <>
                     <p className="text-red-500 mt-0.5 text-[13px] whitespace-pre-line">{friendly}</p>
                     {msg.error && msg.error !== friendly && <p className="text-red-400 mt-1 text-[11px] font-mono">{msg.error}</p>}
@@ -2842,6 +2847,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const st = useAppStore.getState();
     const model = st.projects.find(p => p.id === pid)?.settings.model;
     const bill = projectBilling(st, pid);
+    if (model && modelProvider(model) === 'alibaba' && !st.happywanOn) { sink.missing.push(`이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
     if (model && bill && !isModelAllowed(model, { billingProjectKey: bill.key, billingProjects: st.billingProjects })) {
       sink.missing.push(`프로젝트 코드 '${bill.project}' 에 ${MODELS.find(m => m.id === model)?.name || model} 권한 없음`);
     }
@@ -3364,7 +3370,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
 
       const sizeErr = validateImageFile(file);
       if (sizeErr) { warn(sizeErr); continue; }
-      const dimErr = await validateImageDimensions(file);
+      const dimErr = await validateImageDimensions(file, modelMediaShape(project.settings.model));
       if (dimErr) { warn(dimErr); continue; }
 
       // 비동기 검증 사이에 상태가 변했을 수 있으니 매번 fresh 조회
@@ -3427,7 +3433,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const sizeErr = validateImageFile(file);
     if (sizeErr) { warn(sizeErr); return; }
     try {
-      const dimErr = await validateImageDimensions(file);
+      const dimErr = await validateImageDimensions(file, modelMediaShape(project.settings.model));
       if (dimErr) { warn(dimErr); return; }
       const thumbnailUrl = await createThumbnail(file);
       const originalPath = getFilePath(file);

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore } from 'react';
-import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX } from '../store';
+import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX } from '../store';
 import { fileBaseName } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { Settings, Image as ImageIcon, Video, Music, Trash2, Plus, Upload, ChevronDown, GripVertical, RefreshCw, Layers, FolderOpen, PanelLeft, PanelRight, ShieldCheck, ShieldAlert, ShieldOff } from 'lucide-react';
@@ -295,6 +295,8 @@ export function SettingsPanel() {
   const [assetIdType, setAssetIdType] = useState<'image_url' | 'video_url' | 'audio_url'>('image_url');
   const [dragOverAssetId, setDragOverAssetId] = useState<string | null>(null);
   const [elementOpen, setElementOpen] = useState(false);
+  // HappyWan(알리바바) 팀 키가 있나(아래 selectableModels) — 훅이라 아래 '프로젝트 없으면 null' 보다 앞에 둔다.
+  const happywanOn = useAppStore(s => s.happywanOn);
   // 태스크 찾기(Ctrl+F)가 카드로 갈 때 — 라이브러리에 가려 도착한 카드가 안 보이면 안 된다.
   useEffect(() => {
     const close = () => setElementOpen(false);
@@ -349,6 +351,9 @@ export function SettingsPanel() {
   // 코드를 기다리는 에이전트 요청 수(26.10.2002~ — 서버가 코드가 생길 때까지 붙잡아 둔다, 10분). 코드가 하나라 다 더한다.
   const agentWaiting = Object.values(agentWaitingBilling).reduce((a, b) => a + b, 0);
   const isOmni = modelProvider(settings.model) === 'gemini'; // Gemini Omni → different settings surface
+  // HappyWan(알리바바, 26.12.08~) — 시댄스와 같은 화면을 쓰되 BytePlus 것(에셋 방패 · 'URL / Asset ID' · 편집/연장 뜻 안내 ·
+  // '마지막 프레임이면 소리 끔')만 감춘다. 모드는 reference_task_type 으로 못 박아 보내 프롬프트 말투에 기대지 않는다.
+  const isHw = modelProvider(settings.model) === 'alibaba';
   // The task as this model actually understands it. Never read settings.omniTask raw in
   // the render path — a project can hold a task belonging to the other Omni model.
   const omniTask = resolveOmniTask(settings.model, settings.omniTask);
@@ -455,8 +460,9 @@ export function SettingsPanel() {
   // The stored settings.model is deliberately never rewritten to match either — that would
   // knock every saved 2.5 project down to 2.0 on restart. The placeholder below covers the
   // gap instead; the send gate (client + server) is what actually enforces this.
+  // HappyWan(알리바바)은 코드를 고르기 전에도 팀 키가 있어야 보인다 — isModelAllowed 가 그 확인을 하지만 코드가 없으면 위 까닭으로 건너뛰므로 따로.
   const selectableModels = PICKABLE_MODELS.filter(m =>
-    !billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects }));
+    (m.provider !== 'alibaba' || happywanOn) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
   // Shown when the stored model isn't in the list above, so the control reads as "not
   // available to you" instead of silently displaying the first option as if it were picked.
   // Formats this model offers, and which one is in effect right now.
@@ -464,7 +470,7 @@ export function SettingsPanel() {
   const currentOutputFormat = resolveOutputFormat(settings.model, settings.output_format);
   const modelPlaceholder = selectableModels.some(m => m.id === settings.model)
     ? undefined
-    : `${modelLabel} (권한 없음)`;
+    : modelProvider(settings.model) === 'alibaba' && !happywanOn ? `${modelLabel} (팀 키 없음)` : `${modelLabel} (권한 없음)`;
   // Single store write on slider release (no-op if nothing is in flight).
   // Omni 길이 — 범위는 모델에서(1.2: 3~15s, 연장은 붙일 길이 3~10s). 보이는 값 = 보내는 값(send-request 도 같은 범위로 자른다).
   // 첫·끝 프레임 · 참조 영상 수는 길이에 따라 막히므로 슬라이더 밑에 바로 말한다(보낼 때도 같은 문구로 멈춘다).
@@ -674,7 +680,7 @@ export function SettingsPanel() {
           if (type === 'image_url') {
             const sizeErr = validateImageFile(file);
             if (sizeErr) { rejected.push(`${file.name}: ${sizeErr}`); continue; }
-            const dimErr = await validateImageDimensions(file);
+            const dimErr = await validateImageDimensions(file, modelMediaShape(settings.model));
             if (dimErr) { rejected.push(`${file.name}: ${dimErr}`); continue; }
             const thumbnailUrl = await createThumbnail(file);
             const cacheId = await cacheFile(file);
@@ -708,7 +714,7 @@ export function SettingsPanel() {
       const okFmt = /\.(mp4|mov|m4v|webm|mpeg|mpg|wmv|3gp|3gpp|flv)$/i.test(file.name) || /^video\//i.test(file.type);
       vErr = sizeMB > 50 ? `비디오 크기 초과: ${sizeMB.toFixed(1)}MB (Omni 최대 50MB)` : !okFmt ? '지원하지 않는 형식 (mp4·mov·webm·mpeg·wmv·3gpp·flv)' : null;
     } else {
-      vErr = type === 'video_url' ? await validateVideoFile(file, refVidSec, refVidMin, modelRefVideoMaxPx(settings.model)) : await validateAudioFile(file, refAudSec);
+      vErr = type === 'video_url' ? await validateVideoFile(file, refVidSec, refVidMin, modelRefVideoMaxPx(settings.model), modelMediaShape(settings.model)) : await validateAudioFile(file, refAudSec);
     }
     if (vErr) return { error: vErr };
     // Combined cap: reference videos ≤ 15s total, reference audio ≤ 15s
@@ -763,7 +769,7 @@ export function SettingsPanel() {
       if (existing.type === 'image_url') {
         const sizeErr = validateImageFile(file);
         if (sizeErr) { alert(sizeErr); return; }
-        const dimErr = await validateImageDimensions(file);
+        const dimErr = await validateImageDimensions(file, modelMediaShape(settings.model));
         if (dimErr) { alert(dimErr); return; }
         updates.thumbnailUrl = await createThumbnail(file);
         // cache only; R2 upload deferred to send time
@@ -827,7 +833,7 @@ export function SettingsPanel() {
   const countOf = (t: 'image_url' | 'video_url' | 'audio_url') => assets.filter(a => a.type === t).length;
   // 이미지는 @어셋 멘션 이미지까지 한도에 든다(보낼 때 함께 센다 — send-request).
   const imageRow = (max: number) => ({ label: '이미지', n: countOf('image_url') + mentionedElementImages, max,
-    note: '개당 30MB · 300~6000px', sub: mentionedElementImages > 0 ? `@어셋 ${mentionedElementImages}장 포함` : undefined });
+    note: `개당 30MB · ${(modelMediaShape(settings.model)?.image ?? { minPx: 300, maxPx: 6000 }).minPx}~${(modelMediaShape(settings.model)?.image ?? { minPx: 300, maxPx: 6000 }).maxPx}px`, sub: mentionedElementImages > 0 ? `@어셋 ${mentionedElementImages}장 포함` : undefined });
   const audioRow = (max: number) => ({ label: '오디오', n: countOf('audio_url'), max, note: `개당 15MB · 2~${Math.floor(refAudSec)}초` });
 
   const renderUploadButton = (label: string, role: AssetRole, type: 'image_url' | 'video_url' | 'audio_url', accept: string, multiple: boolean = false, disabled: boolean = false) => {
@@ -1009,7 +1015,9 @@ export function SettingsPanel() {
               distinction it would read as "your access was revoked". */}
           {!modelAllowed && (
             <p className="text-[11px] text-amber-600 leading-snug -mt-1">
-              {!billingProjectKey
+              {modelProvider(settings.model) === 'alibaba' && !happywanOn
+                ? `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`
+                : !billingProjectKey
                 ? `프로젝트 코드를 고르면 ${modelLabel} 사용 가능 여부가 확인됩니다.`
                 : `이 프로젝트 코드는 ${modelLabel} 권한이 없습니다`}
             </p>
@@ -1136,18 +1144,19 @@ export function SettingsPanel() {
           ) : (
           <div className="space-y-3 pt-2">
             <div>
-              <label className={`flex items-center gap-2 ${settings.return_last_frame ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
-                <input type="checkbox" checked={settings.generate_audio} disabled={settings.return_last_frame} onChange={(e) => updateProjectSettings(project.id, { generate_audio: e.target.checked })} className="rounded text-[#0071e3] dark:text-[#4da3ff] focus:ring-[#0071e3] shrink-0" />
+              {/* HappyWan 은 마지막 프레임을 받아도 소리를 끄지 않는다(문서 — 두 칸이 따로다). 시댄스만 묶는다. */}
+              <label className={`flex items-center gap-2 ${settings.return_last_frame && !isHw ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
+                <input type="checkbox" checked={settings.generate_audio} disabled={settings.return_last_frame && !isHw} onChange={(e) => updateProjectSettings(project.id, { generate_audio: e.target.checked })} className="rounded text-[#0071e3] dark:text-[#4da3ff] focus:ring-[#0071e3] shrink-0" />
                 <span className="text-[14px] text-gray-700">Generate Audio</span>
               </label>
-              {settings.return_last_frame && <p className="text-[11px] text-amber-600 mt-1 ml-6">라스트프레임 사용 시 비활성</p>}
+              {settings.return_last_frame && !isHw && <p className="text-[11px] text-amber-600 mt-1 ml-6">라스트프레임 사용 시 비활성</p>}
             </div>
             <AnimatePresence initial={false}>
             {RETURN_LAST_FRAME_MODES.includes(settings.mode) && (
               <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.15 }} className="overflow-hidden">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={settings.return_last_frame} onChange={(e) => {
-                    updateProjectSettings(project.id, { return_last_frame: e.target.checked, ...(e.target.checked ? { generate_audio: false } : {}) });
+                    updateProjectSettings(project.id, { return_last_frame: e.target.checked, ...(e.target.checked && !isHw ? { generate_audio: false } : {}) });
                   }} className="rounded text-[#0071e3] dark:text-[#4da3ff] focus:ring-[#0071e3]" />
                   <span className="text-[14px] text-gray-700">Return Last Frame</span>
                 </label>
@@ -1207,7 +1216,7 @@ export function SettingsPanel() {
                   asset={asset}
                   name={namedAssets[i]?.name ?? ''}
                   locked={framesFixed}
-                  bpOk={!isOmni && !PERSONAL}
+                  bpOk={!isOmni && !isHw && !PERSONAL}
                   onReplaceFile={handleReplaceFile}
                   onRemove={(id) => removeAsset(project.id, id)}
                   dragOverId={dragOverAssetId}
@@ -1362,13 +1371,13 @@ export function SettingsPanel() {
                     audioRow(editCaps.audio),
                   ])}
                   {editCaps.video > 1 && (
-                    <p className="text-[10px] text-gray-500 leading-snug break-keep">여러 개면 <b>고칠 영상을 프롬프트에서 @Video로 지목</b>하세요 — 결과의 비율 · 길이는 그 영상을 따릅니다.</p>
+                    <p className="text-[10px] text-gray-500 leading-snug break-keep">여러 개면 <b>고칠 영상을 프롬프트에서 {isHw ? 'Video 1 처럼' : '@Video로'} 지목</b>하세요 — 결과의 비율 · 길이는 그 영상을 따릅니다.</p>
                   )}
                   {/* Same trap as extend: the model re-derives the task from the prompt after
                       the task is queued, so an edit prompt that doesn't read as an edit fails
                       asynchronously (InvalidParameter.TaskTypeMismatch). BytePlus doc 2607688
                       names the wording. */}
-                  <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>편집한다는 뜻</b>이 드러나야 합니다 — "@Video 1에 ~를 추가/삭제/교체", "바꿔줘". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>
+                  {!isHw && <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>편집한다는 뜻</b>이 드러나야 합니다 — "@Video 1에 ~를 추가/삭제/교체", "바꿔줘". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>}
                   {renderUploadButton('이미지 추가', 'reference_image', 'image_url', 'image/*', true, assets.filter(a => a.type === 'image_url').length >= imgMax)}
                   {editCaps.video > 1
                     ? renderUploadButton('비디오 추가', 'reference_video', 'video_url', 'video/mp4,video/quicktime,.mp4,.mov,.m4v,.webm', true, assets.filter(a => a.type === 'video_url').length >= editCaps.video)
@@ -1396,7 +1405,7 @@ export function SettingsPanel() {
                       spent by then. BytePlus doc 2607688 lists the wording it looks for.
                       Note this is the exact OPPOSITE of Gemini Omni, whose input filter
                       REJECTS "연장/extend" — same word, two providers, opposite requirements. */}
-                  <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>이어붙인다는 뜻</b>이 드러나야 합니다 — "@Video 1 뒤를 이어서", "계속해서", "extend/continue". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>
+                  {!isHw && <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>이어붙인다는 뜻</b>이 드러나야 합니다 — "@Video 1 뒤를 이어서", "계속해서", "extend/continue". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>}
                   {/* 2.5 연장은 영상 10개 · 이미지도 받는다(26.10.2801~ — 문서 예시 "@Video 1 을 연장하고 @Image 1 의 인물이 …"). */}
                   {extendCaps.image > 0 && renderUploadButton('이미지 추가', 'reference_image', 'image_url', 'image/*', true, assets.filter(a => a.type === 'image_url').length >= extendCaps.image)}
                   {renderUploadButton('비디오 추가', 'reference_video', 'video_url', 'video/mp4,video/quicktime,.mp4,.mov,.m4v,.webm', true, assets.filter(a => a.type === 'video_url').length >= extendCaps.video)}
@@ -1408,7 +1417,7 @@ export function SettingsPanel() {
           </AnimatePresence>
 
           <AnimatePresence initial={false}>
-          {!isOmni && settings.mode !== 'text_to_video' && (
+          {!isOmni && !isHw && settings.mode !== 'text_to_video' && (
             <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.15 }} className="overflow-hidden">
             <div className="space-y-3 pt-2 border-t border-gray-100 mt-4">
               <label className="flex items-center gap-2 cursor-pointer">

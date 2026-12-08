@@ -19,6 +19,7 @@ import {
   modelAllowsAudioOnly, resolveOutputFormat, refTaskTypeFor, applyTaskConstraints, isModelAllowed, MODELS, modelProvider,
   resolveOmniTask, modelResolutions, modelHasFirstLastFrame, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor,
   modeRefCaps, omniTaskRefCaps, OMNI_VIDEO_MAX_MB, OUTPUT_COUNT_MAX, projectBilling, billingOf, boundCollectionOf,
+  taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
 } from '../store';
 import { modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec } from '../store';
 import {
@@ -55,6 +56,7 @@ function recheckBeforePost(projectId: string, billingKey: string, model: string,
     return `보내는 사이 프로젝트 코드가 바뀌어 보내지 않았습니다(지금 ${now ? `"${now.project}"` : '고르지 않음 — 종료됐을 수 있어요'}).\n코드를 확인한 뒤 다시 보내 주세요.`;
   }
   const bo = billingOf(st, projectId);
+  if (modelProvider(model) === 'alibaba' && !st.happywanOn) return '보내는 사이 이 팀의 HappyWan 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (!isModelAllowed(model, bo)) {
     return `보내는 사이 프로젝트 코드 "${now.project}" 의 ${MODELS.find(m => m.id === model)?.name || '이 모델'} 권한이 풀려 보내지 않았습니다.`;
   }
@@ -81,15 +83,15 @@ export function getAssetNames(assets: Asset[]) {
 // library (libId) and the server uploads that file untouched. Older assets may still carry
 // a media-cache id, or the base64 original itself while it is being moved to disk — both
 // still work. Same R2 path panel assets use, so element images reach the API identically.
-async function resolveElementImageUrl(img: ElementImage): Promise<string> {
+async function resolveElementImageUrl(img: ElementImage, hours?: 24): Promise<string> {
   for (const id of [img.libId, img.cacheId]) {
     if (!id) continue;
-    try { return await reuploadFromCache(id); } catch { /* next source */ }
+    try { return await reuploadFromCache(id, hours); } catch { /* next source */ }
   }
   if (img.url && img.url.startsWith('data:')) {
     const file = await dataUrlToFile(img.url, img.file_name || 'element.png');
     const cacheId = await cacheFile(file);
-    return await reuploadFromCache(cacheId);
+    return await reuploadFromCache(cacheId, hours);
   }
   throw new Error('원본 이미지를 찾을 수 없습니다');
 }
@@ -322,7 +324,7 @@ export async function attachFilesTo(sink: AssetSink, allFiles: File[], src?: (f:
       const sizeErr = validateImageFile(file);
       if (sizeErr) { rejected.push(`${file.name}: ${sizeErr}`); continue; }
       try {
-        const dimErr = await validateImageDimensions(file);
+        const dimErr = await validateImageDimensions(file, modelMediaShape(model));
         if (dimErr) { rejected.push(`${file.name}: ${dimErr}`); continue; }
         const thumbnailUrl = await createThumbnail(file);
         const originalPath = pathOf(file);
@@ -351,7 +353,7 @@ export async function attachFilesTo(sink: AssetSink, allFiles: File[], src?: (f:
       if (!shouldReplace && vidCount >= maxVid) {
         rejected.push(`${file.name}: 비디오 한도 ${maxVid}개 초과`); continue;
       }
-      const vidErr = await validateVideoFile(file, modelRefVideoSec(model), refVideoMinSecFor(model, mode), modelRefVideoMaxPx(model));
+      const vidErr = await validateVideoFile(file, modelRefVideoSec(model), refVideoMinSecFor(model, mode), modelRefVideoMaxPx(model), modelMediaShape(model));
       if (vidErr) { rejected.push(`${file.name}: ${vidErr}`); continue; }
       const vidDuration = await getMediaDurationSec(file, 'video');
       // Combined cap: all reference videos in one request ≤ 15s total.
@@ -404,6 +406,51 @@ export async function attachFilesTo(sink: AssetSink, allFiles: File[], src?: (f:
   return rejected;
 }
 
+/* ─── HappyWan 요청 몸통 (26.12.08~) ───
+ * 문서(happywan-video-generation-api-reference, 12/8 읽음)의 모양:
+ *   { model, input: { prompt, media: [{ type, url }] }, parameters: { reference_task_type, resolution, ratio, duration, audio, return_last_frame, output_format, watermark } }
+ *   media.type = first_frame · last_frame · reference_image · reference_video · reference_audio. 프레임과 reference_* 는 섞지 못한다.
+ *   프롬프트는 레퍼런스를 'Image 1' · 'Video 1' · 'Audio 1' 로 부른다(대괄호 · @ 없음). 종류마다 media 순서대로 센다 — 앱의 [Image N] 과 같은 번호다
+ *   (패널 순서대로 content 를 만들고, @이름 사진은 그 뒤에 붙인다).
+ *   글 → 영상 · 첫(끝) 프레임은 reference_task_type 이 auto 여야 한다. 편집 = ratio adaptive · duration -1(applyTaskConstraints 가 이미 맞춤).
+ * content 는 위에서 만든 BytePlus 모양 목록(0번은 글)이다 — 같은 목록에서 바꾸므로 순서 · 번호가 어긋나지 않는다. 키 · 계정 값은 여기 없다(서버가 붙인다). */
+function hwPayload(cs: GenerationSettings, content: any[], outFmt: string | undefined, bill: { project: string; id: string }): any {
+  const frameMode = cs.mode === 'image_to_video_first' || cs.mode === 'image_to_video_first_last';
+  const media = content.slice(1).map((c: any, i: number) => {
+    const kind = c.type === 'image_url' ? 'image' : c.type === 'video_url' ? 'video' : 'audio';
+    let type = `reference_${kind}`;
+    if (frameMode && kind === 'image') {
+      // 첫 프레임 모드는 role 을 싣지 않는다(위 content) — 사진 하나가 곧 첫 프레임. 첫+끝은 칸의 역할을 따른다(Start → End 로 줄 세운 뒤).
+      type = c.role === 'last_frame' ? 'last_frame' : c.role === 'first_frame' || cs.mode === 'image_to_video_first' || i === 0 ? 'first_frame' : 'last_frame';
+    }
+    return { type, url: c[c.type]?.url };
+  });
+  const text = String(content[0]?.text || '')
+    .replace(/\[(Image|Video|Audio) (\d+)\]/g, '$1 $2')
+    .replace(/\[Start Frame\]/g, 'the first frame').replace(/\[End Frame\]/g, 'the last frame');
+  // 모드를 못 박는다 — 단, 요청이 뒷받침할 때만(refTaskTypeFor 와 같은 규칙: 편집 · 연장은 영상이, 레퍼런스는 레퍼런스가 실려야). 아니면 auto.
+  const want = modelRefTaskType(cs.model, cs.mode);
+  const types = media.map(m => m.type);
+  const task = want === 'reference' ? (types.some(t => t.startsWith('reference_')) ? 'reference' : 'auto')
+    : want === 'edit' || want === 'extend' ? (types.includes('reference_video') ? want : 'auto') : 'auto';
+  const parameters: any = {
+    reference_task_type: task,
+    resolution: String(cs.resolution || '720p').toUpperCase(),
+    ratio: cs.ratio, duration: cs.duration,
+    audio: !!cs.generate_audio,
+    watermark: false,
+  };
+  if (cs.return_last_frame) parameters.return_last_frame = true;
+  if (outFmt) parameters.output_format = outFmt;
+  return {
+    model: cs.model,
+    input: { prompt: text, ...(media.length ? { media } : {}) },
+    parameters,
+    // 앱 칸 — 서버가 떼어 과금 확인 · 시트 보고에 쓴다(BytePlus 길과 같음).
+    project: bill.project, project_id: bill.id,
+  };
+}
+
 /* ─── Send ─── */
 export async function sendRequest(input: SendInput, io: SendIO): Promise<string[] | undefined> {
   const { warn } = io;
@@ -439,6 +486,11 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
   // stored settings.model is left ALONE — permission can be false before the tracker list
   // lands or while a project has no code yet, so rewriting it here would knock a saved 2.5
   // project back to 2.0. Same rule as the 4k hydration clamp in §5-2.
+  // HappyWan 은 팀 키가 있어야 한다(isModelAllowed 가 막는다) — 프로젝트 코드 권한 문제로 읽히지 않게 이유를 따로 말한다.
+  if (modelProvider(settings.model) === 'alibaba' && !useAppStore.getState().happywanOn) {
+    warn('이 팀에는 HappyWan 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
+    return;
+  }
   if (!isModelAllowed(settings.model, billingOf(useAppStore.getState(), project.id))) {
     const label = MODELS.find(m => m.id === settings.model)?.name || '이 모델';
     warn(`프로젝트 코드 "${bill.project}" 는 ${label} 권한이 없습니다.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)`);
@@ -448,6 +500,10 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
   // Gemini Omni = separate provider → its own send path (no BytePlus payload).
   // (Success reporting to the sheet is Seedance-only; Omni still requires the gate above.)
   if (modelProvider(settings.model) === 'gemini') { return await sendOmni(input, bill, io); }
+  // HappyWan(알리바바, 26.12.08~)은 시댄스 길을 그대로 탄다 — 검사 · 카드 · 보내기 직전 확인 · 폴링 · 보관 · 시트가 같다.
+  // 다른 것만 isHw 로 가른다: BytePlus 에셋(asset://) · 자동 인증 · 대기열 줄 서기를 건너뛰고, R2 서명은 24시간,
+  // 요청은 알리바바 모양(input.media · parameters)으로 /api/happywan/tasks 에 보낸다(서버가 응답을 BytePlus 모양으로 바꿔 준다).
+  const isHw = modelProvider(settings.model) === 'alibaba';
   // Force mention labels to the CURRENT asset order before reading the prompt.
   // The [project.assets] sync effect (ChatArea) is async (passive), so if the user
   // reorders/replaces and sends in the same tick, the pills could still hold
@@ -634,6 +690,11 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
   // so a single recovery path: cacheId hit → fresh presigned URL, then
   // originalPath fallback (re-read from disk). User-pasted asset:// URIs and
   // raw public URLs have no cacheId, so they're passed through unchanged.
+  // HappyWan 은 BytePlus 에셋을 모른다 — 'URL / Asset ID 로 추가' 로 넣은 asset://(원본 없음)는 보낼 수 없다. 원본이 있는 칸은 아래에서 R2 로 올라간다.
+  if (isHw && currentAssets.some(a => isAssetUri(a.url) && !a.cacheId && !a.originalPath)) {
+    warn('HappyWan 에는 BytePlus 에셋 ID(asset://…)를 보낼 수 없어요.\n그 칸을 사진 · 영상 파일로 다시 넣거나 지운 뒤 보내 주세요.');
+    return;
+  }
   io.busy?.(true);
   // BytePlus 에셋으로 등록된(Active) 사진은 올리지 않고 asset://id 로 보낸다(26.11.2301~, lib/bp-assets.ts) — 실사 얼굴 차단을 받지 않는다.
   //   ① @이름 으로 부른 라이브러리 인물(아래 elementContent)
@@ -642,23 +703,23 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
   // 게이트웨이가 느려도 생성이 멈추지 않는다. 모르면 예전처럼 사진을 올린다. '인증 완료' 사진이 있을 때만 기다린다(대기 · 실패만 있으면
   // 기다릴 까닭이 없다). 켤 때 App 이 미리 물어 두므로 보통은 바로 나온다. 옴니 길(sendOmni)은 여기를 지나지 않는다.
   // 화면에 안 떠 있던 칸(다른 프로젝트 · 에이전트)도 여기서 — 화소가 같은 등록 사진이 있으면 아래가 그 에셋을 고른다. 등록한 것이 없으면 바로 지나가고, 3초를 넘기지 않는다.
-  if (!PERSONAL) {
+  if (!PERSONAL && !isHw) {
     const ask = currentAssets.filter(a => a.type === 'image_url' && a.cacheId && !certifiedAnywhere(a.cacheId)).map(a => checkSamePhoto(a.cacheId));
     if (ask.length) await Promise.race([Promise.all(ask), new Promise(r => setTimeout(r, 3000))]);
   }
-  const bpScopeNow = (currentAssets.some(a => (a.type === 'image_url' && certifiedAnywhere(a.cacheId)) || (a.type === 'video_url' && videoKnown(a.cacheId))) || mentionedElements.some(el => hasActiveBp(el.images)))
+  const bpScopeNow = !isHw && (currentAssets.some(a => (a.type === 'image_url' && certifiedAnywhere(a.cacheId)) || (a.type === 'video_url' && videoKnown(a.cacheId))) || mentionedElements.some(el => hasActiveBp(el.images)))
     ? await bpScopeQuick(3000) : null;
   for (let i = 0; i < currentAssets.length; i++) {
     const a = currentAssets[i];
     if (!a.cacheId && !a.originalPath) continue;
     // ② 칸 하나가 항목 하나로 그대로 바뀐다 — 역할 · 순서 · [Image N] 은 흔들리지 않는다. 첨부 때 바이트(cacheId)로 맞추므로 원본 파일이
     // 그 뒤 고쳐졌어도 패널에 보이는 그 사진의 에셋이 나간다. 11/24 실측: 에셋을 첫 프레임(role 없이 · first_frame) · 끝 프레임으로 받는다.
-    if (a.type === 'image_url') {
+    if (a.type === 'image_url' && !isHw) {
       const asAsset = certifiedAssetUrl(a.cacheId, bpScopeNow);
       if (asAsset) { currentAssets[i] = { ...a, url: asAsset }; continue; }
     }
     // 이 PC 가 이 프로젝트에서 이미 인증한 영상(v2v 인물, lib/bp-certify certifyVideo — 메모리 기억)이면 올리지 않고 asset:// (26.11.24~)
-    if (a.type === 'video_url') {
+    if (a.type === 'video_url' && !isHw) {
       const asAsset = videoAssetUrl(a.cacheId, bpScopeNow ?? knownBpScope());
       if (asAsset) { currentAssets[i] = { ...a, url: asAsset }; continue; }
     }
@@ -666,7 +727,7 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
     let done = false;
     if (a.cacheId) {
       try {
-        const newUrl = await reuploadFromCache(a.cacheId);
+        const newUrl = await reuploadFromCache(a.cacheId, isHw ? 24 : undefined);
         currentAssets[i] = { ...a, url: newUrl };
         done = true;
       } catch { /* fall through to originalPath */ }
@@ -675,7 +736,7 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
       try {
         // 첨부 때의 cacheId 로 '패널에 보이는 그 파일' 인지 확인한다. 같은 이름의 수정본이
         // 덮어써져 있으면 패널 썸네일과 다른 것이 나가므로, 대신 보내지 않고 멈춘다.
-        const result = await reuploadFromPath(a.originalPath, a.cacheId);
+        const result = await reuploadFromPath(a.originalPath, a.cacheId, isHw ? 24 : undefined);
         currentAssets[i] = { ...a, url: result.url, cacheId: result.cacheId };
         done = true;
       } catch (err: any) {
@@ -703,10 +764,10 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
   // ① @이름 — '인증 완료'(위 bpScopeNow 의 프로젝트에서 Active)면 asset://id. 사진 하나 = 항목 하나는 그대로라 [Image N] 번호는 바뀌지 않는다.
   for (const el of mentionedElements) {
     for (const img of el.images) {
-      const asAsset = assetUrlFor(img, bpScopeNow);
+      const asAsset = isHw ? null : assetUrlFor(img, bpScopeNow);
       if (asAsset) { elementContent.push({ type: 'image_url', image_url: { url: asAsset }, role: 'reference_image' }); elementSrc.push({ elementId: el.id, imageId: img.id, name: el.name }); continue; }
       try {
-        const url = await resolveElementImageUrl(img);
+        const url = await resolveElementImageUrl(img, isHw ? 24 : undefined);
         elementContent.push({ type: 'image_url', image_url: { url }, role: 'reference_image' });
         elementSrc.push({ elementId: el.id, imageId: img.id, name: el.name });
       } catch {
@@ -782,7 +843,7 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
     let imgN = currentAssets.filter(a => a.type === 'image_url').length;
     const elementTagMap = new Map<string, string>();
     for (const el of mentionedElements) {
-      elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(''));
+      elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw ? ' ' : ''));
     }
     const apiText = getPlainText(promptHtml, elementTagMap);
     const content: any[] = [{ type: 'text', text: apiText }];
@@ -792,7 +853,10 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
       return item;
     }));
     content.push(...elementContent); // element-library mentions as extra reference images
-    const payload: any = {
+    // HappyWan 은 아래 BytePlus 모양 대신 hwPayload(같은 content · 같은 설정에서 만든다)를 보낸다. content 는 그대로 둔다 — 카드의 에셋 수 ·
+    // R2 붙잡기가 같은 목록을 읽는다.
+    const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format);
+    const payload: any = isHw ? hwPayload(currentSettings, content, outFmt, bill) : {
       model: currentSettings.model, content,
       generate_audio: currentSettings.return_last_frame ? false : currentSettings.generate_audio,
       ratio: currentSettings.ratio, duration: currentSettings.duration,
@@ -805,40 +869,46 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
     // 2.0 request byte-for-byte what it has always been.
     // User's pick when this model offers one, else the model's default. Models that
     // never declared a format still send nothing at all — unchanged requests.
-    const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format);
-    if (outFmt) payload.output_format = outFmt;
-    // The mode the user picked, stated outright. reference / edit / extend all travel as
-    // the same reference_* role, so without this the API had to read the intent out of the
-    // prompt's wording — meaning the mode dropdown never actually reached the server, and a
-    // plainly-worded prompt in Edit Video quietly generated a brand-new clip instead.
-    // Read from `content` (already fully built above, elements included) and from
-    // `currentSettings` — the same constrained copy the rest of the payload uses — so the
-    // declared task can't disagree with either the attachments or the ratio/duration
-    // going with it. Nothing to assert → omitted, and the API infers as it always did.
-    const refTask = refTaskTypeFor(currentSettings.model, currentSettings.mode, content);
-    if (refTask) payload.omni_reference_task_type = refTask;
-    if (currentSettings.return_last_frame) payload.return_last_frame = true;
-    // 초안. 해상도는 applyTaskConstraints 가 이미 480p 로 바꿔 두었고, 초안을 모르는 모델이면
-    // 거기서 draft 자체가 꺼진다. 나머지(모델·토큰 과금·트래커 보고)는 일반 생성과 똑같다.
-    if (currentSettings.draft) payload.draft = true;
+    if (!isHw) {
+      if (outFmt) payload.output_format = outFmt;
+      // The mode the user picked, stated outright. reference / edit / extend all travel as
+      // the same reference_* role, so without this the API had to read the intent out of the
+      // prompt's wording — meaning the mode dropdown never actually reached the server, and a
+      // plainly-worded prompt in Edit Video quietly generated a brand-new clip instead.
+      // Read from `content` (already fully built above, elements included) and from
+      // `currentSettings` — the same constrained copy the rest of the payload uses — so the
+      // declared task can't disagree with either the attachments or the ratio/duration
+      // going with it. Nothing to assert → omitted, and the API infers as it always did.
+      const refTask = refTaskTypeFor(currentSettings.model, currentSettings.mode, content);
+      if (refTask) payload.omni_reference_task_type = refTask;
+      if (currentSettings.return_last_frame) payload.return_last_frame = true;
+      // 초안. 해상도는 applyTaskConstraints 가 이미 480p 로 바꿔 두었고, 초안을 모르는 모델이면
+      // 거기서 draft 자체가 꺼진다. 나머지(모델·토큰 과금·트래커 보고)는 일반 생성과 똑같다.
+      if (currentSettings.draft) payload.draft = true;
+    }
 
     // Settings + assets are preserved after send so user can iterate quickly with same setup
 
     // charged: BytePlus 가 거절이라고 답했으면(4xx · 코드) 생성 전 거절이라 none, 서버가 끊김을 알려 왔으면 그 값(store ChatMessage.charged)
     const post = async (): Promise<{ taskId?: string; error?: string; busy?: boolean; charged?: 'none' | 'unknown' }> => {
-      const res = await fetch('/api/byteplus/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const res = await fetch(taskApiBase(currentSettings.model), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const text = await res.text();
       let data; try { data = JSON.parse(text); } catch { return { error: res.status === 413 ? '파일 크기 초과 (이미지 개당 30MB, 전체 64MB 이하)' : `서버 응답 오류 (${res.status})`, ...(res.status === 413 ? { charged: 'none' as const } : {}) }; }
       if (!res.ok || (data.code !== undefined && data.code !== 0)) {
         const charged = data.charged === 'none' || data.charged === 'unknown' ? data.charged : (res.ok || (res.status >= 400 && res.status < 500)) ? 'none' as const : undefined;
-        return { error: byteplusErrorText(data), busy: isLineFull(res.status, data), ...(charged ? { charged } : {}) };
+        // HappyWan 은 대기열 줄 서기를 타지 않는다 — 알리바바는 동시 한도를 넘으면 거절하지 않고 PENDING 으로 받는다. 429 는 초당 한도 · 할당량이라
+        // 생성 전 거절(과금 없음)로 카드에 남기고, 사람이 잠시 뒤 다시 보낸다.
+        return { error: byteplusErrorText(data), busy: !isHw && isLineFull(res.status, data), ...(charged ? { charged } : {}) };
       }
       const taskId = data.id || data.data?.task_id;
       return taskId ? { taskId } : { error: 'Task ID를 받지 못했습니다.' };
     };
     const started = (sysMsgId: string, taskId: string) => {
       const refs = content.filter(c => isAssetUri(c?.[c?.type]?.url)).length;
-      useAppStore.getState().updateMessage(project.id, sysMsgId, { content: `Task 생성 완료. ID: ${taskId}`, taskId, status: 'running', startTime: Date.now(), charged: undefined, canceled: undefined, usedSettings: currentSettings, usedAssets: thumbAssets, usedElementImages, promptText: plainText, promptHtml, ...(apiText !== plainText ? { apiPrompt: apiText } : {}), bpFix: undefined, ...(refs ? { bpAssetRefs: refs } : {}) } as any);
+      const sentText = isHw ? String(payload?.input?.prompt ?? apiText) : apiText;   // 카드에는 실제로 나간 글
+      useAppStore.getState().updateMessage(project.id, sysMsgId, { content: `Task 생성 완료. ID: ${taskId}`, taskId, status: 'running', startTime: Date.now(), charged: undefined, canceled: undefined, usedSettings: currentSettings, usedAssets: thumbAssets, usedElementImages, promptText: plainText, promptHtml, ...(sentText !== plainText ? { apiPrompt: sentText } : {}), bpFix: undefined, ...(refs ? { bpAssetRefs: refs } : {}) } as any);
+      // taskId 는 받자마자 디스크에(1.5초 미루지 않는다) — 그 사이 앱이 죽으면 과금된 작업이 id 없는 카드로 남아 '모름' 으로 닫힌다(26.12.08~, 시댄스도 같이).
+      void flushPersist();
       useAppStore.getState().pollTask(project.id, sysMsgId, taskId);
     };
     const failed = (sysMsgId: string, error: string, charged?: 'none' | 'unknown') =>
@@ -863,7 +933,7 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
       return e ? { elementId: e.elementId, imageId: e.imageId, name: e.name } : null;
     };
     const fixPlan = (err: string) => {
-      if (PERSONAL) return null;
+      if (PERSONAL || isHw) return null;   // 자동 인증 · 에셋 다시 등록은 BytePlus 것이다
       const m = /content\[(\d+)\]/.exec(err);
       let index: number;
       if (m) index = Number(m[1]);
@@ -887,7 +957,7 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
       return { index, src, kind: (gone ? 'gone' : 'face') as 'gone' | 'face', goneId: gone?.[1], label: `[${t === 'video_url' ? 'Video' : 'Image'} ${n}] ${src.name}` };
     };
     // 실사 얼굴인데 자동 인증을 시작할 수 없는 칸 — 카드에 이유를 남긴다(없으면 카드는 '재생성하면 자동 인증' 이라고 말한다).
-    const whyNoFix = (err: string) => (!PERSONAL && /PrivacyInformation|real person/i.test(err) && !err.includes('[자동 인증 못 함]')
+    const whyNoFix = (err: string) => (!PERSONAL && !isHw && /PrivacyInformation|real person/i.test(err) && !err.includes('[자동 인증 못 함]')
       ? `${err}\n\n[자동 인증 못 함] 어느 사진 · 영상인지 알 수 없거나 이 PC 에 원본이 없는 칸이에요 — 그 칸을 파일로 다시 넣고 재생성(✦)해 주세요.` : err);
     const markGone = (id: string) => {
       const now = Date.now();
