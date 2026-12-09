@@ -23,6 +23,21 @@ export async function types({ update = false } = {}) {
   for (const l of now) { const i = left.indexOf(l); if (i >= 0) left.splice(i, 1); else fresh.push(l); }
   return { pass: !fresh.length, ok: now.length - fresh.length, fail: fresh.length, sec: Math.round((Date.now() - t0) / 1000), note: `${now.length}개(기준 ${was.length})${fresh.length ? ` · 새 오류: ${fresh.slice(0, 3).join(' | ').slice(0, 300)}` : ''}${left.length ? ` · 사라짐 ${left.length}` : ''}` };
 }
+// Atlas Cloud(개인판 26.12.9~) — 앱이 만드는 요청을 원본 스키마에 대 본다(앱을 띄우지 않음 · 2초).
+export async function atlas() {
+  const t0 = Date.now();
+  const { code, out } = await run([path.join(REPO, 'node_modules', 'tsx', 'dist', 'cli.mjs'), path.join(HARNESS, 'atlas', 'payload-check.ts')]);
+  const m = /통과 (\d+) 실패 (\d+)/.exec(out);
+  const ok = m ? +m[1] : 0, fail = m ? +m[2] : 1;
+  return { pass: code === 0 && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: (out.split(/\r?\n/).find((l) => /원본 스키마/.test(l)) || out.slice(-300)).trim() };
+}
+// Atlas Cloud 끝까지 — 개인판 앱(개발 실행)을 가짜 Atlas 에 붙여(슬롯 9) 키 · 토글 · 모드별 요청 · 초안 → 본편 · 오류를 본다(약 2분).
+export async function atlasE2e() {
+  const t0 = Date.now();
+  const { code, out } = await run([path.join(HARNESS, 'atlas', 'e2e.mjs')]);
+  const ok = (out.match(/^ok {2}/gm) || []).length, fail = (out.match(/^FAIL/gm) || []).length;
+  return { pass: code === 0 && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: fail ? out.split(/\r?\n/).filter((l) => /^FAIL|^STOP/.test(l)).slice(0, 3).join(' | ').slice(0, 400) : `확인 ${ok}개` };
+}
 export async function gateway() {
   const t0 = Date.now();
   const { code, out } = await run([path.join(REPO, 'worker', 'gateway.test.mjs')]);

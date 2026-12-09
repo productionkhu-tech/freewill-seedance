@@ -41,6 +41,35 @@ function hwInvalid(p) {
   if (par.audio !== undefined && typeof par.audio !== 'boolean') return 'audio';
   return '';
 }
+// ── 가짜 Atlas Cloud 검사(개인판 26.12.9~) — 원본 Input 스키마(필수 · 모르는 칸 · 목록 · 범위 · 개수) + 문서에 적힌 조합 규칙.
+const ATLAS_SCHEMAS = (() => { try { return JSON.parse(fs.readFileSync(new URL('../atlas/schemas.json', import.meta.url), 'utf8')).schemas; } catch { return {}; } })();
+function atlasInvalid(p) {
+  const sch = ATLAS_SCHEMAS[String(p && p.model)];
+  if (!sch) return `model ${p && p.model} not found`;
+  for (const r of sch.required || []) if (p[r] === undefined || p[r] === '') return `${r} is required`;
+  for (const [k, v] of Object.entries(p)) {
+    const s = sch.properties[k];
+    if (!s) return `unknown field ${k}`;
+    if (s.type === 'string' && typeof v !== 'string') return `${k} must be string`;
+    if (s.type === 'integer' && !Number.isInteger(v)) return `${k} must be integer`;
+    if (s.type === 'boolean' && typeof v !== 'boolean') return `${k} must be boolean`;
+    if (s.type === 'array' && (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || !/^https?:\/\//.test(x)))) return `${k} must be url list`;
+    if (s.enum && !s.enum.includes(v)) return `${k}=${JSON.stringify(v)} not in ${JSON.stringify(s.enum)}`;
+    if (typeof v === 'number' && s.minimum !== undefined && v < s.minimum && !(s.default === -1 && v === -1)) return `${k} < ${s.minimum}`;
+    if (typeof v === 'number' && s.maximum !== undefined && v > s.maximum) return `${k} > ${s.maximum}`;
+    if (Array.isArray(v) && s.maxItems !== undefined && v.length > s.maxItems) return `${k} too many`;
+    if (Array.isArray(v) && s.minItems !== undefined && v.length < s.minItems) return `${k} too few`;
+    if (typeof v === 'string' && s.maxLength && v.length > s.maxLength) return `${k} too long`;
+    if (typeof v === 'string' && s.minLength && v.length < s.minLength) return `${k} too short`;
+    if (['image', 'last_image', 'video'].includes(k) && !/^https?:\/\//.test(v)) return `${k} must be url`;
+  }
+  const m = String(p.model);
+  if (m === 'sand-ai/magi-2/reference-to-video' && !p.reference_images && !p.reference_videos && !p.reference_audios) return 'Provide at least one reference asset';
+  if (/seedance-2\.5/.test(m) && p.omni_reference_task_type === 'edit' && p.duration !== -1) return 'edit: duration must be -1';
+  if (/seedance-2\.5/.test(m) && ['edit', 'extend'].includes(p.omni_reference_task_type) && (p.reference_videos || []).length < 1) return `${p.omni_reference_task_type} needs reference_videos`;
+  if (/seedance-2\.0/.test(m) && p.reference_audios && !p.reference_images && !p.reference_videos) return 'audio needs image or video';
+  return '';
+}
 const hwTime = (ms) => new Date(ms + 8 * 3600000).toISOString().replace('T', ' ').replace('Z', '');   // 알리바바 시각 = UTC+8 문자열
 const serveFile = (req, res, file) => {
   const size = fs.statSync(file).size;
@@ -69,6 +98,63 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === '/__hw') return send(res, 200, { seen: state.hwSeen || [], usage: state.usageSec || [], usagePosts: state.usageSecPosts || 0, cancels: state.hwCancels || [] });
   // HappyWan — 만들기 · 조회 · 취소(/api/v1/*). 만들기: PENDING(hwPendMs) → RUNNING(hwRunMs) → SUCCEEDED. 프롬프트 HWFAIL → FAILED ·
   //   HWUNK → 늘 UNKNOWN · HWPEND → 2분 PENDING. state.hwRefuse → 429 · state.hw5xx → 500(남은 수만큼).
+  // ── 가짜 Atlas Cloud(개인판 26.12.9~) — 모델 페이지의 원본 Input 스키마(tests/harness/atlas/schemas.json)를 어기면 400.
+  //   키: 'apikey-atlas-test…' 만 받는다 · 'apikey-atlas-mgmt' 는 403(관리 키 흉내). 만들기 → created(atlasPendMs) → processing(atlasRunMs) → completed.
+  //   프롬프트 ATLASFAIL → failed(1039 콘텐츠 검수) · ATLASTIMEOUT → timeout · ATLASCDN → 결과 주소가 다른 https CDN. state.atlasWrap = 'top' 이면 예측을 맨 위로(모델 페이지 모양), 아니면 data 로 감쌈(문서 모양).
+  //   state.atlas402 · atlas429 · atlas5xx → 남은 수만큼 그 HTTP 로 거절. draft:true 면 완료 때 draft_id 를 싣는다 — draft-complete 는 그 값만 받는다.
+  if (u.pathname.startsWith('/api/v1/model/') || u.pathname === '/public/v1/tasks') {
+    const auth = req.headers.authorization || '';
+    if (u.pathname === '/public/v1/tasks') {
+      if (/^Bearer apikey-atlas-mgmt/.test(auth)) return send(res, 403, { error: { type: 'permission_error', code: 'forbidden', message: 'management keys cannot call this endpoint' }, request_id: 'fake' });
+      if (!/^Bearer apikey-atlas-test/.test(auth)) return send(res, 401, { error: { type: 'authentication_error', code: 'invalid_api_key', message: 'invalid api key' }, request_id: 'fake' });
+      // state.atlasVerifyDelayMs — 키 확인을 늦게 답한다(그 사이 토글을 누르면 기다렸다 바뀌나 — e2e 3-20)
+      const ans = () => send(res, 200, { object: 'list', total: 0, page_num: 1, page_size: 1, items: [], not_found: [], request_id: 'fake' });
+      if (state.atlasVerifyDelayMs > 0) { setTimeout(ans, state.atlasVerifyDelayMs); return; }
+      return ans();
+    }
+    if (!/^Bearer apikey-atlas-test/.test(auth)) return send(res, 401, { code: 401, msg: 'unauthorized' });
+    if (req.method === 'POST' && u.pathname === '/api/v1/model/generateVideo') {
+      let p = null; try { p = JSON.parse(body); } catch { return send(res, 400, { code: 400, msg: 'body is not json' }); }
+      (state.atlasSeen ||= []).push(p);
+      if (state.atlas402 > 0) { state.atlas402--; return send(res, 402, { code: 402, msg: 'insufficient balance', request_id: 'fake' }); }
+      if (state.atlas429 > 0) { state.atlas429--; return send(res, 429, { code: 429, msg: 'rate limit', request_id: 'fake' }); }
+      if (state.atlas5xx > 0) { state.atlas5xx--; return send(res, 500, { code: 500, msg: 'internal error', request_id: 'fake' }); }
+      const why = atlasInvalid(p);
+      if (why) return send(res, 400, { code: 400, msg: why, request_id: 'fake' });
+      // state.atlasBodyCode — HTTP 200 인데 몸통 code 가 플랫폼 오류(예: 1039)이고 작업 번호가 없다(한 번)
+      if (state.atlasBodyCode) { const c = state.atlasBodyCode; state.atlasBodyCode = 0; return send(res, 200, { code: c, msg: 'Input rejected by content moderation', request_id: 'fake' }); }
+      if (p.model === 'bytedance/seedance-2.5/draft-complete') {
+        const d = Object.values(state.tasks).find((t) => t.atlas && t.draftId === p.draft_id);
+        if (!d) return send(res, 400, { code: 400, msg: `draft ${p.draft_id} not found`, request_id: 'fake' });
+      }
+      // state.atlasColonIds — 문서가 허용하는 콜론 섞인 번호(앱은 '~' 로 바꿔 싣고 조회할 때 되돌린다)
+      const id = (state.atlasColonIds ? 'pred:' : '') + crypto.randomBytes(16).toString('hex');
+      const prompt = String(p.prompt || '');
+      const list = clips();
+      state.tasks[id] = { atlas: true, clip: list[(++state.n - 1) % list.length], at: Date.now(), delay: 0, p,
+        pend: state.atlasPendMs ?? 1200, run: state.atlasRunMs ?? 2000, fail: prompt.includes('ATLASFAIL'), timeout: prompt.includes('ATLASTIMEOUT'),
+        draftId: p.draft ? 'dr-' + id.slice(0, 12) : '' };
+      const pred = { id, model: p.model, status: 'created', outputs: [], urls: { get: `http://127.0.0.1:${FAKE_PORT}/api/v1/model/prediction/${id}` }, created_at: new Date().toISOString() };
+      return send(res, 200, state.atlasWrap === 'top' ? pred : { code: 200, message: '', data: { ...pred, outputs: null, error: '', error_code: 0 } });
+    }
+    const pm0 = /^\/api\/v1\/model\/prediction\/([^/]+)$/.exec(u.pathname);
+    const pm = pm0 && [pm0[0], decodeURIComponent(pm0[1])];
+    if (pm && req.method === 'GET') {
+      const t = state.tasks[pm[1]];
+      if (!t || !t.atlas) return send(res, 404, { code: 404, msg: 'prediction not found' });
+      const age = Date.now() - t.at;
+      const status = age < t.pend ? (age < t.pend / 2 ? 'created' : 'queued') : age < t.pend + t.run ? 'processing' : t.fail ? 'failed' : t.timeout ? 'timeout' : 'completed';
+      // 프롬프트 ATLASCDN → 결과를 atlascloud.ai 가 아닌 https CDN 에 둔 것처럼(이름은 .invalid — 어디에도 닿지 않는다). 앱이 그 호스트를 배워 받기를 허용하나.
+      const host = String(t.p.prompt || '').includes('ATLASCDN') ? 'https://cdn-fw-atlas.invalid' : `http://127.0.0.1:${FAKE_PORT}`;
+      const outputs = status === 'completed' ? [`${host}/v/${encodeURIComponent(pm[1])}.mp4`, ...(t.p.return_last_frame ? [`${host}/v/${encodeURIComponent(pm[1])}-last.jpg`] : [])] : [];
+      const pred = { id: pm[1], model: t.p.model, status, outputs, urls: {}, created_at: new Date(t.at).toISOString(),
+        ...(status === 'failed' ? { error: 'Input rejected by content moderation', error_code: 1039 } : status === 'timeout' ? { error: 'Task timed out', error_code: 0 } : { error: '' }),
+        ...(status === 'completed' && t.draftId ? { draft_id: t.draftId } : {}) };
+      return send(res, 200, state.atlasWrap === 'top' ? pred : { code: 200, message: '', data: pred });
+    }
+    return send(res, 404, { code: 404, msg: 'not found' });
+  }
+  if (u.pathname === '/__atlas') return send(res, 200, { seen: state.atlasSeen || [] });
   if (u.pathname.startsWith('/api/v1/')) {
     if (!/^Bearer hw-test/.test(req.headers.authorization || '')) return send(res, 401, { code: 'InvalidApiKey', message: 'Invalid API-key provided.', request_id: 'fake' });
     if (req.method === 'POST' && u.pathname === '/api/v1/services/aigc/video-generation/video-synthesis') {

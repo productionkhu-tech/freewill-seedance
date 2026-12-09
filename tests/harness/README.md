@@ -37,8 +37,11 @@
 - `lib/app.mjs` 시험 앱 켜고 끄기 · `lib/cdp.mjs` 화면에 붙기 · `lib/t.mjs` 확인과 증거 · `lib/stamp.mjs` 코드 도장 · `lib/tree.mjs` 코드 사본
 - `fakes/` 가짜 BytePlus · 게이트웨이 · 앱 띄우기 · `cases/` 시험 · `lib/fixtures.mjs` 사진 · 영상 만들기(ffmpeg)
 - 새 시험: `cases/이름.mjs` 를 쓰고 `lib/select.mjs` 의 CASES · RULES 에 적는다
+- `atlas/`(개인판 Atlas Cloud 길, 26.12.9~) — `schemas.json` 모델 페이지의 원본 Input 스키마 · `payload-check.ts` 앱이 만드는 요청을 스키마에 대 봄(앱 안 띄움) · `e2e.mjs` 개인판 앱(`fakes/app-personal.cjs`, 슬롯 9)을 가짜 Atlas 에 붙여 끝까지. verify 가 늘 돌린다(`atlas` · `atlas-e2e`). 가짜 Atlas 는 `fakes/byteplus.mjs` 안 — 스키마를 어기면 400.
 
 ## 알아낸 것
+
+- 시험용 `npx.cmd` 에 **한글 경로를 적지 말 것** — cmd 가 .cmd 를 OEM 코드 페이지로 읽어 경로가 깨지고 서버가 안 뜬다(12/9). 환경변수(`%REPO%`)로 넘긴다.
 
 - `Promise was collected`: 화면이 새로 고쳐진 게 아니다(그건 `Inspected target navigated`). 기다리던 약속을 아무도 안 붙들면 메모리 정리 때 끊긴다(11/25 실험). `lib/cdp.mjs` 가 붙들어 둔다. 처음 겪은 병렬 실행에서 **왜** 붙든 것이 없어졌는지는 아직 모른다 — 다시 나면 무엇을 기다렸는지 적힌다.
 - 앱이 안 뜨던 것: Node 의 `npx.cmd` 가 가끔 실패한다(네 번 중 두 번). 시험에서는 npx 를 거치지 않는다(10번 중 10번 뜸).

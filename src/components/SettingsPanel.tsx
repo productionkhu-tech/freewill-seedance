@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore } from 'react';
-import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX } from '../store';
+import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration } from '../store';
 import { fileBaseName } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { Settings, Image as ImageIcon, Video, Music, Trash2, Plus, Upload, ChevronDown, GripVertical, RefreshCw, Layers, FolderOpen, PanelLeft, PanelRight, ShieldCheck, ShieldAlert, ShieldOff } from 'lucide-react';
@@ -297,6 +297,8 @@ export function SettingsPanel() {
   const [elementOpen, setElementOpen] = useState(false);
   // HappyWan(알리바바) 팀 키가 있나(아래 selectableModels) — 훅이라 아래 '프로젝트 없으면 null' 보다 앞에 둔다.
   const happywanOn = useAppStore(s => s.happywanOn);
+  // 개인판 보내는 길(26.12.9~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 modelOnRoute 가 스토어에서 읽는다).
+  const personalRoute = useAppStore(s => s.personalRoute);
   // 태스크 찾기(Ctrl+F)가 카드로 갈 때 — 라이브러리에 가려 도착한 카드가 안 보이면 안 된다.
   useEffect(() => {
     const close = () => setElementOpen(false);
@@ -354,6 +356,16 @@ export function SettingsPanel() {
   // HappyWan(알리바바, 26.12.08~) — 시댄스와 같은 화면을 쓰되 BytePlus 것(에셋 방패 · 'URL / Asset ID' · 편집/연장 뜻 안내 ·
   // '마지막 프레임이면 소리 끔')만 감춘다. 모드는 reference_task_type 으로 못 박아 보내 프롬프트 말투에 기대지 않는다.
   const isHw = modelProvider(settings.model) === 'alibaba';
+  // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
+  const offBp = isHw || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
+  const modelMeta = MODELS.find(m => m.id === settings.model);
+  // 초기화 — 모드 · 비율 · 해상도 · 길이를 따로 적은 모델(MAGI-2)은 그 모델 기본값으로(일반 기본값 16:9 · 720p 가 그 모델 목록 밖일 수 있다)
+  const magiLike = (model: string) => {
+    const m = MODELS.find(x => x.id === model);
+    if (!m?.modes && !m?.ratios && !m?.noAutoDuration) return {};
+    return { mode: (m.modes?.[0] ?? 'text_to_video') as GenerationMode, resolution: m.defaults?.resolution ?? m.res?.[0] ?? '1080p', ratio: m.defaults?.ratio ?? m.ratios?.[0] ?? '16:9',
+      duration: m.defaults?.duration ?? 5, generate_audio: true, return_last_frame: false };
+  };
   // The task as this model actually understands it. Never read settings.omniTask raw in
   // the render path — a project can hold a task belonging to the other Omni model.
   const omniTask = resolveOmniTask(settings.model, settings.omniTask);
@@ -461,8 +473,9 @@ export function SettingsPanel() {
   // knock every saved 2.5 project down to 2.0 on restart. The placeholder below covers the
   // gap instead; the send gate (client + server) is what actually enforces this.
   // HappyWan(알리바바)은 코드를 고르기 전에도 팀 키가 있어야 보인다 — isModelAllowed 가 그 확인을 하지만 코드가 없으면 위 까닭으로 건너뛰므로 따로.
-  const selectableModels = PICKABLE_MODELS.filter(m =>
-    (m.provider !== 'alibaba' || happywanOn) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
+  // 보내는 길(26.12.9~): Atlas 길이면 Atlas 에 있는 모델만(옴니 ✗ · MAGI-2 ✓), 원천 길이면 MAGI-2 ✗. HappyWan 키는 원천 길에서만 본다.
+  const selectableModels = PICKABLE_MODELS.filter(m => modelOnRoute(m.id)
+    && (personalRoute === 'atlas' || m.provider !== 'alibaba' || happywanOn) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
   // Shown when the stored model isn't in the list above, so the control reads as "not
   // available to you" instead of silently displaying the first option as if it were picked.
   // Formats this model offers, and which one is in effect right now.
@@ -470,6 +483,7 @@ export function SettingsPanel() {
   const currentOutputFormat = resolveOutputFormat(settings.model, settings.output_format);
   const modelPlaceholder = selectableModels.some(m => m.id === settings.model)
     ? undefined
+    : !modelOnRoute(settings.model) ? `${modelLabel} (${routeBlockReason(settings.model)})`
     : modelProvider(settings.model) === 'alibaba' && !happywanOn ? `${modelLabel} (${PERSONAL ? '키 없음' : '팀 키 없음'})` : `${modelLabel} (권한 없음)`;
   // Single store write on slider release (no-op if nothing is in flight).
   // Omni 길이 — 범위는 모델에서(1.2: 3~15s, 연장은 붙일 길이 3~10s). 보이는 값 = 보내는 값(send-request 도 같은 범위로 자른다).
@@ -926,7 +940,7 @@ export function SettingsPanel() {
         <div className="bg-white dark:bg-[#1c1c1e] p-4 rounded-[12px] shadow-[0_3px_15px_rgba(0,0,0,0.03)] space-y-4">
           <div className="flex items-center justify-between border-b border-gray-100 pb-2">
             <h3 className="text-[14px] font-semibold text-[#1d1d1f] dark:text-gray-900 tracking-tight">Generation Settings</h3>
-            <button onClick={() => { updateProjectSettings(project.id, { ...defaultSettings, model: settings.model }); assets.forEach(a => removeAsset(project.id, a.id)); window.dispatchEvent(new CustomEvent('seedance:reset', { detail: { projectId: project.id } })); }} className="text-[11px] text-gray-400 hover:text-red-500 px-2 py-1 rounded-md hover:bg-red-50 active:scale-95 transition-all">
+            <button onClick={() => { updateProjectSettings(project.id, { ...defaultSettings, model: settings.model, ...magiLike(settings.model) }); assets.forEach(a => removeAsset(project.id, a.id)); window.dispatchEvent(new CustomEvent('seedance:reset', { detail: { projectId: project.id } })); }} className="text-[11px] text-gray-400 hover:text-red-500 px-2 py-1 rounded-md hover:bg-red-50 active:scale-95 transition-all">
               초기화
             </button>
           </div>
@@ -960,6 +974,17 @@ export function SettingsPanel() {
                   const dClamped = Math.max(dLo, Math.min(dHi, settings.duration));
                   if (dClamped !== settings.duration) patch.duration = dClamped;
                 }
+                // 모드 · 비율 · 자동 길이가 따로 적힌 모델(MAGI-2, 26.12.9~) — 없는 모드면 글→영상으로(레퍼런스는 아래 '회사가 바뀜' 이 비운다),
+                // 목록 밖 비율은 그 모델 기본으로, 자동 길이(-1)는 기본 길이로. 안 적은 모델은 지나간다.
+                {
+                  const nm = MODELS.find(m => m.id === val);
+                  if (nm?.modes && !nm.modes.includes(settings.mode)) { patch.mode = 'text_to_video'; patch.return_last_frame = false; }
+                  // 소리가 늘 들어가고 마지막 프레임이 없는 모델 — 남은 '소리 끔 · 마지막 프레임' 이 카드 태그에 거짓으로 찍히지 않게
+                  if (nm?.audioAlways && !settings.generate_audio) patch.generate_audio = true;
+                  if (nm?.noLastFrame && settings.return_last_frame) patch.return_last_frame = false;
+                  if (nm?.ratios && !nm.ratios.includes(settings.ratio)) patch.ratio = nm.defaults?.ratio ?? nm.ratios[0];
+                  if (nm?.noAutoDuration && settings.duration === -1) patch.duration = nm.defaults?.duration ?? 5;
+                }
                 // Omni only accepts 16:9/9:16 and has no Auto — the range itself was clamped just above (1.2: 3–15s).
                 if (modelProvider(val) === 'gemini') {
                   if (settings.ratio !== '16:9' && settings.ratio !== '9:16') patch.ratio = '16:9';
@@ -978,7 +1003,7 @@ export function SettingsPanel() {
                 // holds a source clip, and landing on the preview's Text to Video would leave
                 // that clip attached to a task that accepts no assets at all — invisible in
                 // the panel (availableTypes is empty) but still in the project.
-                if (modelProvider(val) !== modelProvider(settings.model) || patch.omniTask) {
+                if (modelProvider(val) !== modelProvider(settings.model) || patch.omniTask || patch.mode) {
                   assets.forEach(a => removeAsset(project.id, a.id));
                   setAssetIdType('image_url');
                 }
@@ -1015,7 +1040,9 @@ export function SettingsPanel() {
               distinction it would read as "your access was revoked". */}
           {!modelAllowed && (
             <p className="text-[11px] text-amber-600 leading-snug -mt-1">
-              {modelProvider(settings.model) === 'alibaba' && !happywanOn
+              {!modelOnRoute(settings.model)
+                ? (personalRoute === 'atlas' ? `${modelLabel} 은(는) Atlas Cloud 에 없어요 — 설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꾸면 쓸 수 있어요.` : `${modelLabel} 은(는) Atlas Cloud 로만 보낼 수 있어요 — 설정 › 내 키 에서 보내는 길을 'Atlas Cloud' 로 바꿔 주세요.`)
+                : modelProvider(settings.model) === 'alibaba' && !happywanOn
                 ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 알리바바 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
                 : !billingProjectKey
                 ? `프로젝트 코드를 고르면 ${modelLabel} 사용 가능 여부가 확인됩니다.`
@@ -1027,7 +1054,7 @@ export function SettingsPanel() {
             <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">{isOmni ? 'Video task' : 'Generation Mode'}</label>
             {isOmni
               ? <CustomSelect value={resolveOmniTask(settings.model, settings.omniTask)} onChange={handleOmniTaskChange} options={omniTaskOptions(settings.model)} />
-              : <CustomSelect value={settings.mode} onChange={(val) => handleModeChange(val as GenerationMode)} options={MODES} />}
+              : <CustomSelect value={settings.mode} onChange={(val) => handleModeChange(val as GenerationMode)} options={MODES.filter(m => modelModes(settings.model).includes(m.id))} />}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -1054,7 +1081,7 @@ export function SettingsPanel() {
               <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">Ratio</label>
               {omniRatioFromSource || ratioLockedToSource
                 ? <div title={ratioLockHint} className="text-[12px] text-gray-400 py-1.5 px-1 cursor-help">{ratioLockLabel}</div>
-                : <CustomSelect value={settings.ratio} onChange={(val) => updateProjectSettings(project.id, { ratio: val })} options={isOmni ? OMNI_RATIOS : RATIOS.map(r => ({ id: r, name: r }))} />}
+                : <CustomSelect value={settings.ratio} onChange={(val) => updateProjectSettings(project.id, { ratio: val })} options={isOmni ? OMNI_RATIOS : (modelMeta?.ratios ? modelRatios(settings.model) : RATIOS).map(r => ({ id: r, name: r }))} />}
             </div>
           </div>
 
@@ -1110,11 +1137,11 @@ export function SettingsPanel() {
             <div className="flex justify-between items-center">
               <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">Duration (s)</label>
               <div className="flex items-center gap-2">
-                {/* duration -1 = API 지능형 길이 선택 (모델이 4~15초 중 자동 결정) */}
-                <button
+                {/* duration -1 = API 지능형 길이 선택 (모델이 4~15초 중 자동 결정) — 자동이 없는 모델(MAGI-2)은 버튼을 숨긴다 */}
+                {modelHasAutoDuration(settings.model) && <button
                   onClick={() => updateProjectSettings(project.id, { duration: settings.duration === -1 ? 5 : -1 })}
                   className={`text-[11px] px-2 py-0.5 rounded-full border transition-colors ${settings.duration === -1 ? 'bg-[#0071e3] text-white border-[#0071e3]' : 'bg-white dark:bg-[#1c1c1e] text-gray-400 border-gray-300 hover:border-gray-400 hover:text-gray-600'}`}
-                >Auto</button>
+                >Auto</button>}
                 <span className="text-[12px] text-gray-500">{settings.duration === -1 ? '모델 자동' : `${draftDuration ?? settings.duration}s`}</span>
               </div>
             </div>
@@ -1143,6 +1170,9 @@ export function SettingsPanel() {
             </div>
           ) : (
           <div className="space-y-3 pt-2">
+            {modelMeta?.audioAlways ? (
+              <p className="text-[12px] text-gray-500 leading-snug" data-audio-always>소리는 늘 함께 만들어져요 · {(modelMeta.res || ['1080p']).join(' · ')} 고정</p>
+            ) : (
             <div>
               {/* HappyWan 은 마지막 프레임을 받아도 소리를 끄지 않는다(문서 — 두 칸이 따로다). 시댄스만 묶는다. */}
               <label className={`flex items-center gap-2 ${settings.return_last_frame && !isHw ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}>
@@ -1151,8 +1181,9 @@ export function SettingsPanel() {
               </label>
               {settings.return_last_frame && !isHw && <p className="text-[11px] text-amber-600 mt-1 ml-6">라스트프레임 사용 시 비활성</p>}
             </div>
+            )}
             <AnimatePresence initial={false}>
-            {RETURN_LAST_FRAME_MODES.includes(settings.mode) && (
+            {RETURN_LAST_FRAME_MODES.includes(settings.mode) && !modelMeta?.noLastFrame && (
               <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.15 }} className="overflow-hidden">
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input type="checkbox" checked={settings.return_last_frame} onChange={(e) => {
@@ -1417,7 +1448,7 @@ export function SettingsPanel() {
           </AnimatePresence>
 
           <AnimatePresence initial={false}>
-          {!isOmni && !isHw && settings.mode !== 'text_to_video' && (
+          {!isOmni && !offBp && settings.mode !== 'text_to_video' && (
             <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.15 }} className="overflow-hidden">
             <div className="space-y-3 pt-2 border-t border-gray-100 mt-4">
               <label className="flex items-center gap-2 cursor-pointer">

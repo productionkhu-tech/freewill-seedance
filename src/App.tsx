@@ -103,7 +103,11 @@ export default function App() {
   // 개인판(26.12.801~): HappyWan 은 '내 키' 에 본인 키를 넣었을 때 보인다 — 키 창에서 저장 · 지우기를 하면 상태가 바로 바뀐다.
   const personalKeys = usePersonalKeyStatus();
   useEffect(() => {
-    if (PERSONAL && personalKeys && !personalKeys.pending) useAppStore.getState().setHappywanOn(!!personalKeys.happywan?.set);
+    if (PERSONAL && personalKeys && !personalKeys.pending) {
+      useAppStore.getState().setHappywanOn(!!personalKeys.happywan?.set);
+      // 보내는 길 · Atlas 키(26.12.9~) — 서버 '내 키' 파일이 원본이다. 옛 서버(키 없음)는 원천 길.
+      useAppStore.getState().setPersonalRoute(personalKeys.route === 'atlas' ? 'atlas' : 'direct', !!personalKeys.atlas?.set);
+    }
   }, [personalKeys]);
   useEffect(() => {
     if (!_hasHydrated || PERSONAL) return;   // 개인판엔 팀이 없다

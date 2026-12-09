@@ -7,6 +7,7 @@ import { showNotification, setCachedBlob, getCachedBlob, downloadViaProxy, build
 import type { MediaShape } from './lib/utils';
 import { MODEL_GRANTS, FOUR_K_GRANTS, resolveModelId , brandOf } from './lib/model-access';
 import { PERSONAL, PERSONAL_BILLING, BACKUP_FOLDER } from './lib/edition';
+import { atlasHasModel, isAtlasTaskId, ATLAS_DRAFT_DAYS } from './lib/atlas';
 import { createBackupClock } from './lib/backup-clock';
 import { buildSettingsPayload, type SettingsPayload } from './lib/settings-box';
 import { pointAt, openAt, focusSlot, swapSides, closeSlot, afterRemoval, sanitizeSplit, repairSplit, splitValid, visibleProjectIds, type SplitLayout, type PaneSide, type PaneSlot, type PaneState } from './lib/split';
@@ -1308,6 +1309,10 @@ interface AppState {
   // 키가 빠진 뒤 옛 값이 남아 모델이 보이면 안 된다. 모르는 동안(false)은 숨긴다 — 서버도 키가 없으면 생성 전에 거절한다(409).
   happywanOn: boolean;
   setHappywanOn: (v: boolean) => void;
+  // Transient(개인판 26.12.9~): 보내는 길 · Atlas 키가 있나 — 서버 '내 키' 상태(/api/personal/status)를 App.tsx 가 올린다. 저장하지 않는다(서버가 원본).
+  personalRoute: 'direct' | 'atlas';
+  atlasOn: boolean;
+  setPersonalRoute: (route: 'direct' | 'atlas', atlasOn: boolean) => void;
   setBillingProjects: (list: BillingProject[]) => void;
   setTrackerReachable: (v: boolean) => void;
   // Transient (NOT persisted): # of images from elements currently @mentioned in
@@ -1629,10 +1634,44 @@ const HAPPYWAN = {
   autoDurationOnly: ['edit_video'] as GenerationMode[],
   refTaskTypes: { multimodal_reference: 'reference', edit_video: 'edit', extend_video: 'extend' } as Partial<Record<GenerationMode, string>>,
   defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
+  // 개인판 Atlas 길(26.12.9~): Atlas 의 video-edit · video-extend 는 영상을 video 칸 하나로만 받는다(스키마 2026-12-09).
+  atlasCaps: { editVidMax: 1, extendVidMax: 1 },
+};
+
+// ── MAGI-2 (Sand AI · 26.12.9~) — 개인판 Atlas Cloud 길로만(원천 API 연결 없음) ─────────────────────────────────────
+// Atlas 모델 페이지의 OpenAPI 스키마(2026-12-09, tests/harness/atlas/schemas.json) + Sand AI 공식 가이드(sand.ai/resource/magi-2-prompt-guide):
+//   모드: 글→영상(sand-ai/magi-2/text-to-video) · 첫(+끝) 프레임(image-to-video: image 필수 · last_image 선택) ·
+//         레퍼런스(reference-to-video: 이미지 10 · 영상 5 · 오디오 5, 영상 · 오디오는 각 2~30초 · 종류마다 합계 30초, 영상 · 오디오는 공개 URL).
+//         편집 · 연장은 없다. 프레임과 레퍼런스는 한 요청에 못 섞는다. 레퍼런스 모드는 하나 이상 넣어야 한다.
+//   길이 5~30초 정수(스키마 min 5 — 소개 글의 '4초' 는 스키마와 달라 5 로) · 자동(-1) 없음. 1080p 고정(25fps · H.264 mp4) — resolution 칸이 없다.
+//   비율 16:9(기본) · 9:16 · 21:9 · 4:3 · 3:4 · 1:1 — adaptive 없음. 첫 프레임 모드는 그 사진 비율(aspect_ratio 칸이 없다).
+//   소리는 늘 들어간다(generate_audio 칸이 없다) · return_last_frame · watermark · output_format 칸도 없다. 프롬프트는 늘 필요(최대 15,000자).
+//   프롬프트에서 레퍼런스는 @Image1 · @Video1 · @Audio1(올린 순서) — 앱의 [Image N] 을 보낼 때 바꾼다(atlasPromptText).
+//   Sand AI 이미지 한도: 각 변 16~10,000px · 1,600만 화소 이하 · 긴 변/짧은 변 100 이하 · 30MB 미만.
+//   값: 초당 $0.08(소리 · 레퍼런스 따로 없음) · 실패는 청구 안 함(Atlas /docs/billing/refunds).
+const MAGI2 = {
+  provider: 'sandai' as const, atlasOnly: true,
+  modes: ['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference'] as GenerationMode[],
+  ratios: ['16:9', '9:16', '21:9', '4:3', '3:4', '1:1'],
+  res: ['1080p'], dur: [5, 30] as [number, number], noAutoDuration: true,
+  imgMax: 10, vidMax: 5, audMax: 5, refVideoSec: 30, refAudioSec: 30, audioOnly: true,
+  mediaShape: { image: { minPx: 16, maxPx: 10000, maxRatio: 100 }, video: { minPx: 300, maxPx: 6000, maxRatio: 2.5 } } as MediaShape,
+  audioAlways: true, noLastFrame: true,
+  adaptiveOnly: ['image_to_video_first', 'image_to_video_first_last'] as GenerationMode[],
+  defaults: { resolution: '1080p', ratio: '16:9', duration: 5 },
 };
 
 export const MODELS: {
-  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba';
+  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba' | 'sandai';
+  // ── 개인판 Atlas Cloud 길(26.12.9~, src/lib/atlas.ts) ── 없으면 예전 그대로다(시댄스 · HappyWan · 옴니 모두 안 적는다).
+  //   atlasOnly    Atlas 로만 보낼 수 있다(원천 API 연결이 없다 — MAGI-2). 원천 모드 · 회사판에서는 목록에 안 보인다.
+  //   modes        고를 수 있는 모드. 없으면 GENERATION_MODES 6개 전부.
+  //   ratios       고를 수 있는 비율. 없으면 SEEDANCE_RATIOS(adaptive 포함).
+  //   audioAlways  소리가 늘 들어간다(끄는 칸이 API 에 없다) · noLastFrame 마지막 프레임 반환 없음 · noAutoDuration 길이 자동(-1) 없음.
+  //   atlasCaps    Atlas 길에서만 다른 한도(HappyWan 편집 · 연장 영상 1개 — Atlas 는 video 칸 하나).
+  atlasOnly?: boolean; modes?: GenerationMode[]; ratios?: string[];
+  audioAlways?: boolean; noLastFrame?: boolean; noAutoDuration?: boolean;
+  atlasCaps?: { editVidMax?: number; extendVidMax?: number };
   res?: string[]; dur?: [number, number]; imgMax?: number; vidMax?: number; audMax?: number;
   refVideoSec?: number; refAudioSec?: number; refVideoMaxPx?: number;
   // 레퍼런스 파일 모양(변 · 비율)이 BytePlus 와 다른 모델만(26.12.08~ HappyWan). 없으면 utils API_LIMITS.
@@ -1679,6 +1718,11 @@ export const MODELS: {
 }[] = [
   // 이 순서가 패널 목록 순서다 — HappyWan 이 맨 위, 그 아래 2.5(사용자 2026-12-08 "해피 완은 시댄스 2.5 위로 · 디폴트는 시댄스").
   // 새 프로젝트 기본값은 defaultSettings.model 이 따로 정하고, 목록 첫 줄을 고르는 곳은 없다 — 순서를 바꿔도 기본값은 그대로다.
+  // ── MAGI-2 (Sand AI, 26.12.9~) — 위 MAGI2 주석. 개인판에서 보내는 길을 Atlas Cloud 로 골랐을 때만 보인다(atlasOnly). ──
+  { id: 'magi-2', name: 'MAGI-2', ...MAGI2,
+    notes: ['Sand AI 모델 — 개인판 Atlas Cloud 길에서만. 1080p 고정 · 길이 5~30초(자동 없음) · 소리는 늘 들어간다.',
+      '프롬프트에서 레퍼런스는 [Image 1] 처럼 쓰면 보낼 때 @Image1 로 바뀐다. 각 레퍼런스가 무엇(얼굴 · 옷 · 장소 · 카메라 · 소리)을 맡는지 적는다.',
+      '첫(+끝) 프레임 · 레퍼런스(이미지 10 · 영상 5 · 오디오 5, 영상 · 오디오는 합계 30초) — 둘은 한 요청에 못 섞는다. 편집 · 연장은 없다.'] },
   // ── HappyWan (알리바바, 26.12.08~) — 위 HAPPYWAN 주석. prime 은 빠른 판(기능 같음 · 생성 값이 약 1.4배 · 동시 한도가 하루 단위로 늘어남). ──
   { id: 'happywan', name: 'HappyWan', ...HAPPYWAN,
     notes: ['알리바바 모델 — 팀에 HappyWan 키가 있을 때만 보인다. 길이 2~45초(또는 -1 자동), 480p · 720p · 1080p.',
@@ -1812,7 +1856,8 @@ export const MODELS: {
       '360p 는 1분 안팎, 1080p 는 2분 안팎, 4K 는 20분 넘게 걸리기도 한다.'] },
 ];
 // 고를 수 있는 모델 — 패널 목록 · 에이전트 설명서 · 권한 목록. retired 는 옛 카드를 읽으려고만 표에 남아 있다.
-export const PICKABLE_MODELS = MODELS.filter(m => !m.retired);
+// Atlas 전용(MAGI-2)은 개인판에만 — 회사판 목록 · 에이전트 설명서 · 권한 목록에는 아예 없다(회사판은 Atlas 길이 없다).
+export const PICKABLE_MODELS = MODELS.filter(m => !m.retired && (!m.atlasOnly || PERSONAL));
 
 // Capability lookups. Each returns the model's override when present, otherwise the
 // exact rule that was in force before per-model overrides existed.
@@ -1940,10 +1985,16 @@ export function modelAllowsAudioOnly(model: string): boolean {
 export function modeRefCaps(model: string, mode: GenerationMode): { image: number; video: number; audio: number } {
   switch (mode) {
     case 'multimodal_reference': return { image: modelImageMax(model), video: modelVideoMax(model), audio: modelAudioMax(model) };
-    case 'edit_video': return { image: modelImageMax(model), video: MODELS.find(m => m.id === model)?.editVidMax ?? 1, audio: modelAudioMax(model) };
+    case 'edit_video': {
+      const m = MODELS.find(x => x.id === model);
+      // Atlas 길이면 그 길의 한도가 먼저다(HappyWan 편집 영상 1개 — atlasCaps). 원천 길은 예전 그대로.
+      const atlasV = sendRoute() === 'atlas' ? m?.atlasCaps?.editVidMax : undefined;
+      return { image: modelImageMax(model), video: atlasV ?? m?.editVidMax ?? 1, audio: modelAudioMax(model) };
+    }
     case 'extend_video': {
       const m = MODELS.find(x => x.id === model);
-      return { image: m?.extendImgMax ?? 0, video: m?.extendVidMax ?? 3, audio: m?.extendAudMax ?? 0 };
+      const atlasV = sendRoute() === 'atlas' ? m?.atlasCaps?.extendVidMax : undefined;
+      return { image: m?.extendImgMax ?? 0, video: atlasV ?? m?.extendVidMax ?? 3, audio: m?.extendAudMax ?? 0 };
     }
     case 'image_to_video_first': return { image: 1, video: 0, audio: 0 };
     case 'image_to_video_first_last': return { image: 2, video: 0, audio: 0 };
@@ -1989,12 +2040,14 @@ export function draftEffective(model: string, draft?: boolean): boolean {
 // 초안 id 가 언제 만료되는가. startTime 은 생성 API 가 id 를 돌려준 순간이라 created_at 과
 // 1초 안팎으로 같다. startTime 이 없으면 timestamp(전송 직전)를 쓴다 — 그쪽이 더 이르므로
 // 만료를 실제보다 늦게 말하는 일은 없다.
-export function draftExpiresAt(m: { startTime?: number; timestamp?: number }): number {
+export function draftExpiresAt(m: { startTime?: number; timestamp?: number; taskId?: string }): number {
   const created = m.startTime || m.timestamp || 0;
-  return created + draftValidDays(created) * DAY_MS;
+  return created + draftDaysOf(m) * DAY_MS;
 }
 // 그 초안이 며칠짜리인가 — 안내 문구용(7 또는 14).
-export function draftDaysOf(m: { startTime?: number; timestamp?: number }): number {
+// Atlas 로 만든 초안(작업 번호 atlas-…, 26.12.9~)은 Atlas 문서대로 7일 — draft-complete "within seven days".
+export function draftDaysOf(m: { startTime?: number; timestamp?: number; taskId?: string }): number {
+  if (isAtlasTaskId(m.taskId)) return ATLAS_DRAFT_DAYS;
   return draftValidDays(m.startTime || m.timestamp || 0);
 }
 
@@ -2217,9 +2270,24 @@ function applyModeConstraints<T extends { ratio: string; duration: number }>(
   model: string, mode: GenerationMode, settings: T,
 ): T {
   const out = { ...settings };
+  const m = MODELS.find(x => x.id === model);
   if (ratioLockedFor(model, mode)) out.ratio = 'adaptive';
+  // 비율 목록을 따로 적은 모델(MAGI-2 — adaptive 없음)은 목록 밖 값을 기본 비율로. 안 적은 모델은 예전 그대로.
+  else if (m?.ratios && !m.ratios.includes(out.ratio)) out.ratio = m.defaults?.ratio ?? m.ratios[0];
   if (durationLockedFor(model, mode)) out.duration = -1;
+  // 자동 길이가 없는 모델(MAGI-2)은 -1 을 기본 길이로.
+  else if (m?.noAutoDuration && out.duration === -1) out.duration = m.defaults?.duration ?? m.dur?.[0] ?? 5;
   return out;
+}
+// 고를 수 있는 모드 · 비율 · 자동 길이(26.12.9~ MAGI-2). 안 적은 모델은 예전 그대로(6모드 · SEEDANCE_RATIOS · 자동 있음).
+export function modelModes(model: string): GenerationMode[] {
+  return MODELS.find(m => m.id === model)?.modes ?? GENERATION_MODES.map(x => x.id);
+}
+export function modelRatios(model: string): string[] {
+  return MODELS.find(m => m.id === model)?.ratios ?? SEEDANCE_RATIOS;
+}
+export function modelHasAutoDuration(model: string): boolean {
+  return !MODELS.find(m => m.id === model)?.noAutoDuration;
 }
 export function applyTaskConstraints<T extends { ratio: string; duration: number; resolution?: string; draft?: boolean }>(
   model: string, mode: GenerationMode, settings: T,
@@ -2268,13 +2336,33 @@ export function settingsDefaultsFor(model: string, mode: GenerationMode): { reso
 // Which backend a model routes to. Gemini Omni → Interactions API (server
 // /api/gemini/*, key NANOBANANA_STUDIO_KEY); everything else → BytePlus. This is
 // the single switch the send path / settings UI branch on. Default byteplus.
-export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' {
+export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' | 'sandai' {
   return MODELS.find(m => m.id === model)?.provider || 'byteplus';
 }
 // 작업 조회 · 취소 주소 — 카드의 모델로 고른다(26.12.08~ HappyWan). 서버가 알리바바 응답을 BytePlus 모양으로 바꿔 주므로
 // 폴링 · 취소 코드는 같다. 모르는 모델 · 옛 카드는 BytePlus 그대로.
-export function taskApiBase(model?: string): string {
+// Atlas 로 보낸 카드(작업 번호 'atlas-…', 26.12.9~)는 모델과 상관없이 Atlas 길 — 그 뒤 보내는 길을 원천으로 바꿔도 그 카드는 Atlas 에 묻는다.
+export function taskApiBase(model?: string, taskId?: string): string {
+  if (isAtlasTaskId(taskId)) return '/api/atlas/tasks';
   return modelProvider(model || '') === 'alibaba' ? '/api/happywan/tasks' : '/api/byteplus/tasks';
+}
+
+// ── 개인판 보내는 길(26.12.9~) — 원천 API(BytePlus · 알리바바 · Google 직통) / Atlas Cloud ──────────────────────
+// 정하는 곳은 서버 하나다('내 키' 파일에 키와 같이 암호화 저장 — /api/personal/status 의 route). App.tsx 가 그 값을 personalRoute 에 올린다.
+// 새로 보낼 때만 이 값을 본다 — 이미 만든 카드는 작업 번호로 길을 안다(taskApiBase). 회사판은 늘 direct.
+export type SendRoute = 'direct' | 'atlas';
+export function sendRoute(): SendRoute {
+  return PERSONAL && (useAppStore.getState() as any).personalRoute === 'atlas' ? 'atlas' : 'direct';
+}
+/** 이 모델을 지금 길로 보낼 수 있나(키는 따로 본다) — Atlas 길이면 Atlas 에 있는 모델만(옴니 ✗), 원천 길이면 Atlas 전용(MAGI-2)은 빼고. */
+export function modelOnRoute(model: string): boolean {
+  if (sendRoute() === 'atlas') return atlasHasModel(model);
+  return !MODELS.find(m => m.id === model)?.atlasOnly;
+}
+/** 목록에 안 보이는 까닭(짧게) — 패널 자리 글 · 보내기 경고가 같이 쓴다. 보이면 ''. */
+export function routeBlockReason(model: string): string {
+  if (modelOnRoute(model)) return '';
+  return sendRoute() === 'atlas' ? 'Atlas 에 없음' : 'Atlas Cloud 전용';
 }
 
 // ── Resolution: three layers, deliberately separate ─────────────────────────
@@ -2456,7 +2544,10 @@ export function isModelAllowed(model: string, state: {
 }): boolean {
   // HappyWan 은 팀에 키가 있을 때만(26.12.08~). 여기 한 곳에서 막으면 패널 목록 · 보내기 · 보내기 직전 확인 · 에이전트 허용 목록이 다 따라온다.
   // (useAppStore 는 아래에서 만들어지지만 이 함수는 앱이 뜬 뒤에만 불린다.)
-  if (modelProvider(model) === 'alibaba' && !(useAppStore.getState() as any).happywanOn) return false;
+  // 개인판 보내는 길(26.12.9~): 그 길로 못 보내는 모델은 막는다(Atlas 길의 옴니 · 원천 길의 MAGI-2). 회사판은 늘 원천 길이라 MAGI-2 만 걸린다.
+  if (!modelOnRoute(model)) return false;
+  // HappyWan 키는 원천 길에서만 본다 — Atlas 길은 Atlas 키 하나로 보낸다(키가 없으면 보내기 · 서버가 이유를 말한다).
+  if (sendRoute() === 'direct' && modelProvider(model) === 'alibaba' && !(useAppStore.getState() as any).happywanOn) return false;
   const grant = MODEL_GRANTS[model];
   if (!grant) return true;
   return findBillingProject(state.billingProjects, state.billingProjectKey)?.[grant] === true;
@@ -2510,6 +2601,9 @@ export const useAppStore = create<AppState>()(
       setTrackerReachable: (v) => { if (get().trackerReachable !== v) set({ trackerReachable: v }); },
       happywanOn: false,
       setHappywanOn: (v) => { if (get().happywanOn !== v) set({ happywanOn: v }); },
+      personalRoute: 'direct',
+      atlasOn: false,
+      setPersonalRoute: (route, atlasOn) => { if (get().personalRoute !== route || get().atlasOn !== atlasOn) set({ personalRoute: route, atlasOn }); },
       mentionedElementImages: 0,
       setMentionedElementImages: (n) => set({ mentionedElementImages: n }),
       // ─── 작업창 나누기 (26.10.2001~) — 규칙은 src/lib/split.ts ───
@@ -3100,7 +3194,7 @@ export const useAppStore = create<AppState>()(
 
         try {
           console.log(`[Poll] Checking ${taskId}...`);
-          const res = await fetch(`${taskApiBase(message.usedSettings?.model)}/${taskId}`, { signal: ac.signal });
+          const res = await fetch(`${taskApiBase(message.usedSettings?.model, taskId)}/${taskId}`, { signal: ac.signal });
           if (!res.ok) {
             // Transient HTTP error (5xx, 502, etc.) — leave status unchanged so the next
             // interval retries. Only AbortError + JSON parse fall through to the catch.
@@ -3232,16 +3326,18 @@ export const useAppStore = create<AppState>()(
       cancelTask: async (projectId, messageId, taskId) => {
         try {
           const card = get().projects.find(p => p.id === projectId)?.messages.find(m => m.id === messageId);
-          const res = await fetch(`${taskApiBase(card?.usedSettings?.model)}/${taskId}`, { method: 'DELETE' });
+          const res = await fetch(`${taskApiBase(card?.usedSettings?.model, taskId)}/${taskId}`, { method: 'DELETE' });
           if (!res.ok) {
-            let code = '';
-            try { code = (await res.json())?.error?.code || ''; } catch { /* body may be empty */ }
+            let code = '', said = '';
+            try { const j = await res.json(); code = j?.error?.code || ''; said = j?.error?.message || ''; } catch { /* body may be empty */ }
             const running = res.status === 409 || code.includes('RunningTaskDeletion');
             // Leave status untouched (still running/queued) so polling continues.
             window.dispatchEvent(new CustomEvent('seedance:cancel-failed', {
               detail: {
                 taskId,
-                message: running
+                // Atlas Cloud 는 취소 API 가 없다(26.12.9~) — 서버가 그 까닭을 글로 준다.
+                message: code === 'AtlasNoCancel' && said ? said
+                  : running
                   ? '이미 생성이 시작되어 취소할 수 없습니다. 완료될 때까지 진행됩니다 (크레딧은 소모됩니다).'
                   : `취소 실패 (${res.status}). 작업은 계속 진행됩니다.`,
               },

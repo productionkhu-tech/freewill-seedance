@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, Fragment, memo, type MouseEvent as ReactMouseEvent } from 'react';
 import { markAgentMessages, setAgentInLine } from '../lib/agent-origin';
-import { useAppStore, navigateProjectHistory, consumeHistoryNav, consumeFindRequest, AssetRole, flushPersist, AssetCategory, ElementImage, clampResolution, isFourKAllowed, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, resolveOutputFormat, modelOutputFormats, refTaskTypeFor, mentionKey, videoExtFor, applyTaskConstraints, isModelAllowed, MODELS, modelProvider, resolveOmniTask, modelResolutions, modelHasFirstLastFrame, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor , downloadFilenameFor, modelSupportsDraft, draftEffective, draftExpiresAt, draftDaysOf, DRAFT_FINAL_RESOLUTION, DRAFT_FINAL_RESOLUTIONS, draftFinalLabel, allowedResolutions, billingProjectOfDraft, modelDurationRange, modelOmniTasks, settingsDefaultsFor, GenerationMode, GenerationSettings, modeRefCaps, omniTaskRefCaps, OMNI_VIDEO_MAX_MB, OUTPUT_COUNT_MAX } from '../store';
+import { useAppStore, navigateProjectHistory, consumeHistoryNav, consumeFindRequest, AssetRole, flushPersist, AssetCategory, ElementImage, clampResolution, isFourKAllowed, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, resolveOutputFormat, modelOutputFormats, refTaskTypeFor, mentionKey, videoExtFor, applyTaskConstraints, isModelAllowed, MODELS, modelProvider, resolveOmniTask, modelResolutions, modelHasFirstLastFrame, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor , downloadFilenameFor, modelSupportsDraft, draftEffective, draftExpiresAt, draftDaysOf, DRAFT_FINAL_RESOLUTION, DRAFT_FINAL_RESOLUTIONS, draftFinalLabel, allowedResolutions, billingProjectOfDraft, modelDurationRange, modelOmniTasks, settingsDefaultsFor, GenerationMode, GenerationSettings, modeRefCaps, omniTaskRefCaps, OMNI_VIDEO_MAX_MB, OUTPUT_COUNT_MAX, modelOnRoute, sendRoute } from '../store';
 import { resolveModelId , brandOf } from '../lib/model-access';
 import { agentText, agentTextList, AGENT_LIMITS, AgentInputError, kindOf } from '../lib/agent-input';
 import { downloadMetaFor, pinMessageReferences, requestFindMessage, usedCollectionOf, boundCollectionOf, defaultSettings, findBillingProject, projectBilling, billingOf, type ChatMessage, type Asset } from '../store';
@@ -15,6 +15,8 @@ import { getAssetNames, getPlainText, OMNI_TASK_LABELS, sendRequest, attachFiles
 import { agentSettings, buildAgentManual, AGENT_COMMANDS, AGENT_FEATURES } from '../lib/agent-inbox';
 import { visibleProjectIds } from '../lib/split';
 import { PERSONAL } from '../lib/edition';
+import { isAtlasTaskId, atlasDraftCompletePayload, ATLAS_MEDIA_KEEP_MS } from '../lib/atlas';
+import { refreshPersonalKeyStatus } from '../lib/personal-keys';
 import { isAssetUri, imgSrcOk, assetLabel } from '../lib/byteplus-asset';
 import { translateError, byteplusErrorText, faceBlock } from '../lib/translate-error';
 import { isLineFull, joinLine } from '../lib/busy-line';
@@ -532,7 +534,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
           <div className="absolute inset-x-0 bottom-0 px-3 pt-6 pb-2 flex items-end gap-2 bg-gradient-to-t from-black/90 via-black/55 to-transparent">
             <span className="text-[11px] text-white/90 leading-snug flex-1 text-left">
               {masterGone
-                ? (PERSONAL ? '24시간 링크가 지나 영상은 남아 있지 않아요. 첫 장면 이미지는 받아 둘 수 있어요.' : '원본 영상은 보관 기간이 지나 남아 있지 않습니다. 이 이미지는 받아두실 수 있습니다.')
+                ? (PERSONAL ? '링크 보관 기간이 지나 영상은 남아 있지 않아요. 첫 장면 이미지는 받아 둘 수 있어요.' : '원본 영상은 보관 기간이 지나 남아 있지 않습니다. 이 이미지는 받아두실 수 있습니다.')
                 : '지금 영상을 불러오지 못했습니다. 보관본은 남아 있습니다.'}
             </span>
             {masterGone ? (
@@ -1002,9 +1004,10 @@ async function capturePoster(video: HTMLVideoElement, m: { taskId?: string; used
  * 카드마다 1초씩 헛돈다. 확실히 만료된 것은 시도조차 하지 않고 안내를 띄운다.
  * 여유를 두고 20시간으로 잡는다: 경계 근처의 것은 한 번 시도해 보는 편이 낫다.
  */
-export function originMaybeAlive(m: { endTime?: number; timestamp?: number }): boolean {
+export function originMaybeAlive(m: { endTime?: number; timestamp?: number; taskId?: string }): boolean {
   const at = m.endTime || m.timestamp || 0;
-  return at > 0 && Date.now() - at < 20 * 60 * 60 * 1000;
+  // Atlas Cloud 결과(작업 번호 atlas-…, 개인판 26.12.9~)는 만든 때부터 14일 남는다(Atlas 문서 data-retention) — 하루 여유를 둔 13일.
+  return at > 0 && Date.now() - at < (isAtlasTaskId(m.taskId) ? ATLAS_MEDIA_KEEP_MS : 20 * 60 * 60 * 1000);
 }
 
 // 초안/본편 칩. 문자열 목록(settingsTagList)은 그대로 두고, 그리는 쪽이 이 두 값만 색을
@@ -1247,7 +1250,7 @@ export async function downloadClip(msgId: string, videoUrl: string, taskId: stri
     // 개인판(26.10.2006~)은 보관본이 없다 — 24시간 링크(옴니는 앱 안 파일)로 받는다. 링크가 지났으면 받을 것이 없다고 말한다.
     const src = PERSONAL ? (videoUrl.startsWith('/') || (msg && originMaybeAlive(msg)) ? videoUrl : '') : (masterSrc || videoUrl);
     if (!src) {
-      window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: '이 영상은 24시간 링크가 지나 받을 수 없어요 — 남은 것은 첫 장면 이미지예요.', ok: false } }));
+      window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `이 영상은 ${isAtlasTaskId(msg?.taskId) ? 'Atlas 보관 기간(14일)' : '24시간 링크'}이 지나 받을 수 없어요 — 남은 것은 첫 장면 이미지예요.`, ok: false } }));
       pendingReveal.delete(filename);
       return;
     }
@@ -1792,7 +1795,8 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
               <div data-card-error className="min-w-0 flex-1 [overflow-wrap:anywhere]">{/* 요청 번호 · 주소처럼 끊을 곳 없는 긴 글이 상자 밖으로 나가지 않게 */}
                 <p className="font-medium">생성 실패</p>
                 {(() => {
-                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' ? null : faceBlock(msg.error || '');   // 얼굴 자동 인증은 BytePlus 것
+                  // 얼굴 자동 인증 · 에셋 안내는 BytePlus 직통 것 — HappyWan · Atlas 카드(개인판 26.12.9~)에는 띄우지 않는다(그 길엔 'URL / Asset ID' 칸도 없다).
+                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' || isAtlasTaskId(msg.taskId) || (msg as any).via === 'atlas' ? null : faceBlock(msg.error || '');
                   if (face) return <>
                     <p className="text-red-500 mt-0.5 text-[13px] break-keep">{face.head}</p>
                     <p className="text-red-600 mt-1 text-[13px] font-medium break-keep">{face.next}</p>
@@ -1803,7 +1807,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
                     <p className="text-red-400 mt-1.5 text-[11px] font-mono">{face.raw}</p>
                   </>;
                   // 에셋(asset://)을 넣은 요청이면 에셋 쪽 흔한 원인을 덧붙인다(lib/translate-error.ts). 줄바꿈이 든 안내라 pre-line.
-                  const friendly = translateError(msg.error || '', { model: msg.usedSettings?.model, hasAsset: !!(msg as any).bpAssetRefs || (msg.usedAssets || []).some((a: any) => isAssetUri(a?.url)) });
+                  const friendly = translateError(msg.error || '', { model: msg.usedSettings?.model, atlas: isAtlasTaskId(msg.taskId) || (msg as any).via === 'atlas', hasAsset: !!(msg as any).bpAssetRefs || (msg.usedAssets || []).some((a: any) => isAssetUri(a?.url)) });
                   return <>
                     <p className="text-red-500 mt-0.5 text-[13px] whitespace-pre-line">{friendly}</p>
                     {msg.error && msg.error !== friendly && <p className="text-red-400 mt-1 text-[11px] font-mono">{msg.error}</p>}
@@ -2840,14 +2844,16 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   const knownModel = (raw: unknown, fallback: string): { model: string; unknown?: string } => {
     if (typeof raw !== 'string' || !raw) return { model: fallback };
     const m = resolveModelId(raw);
-    return MODELS.some(x => x.id === m) ? { model: m } : { model: fallback, unknown: raw };
+    // 이 판에서 고를 수 없는 모델(회사판의 MAGI-2 — 개인판 Atlas 전용, 26.12.9~)도 모르는 모델로 — 개인판에서 받은 영상을 회사판에 놓아도 MAGI-2 로 바뀌지 않는다.
+    return MODELS.some(x => x.id === m && (!x.atlasOnly || PERSONAL)) ? { model: m } : { model: fallback, unknown: raw };
   };
   // 지금 프로젝트 코드(공동 코드)로 그 모델을 쓸 수 있는가(코드는 사람이 고른다 — 안 골랐으면 보낼 때 묻는다).
   const checkModelAllowed = (pid: string, sink: ReportSink) => {
     const st = useAppStore.getState();
     const model = st.projects.find(p => p.id === pid)?.settings.model;
     const bill = projectBilling(st, pid);
-    if (model && modelProvider(model) === 'alibaba' && !st.happywanOn) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
+    if (model && !modelOnRoute(model)) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 지금 보내는 길(${sendRoute() === 'atlas' ? 'Atlas Cloud' : '원천 API'})로는 못 보냄(설정 › 내 키)`); return; }
+    if (model && sendRoute() === 'direct' && modelProvider(model) === 'alibaba' && !st.happywanOn) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
     if (model && bill && !isModelAllowed(model, { billingProjectKey: bill.key, billingProjects: st.billingProjects })) {
       sink.missing.push(`프로젝트 코드 '${bill.project}' 에 ${MODELS.find(m => m.id === model)?.name || model} 권한 없음`);
     }
@@ -4262,9 +4268,25 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   // 만든 본편 카드 id 를 돌려준다(에이전트 명령 card.final · card.regenerate 가 따라간다). 멈췄으면 undefined.
   // finalRes: '1080p' | '4k'(26.11.1801~). 없으면 실패한 본편을 다시 할 때는 그 카드의 해상도, 아니면 1080p.
   const makeFinalFromDraft = async (draftTaskId: string, base: any, onStartFailed?: (f: { error: string; unsure: boolean }) => void, finalRes?: string): Promise<string | undefined> => {
+    if (!draftTaskId) return;
+    // 개인판 보내는 길(26.12.9~, 사용자 "선택한 키만 쓰여야"): 초안은 만든 곳(원천 BytePlus · Atlas)에만 있어 본편도 거기로만 만들 수 있다.
+    // 지금 고른 길이 다르면 카드를 만들기 전에 멈추고 이유를 말한다(서버 personalRouteRefusal 도 한 번 더 막는다). 길은 서버에 다시 묻는다.
+    // ★ 이 await 는 맨 앞에만 둔다 — 아래 '이미 만든 본편이 있나' 확인부터 본편 카드를 붙일 때까지는 await 가 없어야, 같은 틱 · 겹친 두 번째
+    //   누름이 첫 누름이 붙인 카드를 보고 멈춘다(12/9 검수: 스토어를 await 앞에서 읽어 두면 두 번 다 통과해 두 번 과금될 수 있었다).
+    if (PERSONAL) {
+      const ks = await refreshPersonalKeyStatus();
+      if (!ks || ks.pending) { warn('저장된 키 · 보내는 길을 아직 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.'); return; }
+      const need = isAtlasTaskId(draftTaskId) ? 'atlas' : 'direct';
+      if ((ks.route === 'atlas' ? 'atlas' : 'direct') !== need) {
+        warn(need === 'atlas'
+          ? '이 Draft 는 Atlas Cloud 에서 만들어 본편도 Atlas Cloud 로만 만들 수 있어요.\n지금 보내는 길이 원천 API 라 보내지 않았어요 — 설정 › 내 키 에서 Atlas Cloud 로 바꾼 뒤 다시 눌러 주세요.'
+          : '이 Draft 는 원천 API(BytePlus)에서 만들어 본편도 원천 API 로만 만들 수 있어요.\n지금 보내는 길이 Atlas Cloud 라 보내지 않았어요 — 설정 › 내 키 에서 원천 API 로 바꾼 뒤 다시 눌러 주세요.');
+        return;
+      }
+    }
     const st = useAppStore.getState();
     const owner = st.projects.find(p => p.messages.some(m => m.id === base.id));
-    if (!owner || !draftTaskId) return;
+    if (!owner) return;
     const draftMsg = owner.messages.find(m => m.taskId === draftTaskId);
     if (draftMsg && Date.now() > draftExpiresAt(draftMsg)) {
       warn(`이 Draft는 만든 뒤 ${draftDaysOf(draftMsg)}일까지만 본편으로 만들 수 있습니다.\n같은 설정으로 다시 뽑으려면 Draft 카드의 재생성(✦)을 누르세요.`);
@@ -4320,11 +4342,13 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     addMessage(owner.id, { id, role: 'system', content: `본편 생성 시작... (Draft → ${label})`, status: 'queued',
       promptText: base.promptText, promptHtml: base.promptHtml, apiPrompt: base.apiPrompt, usedSettings,
       usedAssets: base.usedAssets, usedElementImages: base.usedElementImages, usedCollection: usedCollectionOf(base),
-      videoStorage: { project: bill.project, projectId: bill.id, projectKey: bill.key }, draftOf: draftTaskId } as any);
+      videoStorage: { project: bill.project, projectId: bill.id, projectKey: bill.key }, draftOf: draftTaskId, ...(isAtlasTaskId(draftTaskId) ? { via: 'atlas' } : {}) } as any);
 
     // 다시 정할 수 있는 값은 빠뜨리면 '초안 때 값' 이 아니라 모델 기본값이 된다(문서).
     // 그래서 형식과 마지막 프레임은 초안 때 값을 다시 실어 보낸다.
-    const payload: any = {
+    // Atlas 로 만든 초안(작업 번호 atlas-…, 개인판 26.12.9~)은 Atlas 의 draft-complete 로 — 초안은 그쪽에 있다(지금 보내는 길과 상관없이).
+    const atlasDraft = isAtlasTaskId(draftTaskId);
+    const payload: any = atlasDraft ? { ...atlasDraftCompletePayload(draftTaskId, target), project: bill.project, project_id: bill.id } : {
       model,
       content: [{ type: 'draft_task', draft_task: { id: draftTaskId } }],
       resolution: target,
@@ -4339,12 +4363,12 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     let refused = false;   // 거절이라는 답을 받았나(4xx · 코드) — 아니면(5xx · 끊김 · 빈 답) 태스크가 만들어졌는지 모른다
     // 한 번 보낸다 — 나감 · 대기열이 꽉 참(429, 생성 전 거절 · 과금 없음) · 던짐(그 밖의 거절 · 끊김)
     const postFinal = async (): Promise<'sent' | 'busy'> => {
-      const res = await fetch('/api/byteplus/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const res = await fetch(atlasDraft ? '/api/atlas/tasks' : '/api/byteplus/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       const text = await res.text();
       let data; try { data = JSON.parse(text); } catch { throw new Error(`서버 응답 오류 (${res.status})`); }
       if (!res.ok || (data.code !== undefined && data.code !== 0)) {
         refused = res.ok || (res.status >= 400 && res.status < 500) || data.charged === 'none';   // 서버가 '나가지 않음' 이라고 하면 거절과 같다
-        if (isLineFull(res.status, data)) { busyError = byteplusErrorText(data); return 'busy'; }
+        if (!atlasDraft && isLineFull(res.status, data)) { busyError = byteplusErrorText(data); return 'busy'; }
         throw new Error(byteplusErrorText(data));
       }
       const taskId = data.id || data.data?.task_id;

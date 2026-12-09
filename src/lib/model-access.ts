@@ -79,6 +79,8 @@ export const BRAND_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^gemini-/i,            'google'],
   // 알리바바 Model Studio(26.12.08~ HappyWan). 같은 회사의 HappyHorse · Wan 도 들어오면 같은 폴더로.
   [/^(happywan|happyhorse|wan\d)/i, 'alibaba'],
+  // Sand AI(26.12.9~ MAGI-2 — 개인판 Atlas Cloud 길). 받은 파일 이름이 sandai-날짜-atlas-….mp4.
+  [/^magi-/i, 'sandai'],
   // 새 회사는 여기 한 줄. 예) [/^kling-/i, 'kling'],
 ];
 

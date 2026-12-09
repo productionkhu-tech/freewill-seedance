@@ -2,10 +2,44 @@
 // 값은 서버로만 간다(확인한 뒤 PC 에 암호화 저장). 화면은 저장된 값을 다시 받지 않는다 — 끝 네 글자만 보인다.
 import { useEffect, useState } from 'react';
 import { KeyRound, Check, ChevronDown, X } from 'lucide-react';
-import { usePersonalKeyStatus, refreshPersonalKeyStatus, openPersonalKeys, onOpenPersonalKeys } from '../lib/personal-keys';
+import { usePersonalKeyStatus, refreshPersonalKeyStatus, openPersonalKeys, onOpenPersonalKeys, savePersonalRoute, type PersonalKeyStatus } from '../lib/personal-keys';
 
 type ItemResult = { saved: boolean; ok: boolean; message: string };
-type Which = 'byteplus' | 'gemini' | 'r2' | 'happywan';
+type Which = 'byteplus' | 'gemini' | 'r2' | 'happywan' | 'atlas';
+type Route = 'direct' | 'atlas';
+
+// 생성할 키가 없나 — 보내는 길마다 다르다(26.12.9~). 원천 길은 BytePlus 나 HappyWan 하나, Atlas 길은 Atlas 키.
+const keyMissing = (s: PersonalKeyStatus | null): boolean => !!s && !s.pending
+  && (s.route === 'atlas' ? !s.atlas?.set : !s.byteplus.set && !s.happywan?.set);
+
+/** 보내는 길 고르기(26.12.9~) — 원천 API / Atlas Cloud. 누르는 즉시 서버 '내 키' 파일에 저장된다(껐다 켜도 그대로). */
+function RouteToggle({ route, onError }: { route: Route; onError?: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [want, setWant] = useState<Route | null>(null);   // 저장하는 동안 누른 쪽을 먼저 보여 준다
+  const shown = want ?? route;
+  const pick = async (r: Route) => {
+    if (busy || r === route) return;
+    setBusy(true); setWant(r);
+    const err = await savePersonalRoute(r);
+    setBusy(false); setWant(null);
+    if (err) onError?.(err);
+  };
+  return (
+    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-black/[0.05] dark:bg-white/[0.07]" role="radiogroup" aria-label="보내는 길" data-route-toggle>
+      {(['direct', 'atlas'] as const).map(r => (
+        <button key={r} type="button" role="radio" aria-checked={shown === r} disabled={busy} onClick={() => void pick(r)} data-route={r}
+          className={`text-[12px] py-1.5 rounded-md transition-[transform,background-color,color] duration-150 ease-out active:scale-[0.97] disabled:cursor-wait ${shown === r
+            ? 'bg-white dark:bg-[#3a3a3c] shadow-[0_1px_3px_rgba(0,0,0,0.12)] font-semibold text-[#1d1d1f] dark:text-white'
+            : 'text-black/55 dark:text-white/55 hover:text-black/80 dark:hover:text-white/80'}`}>
+          {r === 'direct' ? '원천 API' : 'Atlas Cloud'}
+        </button>
+      ))}
+    </div>
+  );
+}
+const routeHint = (r: Route) => r === 'atlas'
+  ? 'Atlas Cloud 키 하나로 시댄스 · HappyWan · MAGI-2 를 보내요. 본인 BytePlus · 알리바바 · Google 키는 쓰지 않아요(옴니는 Atlas 에 없어 원천 API 에서만).'
+  : '본인 BytePlus · 알리바바 · Google 키로 각 회사에 바로 보내요. Atlas Cloud 키는 쓰지 않아요(MAGI-2 는 Atlas Cloud 에서만).';
 
 const card = 'bg-white dark:bg-[#1c1c1e] p-4 rounded-[12px] shadow-[0_3px_15px_rgba(0,0,0,0.03)] space-y-2';
 const input = 'w-full px-3 py-2 text-[13px] rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-[#2c2c2e] text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40 font-mono';
@@ -21,8 +55,10 @@ function Chip({ on, label, detail }: { on: boolean; label: string; detail: strin
 /** 설정 패널 맨 위 — 회사판의 '프로젝트 코드' 자리. */
 export function PersonalKeysCard() {
   const s = usePersonalKeyStatus();
-  // 생성 키가 하나도 없을 때만 — BytePlus(시댄스)나 HappyWan(알리바바) 중 하나면 그 모델로 만들 수 있다(26.12.801~)
-  const missing = !!s && !s.pending && !s.byteplus.set && !s.happywan?.set;
+  // 생성 키가 없을 때만 — 원천 길은 BytePlus(시댄스)나 HappyWan(알리바바) 하나(26.12.801~), Atlas 길은 Atlas 키(26.12.9~)
+  const missing = keyMissing(s);
+  const route: Route = s?.route === 'atlas' ? 'atlas' : 'direct';
+  const [routeErr, setRouteErr] = useState('');
   return (
     <div className={`${card} ${missing ? 'ring-2 ring-amber-400' : ''}`} data-personal-keys-card>
       <div className="flex items-center justify-between">
@@ -35,13 +71,22 @@ export function PersonalKeysCard() {
         <p className="text-[12px] text-gray-500">저장된 키를 불러오는 중…</p>
       ) : (
         <>
+          <RouteToggle route={route} onError={setRouteErr} />
+          <p className="text-[11px] text-black/45 dark:text-white/45 leading-snug">{routeHint(route)}</p>
+          {routeErr && <p className="text-[11px] text-red-600">{routeErr}</p>}
           <div className="flex flex-wrap gap-1.5">
-            <Chip on={s.byteplus.set} label="BytePlus" detail={s.byteplus.set ? ` ••••${s.byteplus.tail}` : ' 시댄스용'} />
-            <Chip on={!!s.happywan?.set} label="HappyWan" detail={s.happywan?.set ? ` ••••${s.happywan.tail}` : ' 알리바바'} />
+            {route === 'atlas' ? (
+              <Chip on={!!s.atlas?.set} label="Atlas Cloud" detail={s.atlas?.set ? ` ••••${s.atlas.tail}` : ' 키 없음'} />
+            ) : (
+              <>
+                <Chip on={s.byteplus.set} label="BytePlus" detail={s.byteplus.set ? ` ••••${s.byteplus.tail}` : ' 시댄스용'} />
+                <Chip on={!!s.happywan?.set} label="HappyWan" detail={s.happywan?.set ? ` ••••${s.happywan.tail}` : ' 알리바바'} />
+                <Chip on={s.gemini.set} label="Gemini" detail={s.gemini.set ? ` ••••${s.gemini.tail}` : ' 옴니용'} />
+              </>
+            )}
             <Chip on={s.r2.set} label="R2" detail={s.r2.set ? ` ${s.r2.bucket}` : ' 레퍼런스용'} />
-            <Chip on={s.gemini.set} label="Gemini" detail={s.gemini.set ? ` ••••${s.gemini.tail}` : ' 옴니용'} />
           </div>
-          {missing && <p className="text-[11px] text-amber-600">본인 BytePlus(시댄스) 또는 HappyWan(알리바바) 키를 넣어야 생성할 수 있어요.</p>}
+          {missing && <p className="text-[11px] text-amber-600">{route === 'atlas' ? '본인 Atlas Cloud 키를 넣어야 생성할 수 있어요.' : '본인 BytePlus(시댄스) 또는 HappyWan(알리바바) 키를 넣어야 생성할 수 있어요.'}</p>}
           {!missing && !s.r2.set && <p className="text-[11px] text-black/45 dark:text-white/45">R2 가 없으면 레퍼런스 없이(텍스트 → 영상)만 보낼 수 있어요.</p>}
         </>
       )}
@@ -63,11 +108,14 @@ export function PersonalKeyBanner() {
       </div>
     );
   }
-  if (s.byteplus.set || s.happywan?.set) return null;
+  if (!keyMissing(s)) return null;
+  const atlas = s.route === 'atlas';
   return (
     <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[85] w-[min(92%,32rem)] flex items-center gap-2.5 bg-amber-50 border border-amber-300 text-amber-900 rounded-xl shadow-lg px-3.5 py-2.5" data-personal-key-banner>
       <KeyRound size={16} className="shrink-0 text-amber-600" />
-      <span className="text-[13px] leading-snug flex-1">개인판이에요. 생성하려면 <b>본인 BytePlus 키</b>(또는 HappyWan 키)를 넣어 주세요.</span>
+      <span className="text-[13px] leading-snug flex-1">{atlas
+        ? <>보내는 길이 Atlas Cloud 예요. 생성하려면 <b>본인 Atlas Cloud 키</b>를 넣어 주세요.</>
+        : <>개인판이에요. 생성하려면 <b>본인 BytePlus 키</b>(또는 HappyWan 키)를 넣어 주세요.</>}</span>
       <button onClick={openPersonalKeys} className="shrink-0 text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 active:scale-95 transition-all">키 넣기</button>
     </div>
   );
@@ -86,9 +134,11 @@ export function PersonalKeysDialog() {
   const [gm, setGm] = useState('');
   const [r2, setR2] = useState({ endpoint: '', bucket: '', keyId: '', secret: '' });
   const [hw, setHw] = useState({ key: '', base: '' });
+  const [at, setAt] = useState('');
   const [guide, setGuide] = useState(false);
+  const [routeErr, setRouteErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [results, setResults] = useState<Partial<Record<Which | '_', ItemResult>>>({});
+  const [results, setResults] = useState<Partial<Record<Which | 'route' | '_', ItemResult>>>({});
 
   useEffect(() => onOpenPersonalKeys(() => { setOpen(true); setResults({}); void refreshPersonalKeyStatus(); }), []);
   useEffect(() => {
@@ -110,6 +160,7 @@ export function PersonalKeysDialog() {
       if (res.gemini?.saved) setGm('');
       if (res.r2?.saved) setR2({ endpoint: '', bucket: '', keyId: '', secret: '' });
       if (res.happywan?.saved) setHw({ key: '', base: '' });
+      if (res.atlas?.saved) setAt('');
     } catch {
       setResults({ _: { saved: false, ok: false, message: '앱 서버에 닿지 않았어요. 잠시 뒤 다시 해 주세요.' } });
     } finally {
@@ -118,12 +169,16 @@ export function PersonalKeysDialog() {
     }
   };
 
+  // 보내는 길(26.12.9~) — 창에는 그 길에서 쓰는 키 칸만 보인다(사용자: "선택한 키만 쓰여야"). 다른 길의 저장된 키는 지우지 않고 쉬게 둔다(길을 바꾸면 다시 쓴다).
+  const route: Route = s?.route === 'atlas' ? 'atlas' : 'direct';
   const save = () => {
     const body: Record<string, unknown> = {};
-    if (bp.trim()) body.byteplus = bp.trim();
-    if (gm.trim()) body.gemini = gm.trim();
+    // 보이는 칸만 저장한다 — 길을 바꾸기 전에 다른 길 칸에 쳐 둔 글이 안 보이는 채로 저장되지 않게.
+    if (route === 'direct' && bp.trim()) body.byteplus = bp.trim();
+    if (route === 'direct' && gm.trim()) body.gemini = gm.trim();
     if ((Object.values(r2) as string[]).some(v => v.trim())) body.r2 = { endpoint: r2.endpoint.trim(), bucket: r2.bucket.trim(), keyId: r2.keyId.trim(), secret: r2.secret.trim() };
-    if (hw.key.trim() || hw.base.trim()) body.happywan = { key: hw.key.trim(), base: hw.base.trim() };
+    if (route === 'direct' && (hw.key.trim() || hw.base.trim())) body.happywan = { key: hw.key.trim(), base: hw.base.trim() };
+    if (route === 'atlas' && at.trim()) body.atlas = at.trim();
     if (!Object.keys(body).length) { setResults({ _: { saved: false, ok: false, message: '새로 넣은 키가 없어요.' } }); return; }
     void post(body);
   };
@@ -150,6 +205,31 @@ export function PersonalKeysDialog() {
           <button onClick={() => !busy && setOpen(false)} className="shrink-0 text-gray-400 hover:text-gray-700 dark:hover:text-white"><X size={18} /></button>
         </div>
 
+        <div className={card} data-route-card>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">보내는 길</label>
+          <RouteToggle route={route} onError={setRouteErr} />
+          <p className="text-[11px] text-black/45 dark:text-white/45 leading-relaxed">{routeHint(route)} 바꿔도 이미 만든 카드는 보낸 길에서 그대로 받아요.</p>
+          {routeErr && <p className="text-[11px] text-red-600">{routeErr}</p>}
+          {/* 다른 길의 저장된 키 — 지우지 않고 쉬게 둔다. 이 길에서는 그 키로 아무것도 보내지 않는다(서버도 막는다). */}
+          {(() => {
+            const resting = route === 'atlas'
+              ? [s?.byteplus.set && `BytePlus ••••${s.byteplus.tail}`, s?.happywan?.set && `HappyWan ••••${s.happywan.tail}`, s?.gemini.set && `Gemini ••••${s.gemini.tail}`].filter(Boolean)
+              : [s?.atlas?.set && `Atlas Cloud ••••${s.atlas.tail}`].filter(Boolean);
+            return resting.length ? <p className="text-[11px] text-black/40 dark:text-white/40" data-resting-keys>쉬는 키(이 길에서는 안 써요): {resting.join(' · ')}</p> : null;
+          })()}
+        </div>
+
+        {route === 'atlas' && (
+        <div className={card} data-atlas-card>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Atlas Cloud <span className="text-black/40 dark:text-white/40 font-normal">시댄스 · HappyWan · MAGI-2</span></label>
+          {savedLine(!!s?.atlas?.set, ` ••••${s?.atlas?.tail || ''}`, 'atlas')}
+          <input type="password" autoComplete="off" spellCheck={false} value={at} onChange={(e) => setAt(e.target.value)} placeholder={s?.atlas?.set ? '바꾸려면 새 키를 넣으세요' : 'Atlas Cloud API Key (apikey-…)'} className={input} data-key-input="atlas" />
+          <p className="text-[11px] text-black/45 dark:text-white/45">atlascloud.ai › Console › API Keys 에서 만들어요(관리 키 mgmt-… 말고 apikey-…). 선불 잔액에서 빠져요. 레퍼런스를 보내려면 아래 R2 도 필요해요.</p>
+          <Result r={results.atlas} />
+        </div>
+        )}
+
+        {route === 'direct' && (
         <div className={card}>
           <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">BytePlus (시댄스) <span className="text-black/40 dark:text-white/40 font-normal">시댄스 모델용</span></label>
           {savedLine(!!s?.byteplus.set, ` ••••${s?.byteplus.tail || ''}`, 'byteplus')}
@@ -157,11 +237,12 @@ export function PersonalKeysDialog() {
           <p className="text-[11px] text-black/45 dark:text-white/45">BytePlus 콘솔 › ModelArk › API Key 에서 만들어요. Seedance 모델을 먼저 켜 두세요(Activate). 회사 팀 키는 넣을 수 없어요.</p>
           <Result r={results.byteplus} />
         </div>
+        )}
 
         <div className={card}>
           <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Cloudflare R2 <span className="text-black/40 dark:text-white/40 font-normal">선택 · 레퍼런스용</span></label>
           {savedLine(!!s?.r2.set, ` · ${s?.r2.bucket || ''} (${s?.r2.host || ''})`, 'r2')}
-          <p className="text-[11px] text-black/45 dark:text-white/45">이미지 · 영상 · 오디오 레퍼런스를 BytePlus 가 가져갈 수 있게 잠깐 올려 두는 곳이에요. 없으면 텍스트 → 영상만 돼요.</p>
+          <p className="text-[11px] text-black/45 dark:text-white/45">이미지 · 영상 · 오디오 레퍼런스를 BytePlus · 알리바바 · Atlas Cloud 가 가져갈 수 있게 잠깐 올려 두는 곳이에요. 없으면 텍스트 → 영상만 돼요.</p>
           <input autoComplete="off" spellCheck={false} value={r2.endpoint} onChange={(e) => setR2({ ...r2, endpoint: e.target.value })} placeholder="엔드포인트 (https://〈계정 ID〉.r2.cloudflarestorage.com)" className={input} data-key-input="r2-endpoint" />
           <input autoComplete="off" spellCheck={false} value={r2.bucket} onChange={(e) => setR2({ ...r2, bucket: e.target.value })} placeholder="버킷 이름" className={input} data-key-input="r2-bucket" />
           <input autoComplete="off" spellCheck={false} value={r2.keyId} onChange={(e) => setR2({ ...r2, keyId: e.target.value })} placeholder="액세스 키 ID" className={input} data-key-input="r2-keyid" />
@@ -180,6 +261,7 @@ export function PersonalKeysDialog() {
           <Result r={results.r2} />
         </div>
 
+        {route === 'direct' && (<>
         <div className={card}>
           <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">HappyWan (알리바바) <span className="text-black/40 dark:text-white/40 font-normal">선택 · HappyWan 모델용</span></label>
           {savedLine(!!s?.happywan?.set, ` ••••${s?.happywan?.tail || ''} (${s?.happywan?.host || ''})`, 'happywan')}
@@ -195,6 +277,7 @@ export function PersonalKeysDialog() {
           <input type="password" autoComplete="off" spellCheck={false} value={gm} onChange={(e) => setGm(e.target.value)} placeholder="Google AI Studio API Key" className={input} data-key-input="gemini" />
           <Result r={results.gemini} />
         </div>
+        </>)}
 
         <Result r={results._} />
         <div className="flex justify-end gap-2">

@@ -18,6 +18,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { MODEL_GRANTS, FOUR_K_GRANTS, brandOf } from './src/lib/model-access';
 import { AgentInputError, agentText, findPowerShellObject, kindOf, AGENT_LIMITS, POWERSHELL_HINT } from './src/lib/agent-input';
 import { PERSONAL_BILLING } from './src/lib/edition';
+import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
 import { stripSettingsBoxes } from './src/lib/settings-box-strip';
 import { assetImageProblem, ASSET_SPEC_HEAD_BYTES } from './src/lib/asset-image-spec';
 import { normalizeAssetRef } from './src/lib/byteplus-asset';
@@ -44,7 +45,7 @@ if (PERSONAL) {
   for (const k of ['SEEDANCE_API_KEY', 'R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'NANOBANANA_STUDIO_KEY', 'SEEDANCE_GEMINI_KEY',
     'SEEDANCE_TRACKER_URL', 'SEEDANCE_TRACKER_SECRET', 'SEEDANCE_TEAM', 'SEEDANCE_TEAM_LABEL',
     'SEEDANCE_NCP_ACCESS_KEY_ID', 'SEEDANCE_NCP_SECRET_ACCESS_KEY', 'SEEDANCE_NCP_ENDPOINT', 'SEEDANCE_NCP_BUCKET',
-    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE']) delete process.env[k];
+    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY']) delete process.env[k];
 }
 
 // 키 · 주소는 쓸 때마다 process.env 에서 읽는다(26.10.802~). 설치본은 앱을 켤 때 게이트웨이(electron/gateway.cjs)에서
@@ -70,6 +71,30 @@ const hwBase = () => {
 // 개인판(26.12.801~)은 회사 키를 켤 때 지우고(위 PERSONAL 지우기 목록 · main.cjs COMPANY_ENV), 사용자가 '내 키' 에 넣은 본인 키만 올린다
 // (applyPersonalKeys) — 그래서 판을 가르지 않고 키 · 주소가 있는지만 본다.
 const hwReady = () => !!(hwKey() && hwBase());
+// Atlas Cloud(개인판 · 26.12.9~, src/lib/atlas.ts) — 본인 키는 '내 키' 파일에서만 올린다(applyPersonalKeys). 주소는 하나뿐이다.
+// SEEDANCE_ATLAS_BASE 는 격리 시험의 가짜 서버(이 PC 127.0.0.1)만 받는다 — 키가 다른 곳으로 나가지 않게.
+const atlasKey = () => process.env.SEEDANCE_ATLAS_KEY || '';
+const ATLAS_BASE_DEFAULT = 'https://api.atlascloud.ai';
+const atlasBase = () => {
+  const b = (process.env.SEEDANCE_ATLAS_BASE || '').trim().replace(/\/+$/, '');
+  return /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : ATLAS_BASE_DEFAULT;
+};
+// Atlas 가 결과로 준 주소의 호스트(받기 허용 — 12/9 검수). 결과가 atlascloud.ai 가 아닌 CDN 에 있으면 받기(다운로드)가 막혀, 보관본이 없는 개인판에서는
+// 14일 뒤 영영 잃는다. 화면이 보낸 주소가 아니라 Atlas 응답에서만 배운다(https 만) — 재시작을 넘게 작은 파일에 둔다.
+const ATLAS_HOSTS_FILE = path.join(process.env.MEDIA_CACHE_DIR || path.join(process.cwd(), 'media-cache'), 'atlas-result-hosts.json');
+const atlasResultHosts: Set<string> = (() => { try { const a = JSON.parse(fs.readFileSync(ATLAS_HOSTS_FILE, 'utf8')); return new Set(Array.isArray(a) ? a.filter((h: unknown) => typeof h === 'string' && /^[a-z0-9.-]+$/i.test(h)) : []); } catch { return new Set<string>(); } })();
+function learnAtlasResultHost(url: unknown) {
+  try {
+    const u = new URL(String(url || ''));
+    if (u.protocol !== 'https:' || !/^[a-z0-9.-]+$/i.test(u.hostname) || atlasResultHosts.has(u.hostname)) return;
+    atlasResultHosts.add(u.hostname);
+    fs.mkdirSync(path.dirname(ATLAS_HOSTS_FILE), { recursive: true });
+    fs.writeFileSync(ATLAS_HOSTS_FILE, JSON.stringify([...atlasResultHosts]));
+    console.log(`[Atlas] 결과 호스트 ${u.hostname} — 받기 허용에 더함`);
+  } catch { /* 주소가 아니면 넘어간다 */ }
+}
+// 보내는 길(개인판 '내 키' 의 토글) — 새로 보낼 때 화면이 이 값을 따른다. 서버는 보관 · 알려 주기만(어느 길로 보낼지는 요청 주소가 말한다).
+let personalRoute: 'direct' | 'atlas' = 'direct';
 
 // BytePlus · R2 가 '키가 틀렸다' 고 하면 게이트웨이에서 한 번 다시 받아 본다 — 관리자가 Cloudflare 에서 키를 바꾼 직후
 // 켜 둔 PC 가 멈추지 않게. 평소엔 켤 때만 받는다(사용자 결정 2026-10-08). 설치본에서만 있다(main.cjs 가 단다) —
@@ -145,7 +170,9 @@ const reportedTasks = new Set<string>();
 // 사용자가 설정 › 내 키 에서 넣는다. 확인(무료 호출)을 거친 것만 저장하고, 저장은 이 PC · 이 Windows 계정만 여는 암호 파일
 // (safeStorage = DPAPI, main.cjs 가 넘겨준다). 화면은 값을 다시 받지 않는다 — 있는지 · 끝 네 글자만.
 // 서버는 다른 키처럼 process.env 에서 읽는다(아래 apiKey · r2* · 옴니) — 넣는 순간 다음 요청부터 그 키다.
-type PersonalKeys = { byteplus?: string; gemini?: string; r2?: { endpoint: string; bucket: string; keyId: string; secret: string }; happywan?: { key: string; base: string } };
+type PersonalKeys = { byteplus?: string; gemini?: string; r2?: { endpoint: string; bucket: string; keyId: string; secret: string }; happywan?: { key: string; base: string };
+  /** Atlas Cloud API 키(26.12.9~) · 보내는 길 — 앱을 껐다 켜도 · 업데이트해도 그대로(키와 같은 암호 파일). */
+  atlas?: string; route?: 'direct' | 'atlas' };
 const personalKeysFile = () => process.env.SEEDANCE_PERSONAL_KEYS_FILE
   || path.join(path.dirname(process.env.MEDIA_CACHE_DIR || path.join(process.cwd(), 'media-cache')), 'personal-keys.bin');
 function personalSafeStorage(): any {
@@ -199,6 +226,18 @@ function ensurePersonalKeys(): boolean {
   personalLoadError = '';
   return true;
 }
+// 개인판 보내는 길 지키기(26.12.9~, 사용자: "키를 골랐을 때 선택한 키만 쓰여야 된다") — 만들기(돈이 드는 요청)는 '내 키' 에서 고른 길로만 나간다.
+// 원천 길이면 Atlas 로, Atlas 길이면 BytePlus · 알리바바 · Google 로 만들기를 보내지 않는다. 화면도 보내기 직전에 확인하지만, 대기열에서 기다리던 카드 ·
+// 초안 본편 · 길을 바꾸는 사이에 나간 요청 등 어떤 길로 와도 여기서 한 번 더 막는다. 조회 · 취소는 막지 않는다(이미 낸 영상은 받아야 한다).
+// 회사판은 길이 없다(null). 저장된 키를 아직 못 열었으면 길을 모르니 보내지 않는다(503).
+function personalRouteRefusal(want: 'direct' | 'atlas'): { status: number; code: string; message: string } | null {
+  if (!PERSONAL) return null;
+  if (!ensurePersonalKeys()) return { status: 503, code: 'keys_pending', message: '저장된 키 · 보내는 길을 아직 읽는 중이에요. 잠시 뒤 다시 보내 주세요.' };
+  if (personalRoute === want) return null;
+  return { status: 409, code: 'route_mismatch', message: want === 'atlas'
+    ? '지금 보내는 길이 원천 API 라서 Atlas Cloud 로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 Atlas Cloud 로 바꾼 뒤 다시 보내 주세요.'
+    : '지금 보내는 길이 Atlas Cloud 라서 원천 API(BytePlus · 알리바바 · Google)로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 원천 API 로 바꾼 뒤 다시 보내 주세요.' };
+}
 function writePersonalKeys(k: PersonalKeys) {
   const kind = personalStorageKind();
   if (kind === 'none') throw new Error('이 PC 에서 키를 암호화할 수 없어 저장하지 않았어요.');
@@ -222,6 +261,9 @@ function applyPersonalKeys(k: PersonalKeys) {
   put('R2_ACCESS_KEY_ID', k.r2?.keyId); put('R2_SECRET_ACCESS_KEY', k.r2?.secret);
   // HappyWan(알리바바 · 26.12.801~) — 본인 Model Studio 키와 그 워크스페이스 주소(둘이 같은 워크스페이스 · 지역이어야 한다)
   put('SEEDANCE_HAPPYWAN_KEY', k.happywan?.key); put('SEEDANCE_HAPPYWAN_BASE', k.happywan?.base);
+  // Atlas Cloud(26.12.9~) — 키 하나로 시댄스 · HappyWan · MAGI-2 를 보낸다. 길은 키가 없어도 저장된 값 그대로(화면이 '키 넣기' 를 띄운다).
+  put('SEEDANCE_ATLAS_KEY', k.atlas);
+  personalRoute = k.route === 'atlas' ? 'atlas' : 'direct';
 }
 let personalRefused: string | undefined;   // 켤 때 저장된 키를 지운 이유(화면 띠에 한 번)
 const tail4 = (v?: string) => (v || '').slice(-4);
@@ -234,6 +276,8 @@ function personalStatus() {
     gemini: { set: !!process.env.SEEDANCE_GEMINI_KEY, tail: tail4(process.env.SEEDANCE_GEMINI_KEY) },
     r2: { set: r2Set, bucket: r2Set ? String(process.env.R2_BUCKET) : '', host },
     happywan: { set: hwReady(), tail: tail4(process.env.SEEDANCE_HAPPYWAN_KEY), host: (() => { try { return hwReady() ? new URL(hwBase()).hostname : ''; } catch { return ''; } })() },
+    atlas: { set: !!atlasKey(), tail: tail4(atlasKey()) },
+    route: personalRoute,
     ...(personalRefused ? { refused: personalRefused } : {}),
     ...(personalLoaded ? {} : { pending: true }),   // 저장된 키를 아직 여는 중 — 화면은 '키 넣기' 띠를 띄우지 않는다
     storage: personalStorageKind(),
@@ -293,6 +337,18 @@ async function verifyHappyWan(key: string, base: string): Promise<string> {
     } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
   }
   return 'invalid';
+}
+// Atlas Cloud — 작업 목록 한 줄(만들지 않으니 과금 0). 401 = 틀린 키, 403 = 관리 키(mgmt-…) · 권한 범위 밖(문서: 관리 키는 이 길을 못 부른다).
+async function verifyAtlas(key: string): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 15000);
+  try {
+    const r = await fetch(`${atlasBase()}/public/v1/tasks?page_size=1`, { headers: { Authorization: `Bearer ${key}` }, signal: ac.signal });
+    if (r.ok) return 'ok';
+    if (r.status === 401) return 'invalid';
+    if (r.status === 403) return 'scope';
+    return `HTTP ${r.status}`;
+  } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
 }
 // R2 — 작은 파일을 올리고, 서명 주소로 받아 보고(BytePlus 가 가져가는 길), 지운다. 셋 다 돼야 쓸 수 있다.
 async function verifyR2(c: { endpoint: string; bucket: string; keyId: string; secret: string }): Promise<{ ok: boolean; message: string }> {
@@ -387,7 +443,7 @@ function signedTrackerUrl(base: string): string {
 // hw: HappyWan 이 성공했을 때의 사용량(초 · 해상도). 알리바바는 작업 기록을 24시간만 두므로 보고에 필요한 값을 처음 본 순간
 //   디스크에 남긴다 — 시트 보고가 늦어져도(GAS 가 아직 안 나감 · 연결 끊김) 알리바바에 다시 묻지 않고 이 값으로 보낸다.
 type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number };
-type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan'; model?: string; hw?: HwUsage };
+type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas'; model?: string; hw?: HwUsage };
 const taskToProject = new Map<string, TaskProject>();
 // Same directory CACHE_DIR resolves to further down (userData/media-cache in the packaged
 // app), resolved independently because that constant is declared inside startServer().
@@ -407,14 +463,14 @@ function loadTaskProjects() {
     let kept = 0;
     for (const [id, v] of Object.entries(raw || {})) {
       // 보고한 표시는 프로젝트가 비어 있어도 남긴다 — 다시 보고하지 않는 것이 그 줄의 일이다.
-      if ((!v?.project && !v?.projectId && !v?.reported) || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
+      if ((!v?.project && !v?.projectId && !v?.reported && v?.provider !== 'atlas') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
       const hw = v.hw && typeof v.hw === 'object' && Number.isFinite(Number(v.hw.outSec)) ? {
         model: String(v.hw.model || ''), resolution: String(v.hw.resolution || ''), ratio: String(v.hw.ratio || ''),
         inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0 } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
         ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}),
-        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}) });
+        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}) });
       taskProjectAt.set(id, v.at);
       if (v.reported) reportedTasks.add(id);
       kept++;
@@ -644,7 +700,10 @@ async function startServer() {
   // 알리바바(HappyWan) 결과 주소 — 실측 12/8: dashscope-463f.oss-accelerate.aliyuncs.com. aliyuncs.com 전체를 열지 않고 결과 버킷 모양만.
   const ALIBABA_RESULT_HOST = /^dashscope-[a-z0-9-]+\.oss[a-z0-9-]*\.aliyuncs\.com$/;
   // 점 경계로 본다(26.12.08~) — 예전 endsWith(d) 는 'evilbyteplus.com' 같은 이름도 통과시켰다.
-  const downloadHostOk = (h: string) => ALLOWED_DOWNLOAD_HOSTS.some(d => h === d || h.endsWith('.' + d)) || ALIBABA_RESULT_HOST.test(h);
+  // Atlas Cloud(개인판 26.12.9~) 결과 — 모델 페이지 예시 static.atlascloud.ai. atlascloud.ai 아래만(점 경계).
+  const ATLAS_RESULT_DOMAIN = 'atlascloud.ai';
+  const downloadHostOk = (h: string) => ALLOWED_DOWNLOAD_HOSTS.some(d => h === d || h.endsWith('.' + d)) || ALIBABA_RESULT_HOST.test(h)
+    || (PERSONAL && (h === ATLAS_RESULT_DOMAIN || h.endsWith('.' + ATLAS_RESULT_DOMAIN) || atlasResultHosts.has(h)));
 
   app.get('/api/download', async (req, res) => {
     const { url, filename, check } = req.query;
@@ -1709,7 +1768,14 @@ async function startServer() {
   let personalSaving = false;
   app.post('/api/personal/keys', async (req, res) => {
     if (!PERSONAL) return res.status(404).json({ error: 'not personal edition' });
-    if (personalSaving) return res.status(409).json({ error: '앞의 저장이 아직 끝나지 않았어요.' });
+    if (personalSaving) {
+      // 길만 바꾸는 요청(토글)은 앞의 저장(키 확인 중)이 끝나길 기다렸다가 바꾼다 — 거절하면 누른 토글이 안 먹는다(26.12.9, 최대 30초).
+      // 기다림이 끝난 뒤 아래 personalSaving = true 까지 await 가 없어, 같이 기다리던 요청과 섞이지 않는다.
+      const b0 = req.body && typeof req.body === 'object' ? req.body : {};
+      const routeOnly = Object.keys(b0).length === 1 && (b0.route === 'direct' || b0.route === 'atlas');
+      for (let i = 0; routeOnly && personalSaving && i < 300; i++) await new Promise(r => setTimeout(r, 100));
+      if (personalSaving) return res.status(409).json({ error: '앞의 저장이 아직 끝나지 않았어요.' });
+    }
     // 저장된 키를 아직 못 열었으면 저장하지 않는다 — 빈 키에 새 키만 얹어 쓰면 남은 키(R2 · Gemini)가 지워진다.
     if (!ensurePersonalKeys()) return res.status(503).json({ error: '저장된 키를 아직 여는 중이에요. 잠시 뒤 다시 해 주세요.' });
     personalSaving = true;
@@ -1720,7 +1786,7 @@ async function startServer() {
       let changed = false;
       const looksLikeKey = (v: string) => /^[\x21-\x7e]{8,512}$/.test(v);
       for (const w of Array.isArray(b.clear) ? b.clear : []) {
-        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan') continue;
+        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas') continue;
         if ((cur as any)[w]) { delete (cur as any)[w]; changed = true; }
         results[w] = { saved: true, ok: true, message: '지웠어요.' };
       }
@@ -1764,6 +1830,22 @@ async function startServer() {
           if (v === 'invalid') results.happywan = { saved: false, ok: false, message: '알리바바가 이 키를 받지 않아요(401).\n키와 워크스페이스 주소가 같은 워크스페이스 · 같은 지역인지 확인해 주세요.' };
           else { cur.happywan = { key, base }; changed = true; results.happywan = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요.` }; }
         }
+      }
+      if (typeof b.atlas === 'string' && b.atlas.trim()) {
+        const k = b.atlas.trim();
+        if (!looksLikeKey(k)) results.atlas = { saved: false, ok: false, message: '키 모양이 아니에요 — 공백 · 한글이 섞이지 않았는지 확인해 주세요.' };
+        else if (/^mgmt-/i.test(k)) results.atlas = { saved: false, ok: false, message: '관리 키(mgmt-…)는 생성에 못 써요. Atlas 콘솔 › API Keys 에서 apikey-… 로 시작하는 키를 만들어 넣어 주세요.' };
+        else {
+          const v = await verifyAtlas(k);
+          if (v === 'invalid') results.atlas = { saved: false, ok: false, message: 'Atlas Cloud 가 이 키를 받지 않아요(401). 키를 다시 복사해 주세요.' };
+          else if (v === 'scope') results.atlas = { saved: false, ok: false, message: 'Atlas Cloud 가 이 키로는 작업을 못 보게 해요(403) — 관리 키가 아닌 일반 API 키(apikey-…)인지 확인해 주세요.' };
+          else { cur.atlas = k; changed = true; results.atlas = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 Atlas 가 다시 확인해요.` }; }
+        }
+      }
+      // 보내는 길 — 키 없이도 바꿀 수 있다(먼저 고르고 키를 넣어도 된다). 같은 값이면 쓰지 않는다.
+      if (b.route === 'direct' || b.route === 'atlas') {
+        if ((cur.route || 'direct') !== b.route) { cur.route = b.route; changed = true; }
+        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · Google 키)로 보내요.' };
       }
       if (b.r2 && typeof b.r2 === 'object') {
         const raw = b.r2 as Record<string, unknown>;
@@ -2937,6 +3019,9 @@ async function startServer() {
   }
 
   app.post('/api/gemini/generate', async (req, res) => {
+    // 개인판: 옴니(Google)는 원천 길에서만(Atlas 에 없다) — Atlas 길을 골랐으면 Google 키로 만들지 않는다(personalRouteRefusal).
+    const rr = personalRouteRefusal('direct');
+    if (rr) return res.status(rr.status).json({ error: rr.message, code: rr.code, charged: 'none' });
     const shared = (process.env.NANOBANANA_STUDIO_KEY || '').trim();
     const KEY = PERSONAL ? (process.env.SEEDANCE_GEMINI_KEY || '') : (process.env.SEEDANCE_GEMINI_KEY || (shared && shared !== 'managed-by-gateway' ? shared : ''));
     if (!KEY && PERSONAL) return res.status(400).json({ error: '옴니는 Gemini 키가 있어야 해요 — 설정 패널 › 내 키 › Gemini 를 넣어 주세요.' });
@@ -3180,6 +3265,8 @@ async function startServer() {
     if (PERSONAL && !ensurePersonalKeys()) {
       return res.status(503).json({ error: { message: '저장된 키를 아직 여는 중이에요. 잠시 뒤 다시 보내 주세요.' } });
     }
+    // 개인판: Atlas 길을 골랐으면 본인 BytePlus 키로 만들지 않는다(초안 본편 · 대기열 다시 보내기도 — personalRouteRefusal).
+    { const rr = personalRouteRefusal('direct'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
     if (PERSONAL && !apiKey()) {
       return res.status(400).json({ error: { message: '본인 BytePlus 키를 먼저 넣어 주세요 — 설정 패널 맨 위 "내 키".' } });
     }
@@ -3586,6 +3673,8 @@ async function startServer() {
     const billingProjectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
     const model = String(body?.model || '');
     if (!HW_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `HappyWan 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
+    // 개인판: Atlas 길을 골랐으면 본인 알리바바 키로 만들지 않는다(그 길의 HappyWan 은 Atlas 키로 — personalRouteRefusal).
+    { const rr = personalRouteRefusal('direct'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
     if (!hwReady()) return res.status(409).json({ error: { code: 'no_happywan_key', message: PERSONAL ? '설정 › 내 키 에서 본인 HappyWan(알리바바 Model Studio) 키를 넣어 주세요.' : '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
     const gate = await billingGate(billingProject, billingProjectId, model, String(body?.parameters?.resolution || '').toLowerCase());
     if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
@@ -3684,6 +3773,160 @@ async function startServer() {
     } catch (e: any) {
       res.status(500).json({ error: { code: 'network', message: String(e?.message || e) } });
     }
+  });
+
+
+  // ── Atlas Cloud 길 (개인판 26.12.9~ — src/lib/atlas.ts) ─────────────────────────────────────────────────────────────
+  // 개인판 '내 키' 에서 보내는 길을 Atlas Cloud 로 고르면 화면이 Atlas 모양 요청(atlasPayload)을 여기로 보낸다. 서버는 키를 붙여 넘기고,
+  // 응답을 BytePlus 모양(status 소문자 · content.video_url · error{code,message})으로 바꿔 준다 — 카드 · 폴링 · 썸네일 · R2 정리가 같은 길이다.
+  // 카드의 작업 번호는 'atlas-<예측 id>' — 조회 · 본편이 이 접두어로 Atlas 에 간다(길을 원천으로 바꿔도). 회사판에는 없다(404).
+  // Atlas: 만들기 POST /api/v1/model/generateVideo → { code:200, data:{ id } }(문서) 또는 맨 위 예측(모델 페이지) — 둘 다 읽는다.
+  //        조회 GET /api/v1/model/prediction/{id}. 실패 · 시간 초과는 청구 없음(/docs/billing/refunds). 취소 API 없음. 결과는 기본 14일.
+  //        미디어 길에는 X-RateLimit · Retry-After 가 없다(/docs/en/errors) — 화면이 10초마다 묻는 것 말고는 따로 늘리지 않는다.
+  // 만들기는 fetchUnlessSent 로 한 번만 — 보내던 중 끊기면 다시 보내지 않는다(문서: 시간 초과 난 요청이 접수됐을 수 있어 다시 보내면 두 번 청구).
+  const atlasSeen = new Map<string, { at: number; data: any }>();   // 진행 중 조회를 8초 기억(화면이 카드마다 10초에 한 번 — 몰릴 때만)
+  type AtlasQ = { ok: boolean; status?: number; json?: any; error?: { code: string; message: string } };
+  async function atlasQuery(pid: string, timeoutMs: number): Promise<AtlasQ> {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const r = await fetch(`${atlasBase()}/api/v1/model/prediction/${encodeURIComponent(pid)}`, { headers: { Authorization: `Bearer ${atlasKey()}` }, signal: ac.signal });
+      const j: any = await r.json().catch(() => null);
+      const msg = String(j?.msg || j?.message || (j?.error && typeof j.error === 'object' ? j.error.message : '') || '');
+      if (!r.ok) return { ok: false, status: r.status, error: { code: `http_${r.status}`, message: msg } };
+      // HTTP 200 인데 몸통의 code 가 오류(4xx · 5xx)면 그 값으로 — 작업 실패는 예측 안(status:failed)에 오므로 여기에 걸리지 않는다.
+      const p = atlasPrediction(j);
+      if (typeof j?.code === 'number' && j.code >= 400 && typeof p?.status !== 'string') return { ok: false, status: j.code <= 599 ? j.code : 502, error: { code: `atlas_${j.code}`, message: msg } };
+      if (typeof p?.status !== 'string') return { ok: false, status: 502, error: { code: 'bad_response', message: 'Atlas 응답 모양이 낯설어요.' } };
+      return { ok: true, json: j };
+    } catch (e: any) {
+      return { ok: false, status: 502, error: { code: 'network', message: e?.name === 'AbortError' ? 'Atlas 가 제때 답하지 않았어요' : String(e?.message || e) } };
+    } finally { clearTimeout(timer); }
+  }
+  // 만들기 오류 — HTTP 코드별 사람 말(문서 /docs/en/errors 표). 4xx 는 만들기 전 거절이라 청구 없음.
+  const atlasCreateText = (status: number, raw: string): string => {
+    const d = raw ? `\n(Atlas: ${raw.slice(0, 200)})` : '';
+    if (status === 401) return `Atlas Cloud 가 키를 받지 않아요(401) — 설정 › 내 키 에서 Atlas 키를 확인해 주세요.${d}`;
+    if (status === 402) return `Atlas Cloud 잔액이 부족해요(402) — Atlas 콘솔에서 충전한 뒤 다시 보내 주세요.${d}`;
+    if (status === 403) return `이 Atlas 키로는 이 요청을 할 수 없어요(403) — 키 권한을 확인해 주세요.${d}`;
+    if (status === 404) return `이 Atlas 계정에서 그 모델을 쓸 수 없어요(404).${d}`;
+    if (status === 413) return `요청이 너무 커요(413, 50MB 까지).${d}`;
+    if (status === 429) return `Atlas Cloud 에 요청이 몰렸어요(429) — 잠시 뒤 다시 보내 주세요(거절된 요청은 청구되지 않아요).${d}`;
+    if (status === 451) return `이 지역에서는 Atlas Cloud 를 쓸 수 없어요(451).${d}`;
+    if (status === 400) return `Atlas Cloud 가 요청을 거절했어요(400 — 값이 맞지 않음, 청구 없음).${d}`;
+    if (status >= 1000) return `Atlas Cloud 가 요청을 거절했어요(코드 ${status}${status === 1039 ? ' — 콘텐츠 검수' : ''}, 청구 없음).${d}`;
+    return `Atlas Cloud 오류(HTTP ${status}).${d}`;
+  };
+
+  app.post('/api/atlas/tasks', async (req, res) => {
+    if (!PERSONAL) return res.status(404).json({ error: { code: 'not_personal', message: 'Atlas Cloud 길은 개인판에만 있어요.' }, charged: 'none' });
+    const psIn = findPowerShellObject(req.body);
+    if (psIn) return res.status(400).json({ error: { message: `${psIn} 칸이 PowerShell 객체입니다 — 글자로 보내 주세요. ${POWERSHELL_HINT}`, code: 'powershell_object' }, charged: 'none' });
+    const { project: _p, project_id: _pid, ...body } = (req.body && typeof req.body === 'object') ? req.body : {} as any;
+    const model = String(body?.model || '');
+    if (!atlasModelAllowed(model)) return res.status(400).json({ error: { code: 'bad_model', message: `Atlas 로 보낼 수 없는 모델이에요(${model.slice(0, 60)})` }, charged: 'none' });
+    if (!ensurePersonalKeys()) return res.status(503).json({ error: { code: 'keys_pending', message: '저장된 키를 아직 여는 중이에요. 잠시 뒤 다시 보내 주세요.' }, charged: 'none' });
+    // 원천 길을 골랐으면 Atlas 키로 만들지 않는다(Atlas 초안의 본편도 — personalRouteRefusal).
+    { const rr = personalRouteRefusal('atlas'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
+    if (!atlasKey()) return res.status(409).json({ error: { code: 'no_atlas_key', message: '설정 › 내 키 에서 본인 Atlas Cloud API 키를 넣어 주세요.' }, charged: 'none' });
+    const send: any = { ...body, model };
+    if (model === ATLAS_DRAFT_COMPLETE) {
+      // 본편 — draft_id 는 초안의 예측 id 다(문서). 초안 결과에 draft_id 가 따로 실려 있으면 그것으로(무료 조회 한 번).
+      const raw = String(send.draft_id || '');
+      if (!ATLAS_PID_RE.test(raw)) return res.status(400).json({ error: { code: 'bad_draft', message: '초안 작업 번호를 읽지 못했어요.' }, charged: 'none' });
+      const q = await atlasQuery(raw, 8000);
+      const d = q.ok ? atlasPrediction(q.json)?.draft_id : undefined;
+      if (typeof d === 'string' && ATLAS_PID_RE.test(d)) send.draft_id = d;
+    }
+    try {
+      const create = () => fetchUnlessSent(() => fetch(`${atlasBase()}/api/v1/model/generateVideo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${atlasKey()}` },
+        body: JSON.stringify(send),
+      }));
+      const response = await create();
+      const requestId = response.headers.get('x-request-id') || undefined;
+      const text = await response.text();
+      let j: any = null; try { j = JSON.parse(text); } catch { /* 아래 */ }
+      const p = atlasPrediction(j);
+      const pid = typeof p?.id === 'string' ? p.id : '';
+      // HTTP 200 인데 몸통 code 가 오류인 모양도 받는다(문서: 요청 오류는 { code, msg, request_id }).
+      const bodyCode = typeof j?.code === 'number' && j.code !== 200 && j.code !== 0 ? j.code : 0;
+      if (!response.ok || bodyCode || !pid || !ATLAS_PID_RE.test(pid)) {
+        const status = !response.ok ? response.status : bodyCode || 502;
+        // 4xx(408 빼고) · 번호 없는 플랫폼 거절(4자리 code, 예: 1039) = 만들기 전 거절 → 청구 없음. 5xx · 408 · 200 인데 번호를 못 읽음 ·
+        // 번호가 실려 왔는데 오류라고 함 = 만들어졌는지 모름.
+        const charged = pid && response.ok ? 'unknown'
+          : (status >= 400 && status < 500 && status !== 408) || (bodyCode >= 1000 && !pid) ? 'none' : 'unknown';
+        const raw = String(j?.msg || j?.message || (j?.error && typeof j.error === 'object' ? j.error.message : j?.error) || (response.ok ? '' : text) || '');
+        const message = response.ok && !bodyCode
+          ? (pid ? `작업 번호 모양이 낯설어요(${pid.slice(0, 60)}) — 만들어졌을 수 있어요. Atlas 콘솔에서 확인한 뒤 다시 보내 주세요.` : '작업 번호를 읽지 못했어요 — 만들어졌는지 몰라요. Atlas 콘솔에서 확인한 뒤 다시 보내 주세요.')
+          : atlasCreateText(status, raw);
+        console.warn(`[Atlas] 만들기 실패 HTTP ${response.status} code=${bodyCode || '-'} ${raw.slice(0, 200)} (request ${requestId || '-'})`);
+        // 응답 HTTP 는 400~599 만(4자리 code 를 그대로 넘기면 Node 가 던진다)
+        const http = !response.ok ? response.status : bodyCode >= 400 && bodyCode <= 599 ? bodyCode : bodyCode ? 400 : 502;
+        return res.status(http).json({ error: { code: `atlas_http_${status}`, message }, request_id: requestId, charged });
+      }
+      const taskId = atlasTaskIdOf(pid);
+      // R2 정리 — 이 작업이 쓰는 R2 파일을 센다(BytePlus · HappyWan 길과 같이). Atlas 는 URL 을 받아 자기 서버로 가져간다.
+      const urls: string[] = [];
+      for (const k of ['image', 'last_image', 'video']) if (typeof send[k] === 'string') urls.push(send[k]);
+      for (const k of ['reference_images', 'reference_videos', 'reference_audios']) if (Array.isArray(send[k])) urls.push(...send[k].filter((u: unknown) => typeof u === 'string'));
+      const keys = urls.filter(u => isR2Url(u)).map(u => extractR2Key(u)).filter((k): k is string => !!k);
+      if (keys.length) {
+        taskToR2Keys.set(taskId, keys);
+        for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
+      }
+      // 만든 때 · 모델을 디스크에 — 조회가 '끝났는데 결과가 없음' 을 '아직' 과 '만료' 로 가르고, 썸네일이 모델을 안다.
+      taskToProject.set(taskId, { project: '', projectId: '', provider: 'atlas', model: appModelOfAtlas(model) });
+      taskProjectAt.set(taskId, Date.now());
+      saveTaskProjects();
+      console.log(`[Atlas] 만듦 ${taskId} (${model}${send.resolution ? ` · ${send.resolution}` : ''}${send.duration !== undefined ? ` · ${send.duration}s` : ''}${keys.length ? ` · R2 ${keys.length}` : ''}) request ${requestId || '-'}`);
+      res.json({ id: taskId, status: 'queued', provider: 'atlas', request_id: requestId });
+    } catch (error: any) {
+      console.error('[Atlas] 만들기 오류:', error?.message || error);
+      const net = error?.message === 'fetch failed' || error?.name === 'TypeError';
+      const msg = neverSent(error) ? `Atlas Cloud 에 연결하지 못했어요(${error?.cause?.code || '연결 실패'}) — 요청이 나가지 않아 청구가 없어요. 인터넷을 확인하고 재생성(✦)하세요.`
+        : net ? `Atlas Cloud 에 보내는 중 연결이 끊겨 답을 받지 못했어요(${error?.cause?.code || '끊김'}) — 요청이 들어갔다면 청구될 수 있어요. 다시 만들기 전에 Atlas 콘솔에서 확인해 주세요.`
+        : String(error?.message || error);
+      res.status(500).json({ error: msg, ...(neverSent(error) ? { charged: 'none' } : net ? { charged: 'unknown' } : {}) });
+    }
+  });
+
+  app.get('/api/atlas/tasks/:id', async (req, res) => {
+    if (!PERSONAL) return res.status(404).json({ error: { code: 'not_personal', message: 'Atlas Cloud 길은 개인판에만 있어요.' } });
+    const id = String(req.params.id || '');
+    const pid = atlasPidOf(id);
+    if (!isAtlasTaskId(id) || !ATLAS_PID_RE.test(pid)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    if (!ensurePersonalKeys() || !atlasKey()) return res.status(503).json({ error: { code: 'no_atlas_key', message: 'Atlas 키가 없어 확인하지 못했어요(키를 넣으면 이어서 확인해요).' } });
+    lastClientPoll.set(id, Date.now());
+    const seen = atlasSeen.get(id);
+    if (seen && Date.now() - seen.at < 8_000) return res.json(seen.data);
+    const madeAt = taskProjectAt.get(id) || 0;
+    const q = await atlasQuery(pid, 7000);
+    if (!q.ok) {
+      // 404 — Atlas 가 이 작업을 모른다(기록 보관이 끝났거나 다른 계정 키). 만든 지 하루가 안 됐으면 키가 바뀌었을 수 있어 닫지 않는다
+      // (화면은 HTTP 오류를 '다음에 다시' 로 읽는다). 하루가 넘었으면(또는 언제 만들었는지 모르면) 만료로 닫는다 — 영영 묻지 않게.
+      if (q.status === 404 && (!madeAt || Date.now() - madeAt > 24 * 3600_000)) {
+        const gone = { id, model: taskToProject.get(id)?.model || '', provider: 'atlas', status: 'expired',
+          error: { code: 'TaskNotFound', message: 'Atlas 에서 이 작업을 더는 찾을 수 없어요(보관 기간이 지났거나 다른 계정 키).' } };
+        handleTaskStatus(id, gone);
+        return res.json(gone);
+      }
+      return res.status(q.status && q.status >= 400 ? q.status : 502).json({ error: q.error });
+    }
+    const data = atlasNormalize(q.json, id, taskToProject.get(id)?.model || '', madeAt);
+    if (data.status === 'succeeded') { learnAtlasResultHost(data.content?.video_url); learnAtlasResultHost(data.content?.last_frame_url); }
+    // 처음 성공을 본 순간 썸네일 예약 · R2 정리를 화면에 알리기 '전에'(HappyWan 길과 같은 순서). 개인판은 시트 보고가 없다.
+    handleTaskStatus(id, data);
+    if (data.status === 'queued' || data.status === 'running') atlasSeen.set(id, { at: Date.now(), data }); else atlasSeen.delete(id);
+    res.json(data);
+  });
+
+  // 취소 — Atlas 에는 취소 API 가 없다(문서에서 찾지 못함). 거절하고 이유를 준다 — 화면은 카드를 그대로 두고 계속 확인한다(돈 낸 영상을 받게).
+  app.delete('/api/atlas/tasks/:id', (req, res) => {
+    if (!PERSONAL) return res.status(404).json({ error: { code: 'not_personal', message: 'Atlas Cloud 길은 개인판에만 있어요.' } });
+    res.status(409).json({ error: { code: 'AtlasNoCancel', message: 'Atlas Cloud 는 보낸 작업을 취소하는 기능이 없어요 — 끝까지 만들어지고 요금도 그대로예요. 다 되면 카드에 나와요.' } });
   });
 
   if (process.env.NODE_ENV !== 'production') {

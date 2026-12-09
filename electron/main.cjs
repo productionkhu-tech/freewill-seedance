@@ -77,7 +77,8 @@ const COMPANY_ENV = [
 function preparePersonal() {
   for (const k of COMPANY_ENV) delete process.env[k];
   // 주소를 바꾸는 시험용 스위치도 설치본에서는 받지 않는다(진짜 BytePlus · 진짜 게이트웨이 키 확인으로만).
-  if (app.isPackaged) for (const k of ['SEEDANCE_BP_BASE', 'SEEDANCE_GATEWAY_URL', 'SEEDANCE_GATEWAY', 'SEEDANCE_GEMINI_BASE', 'SEEDANCE_ASSETS_TEST_GATEWAY', 'SEEDANCE_ASSETS_TEST_TOKEN']) delete process.env[k];
+  // SEEDANCE_ATLAS_BASE(26.12.9~) — Atlas 시험용 가짜 서버 주소. 서버도 127.0.0.1 만 받지만 설치본은 아예 받지 않는다(본인 Atlas 키가 진짜 Atlas 로만 가게).
+  if (app.isPackaged) for (const k of ['SEEDANCE_BP_BASE', 'SEEDANCE_GATEWAY_URL', 'SEEDANCE_GATEWAY', 'SEEDANCE_GEMINI_BASE', 'SEEDANCE_ASSETS_TEST_GATEWAY', 'SEEDANCE_ASSETS_TEST_TOKEN', 'SEEDANCE_ATLAS_BASE']) delete process.env[k];
   if (!process.env.SEEDANCE_PERSONAL_KEYS_FILE || app.isPackaged) {
     process.env.SEEDANCE_PERSONAL_KEYS_FILE = path.join(app.getPath('userData'), 'personal-keys.bin');
   }

@@ -10,7 +10,9 @@ import { makeFixtures } from './lib/fixtures.mjs';
 import { CASES, changedFiles, diffText, select, unlisted } from './lib/select.mjs';
 import { checklist } from './lib/checklist.mjs';
 import { friction, typicalSeconds } from './lib/friction.mjs';
-import { types, gateway } from './lib/units.mjs';
+import { types, gateway, atlas, atlasE2e } from './lib/units.mjs';
+// 앱 슬롯을 쓰지 않는(또는 따로 쓰는) 확인 — 늘 돈다. atlas-e2e 는 슬롯 9 로 개인판을 혼자 띄운다(아래 시험들보다 먼저 끝난다).
+const UNITS = ['types', 'gateway', 'atlas', 'atlas-e2e'];
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : (process.argv[i + 1] || '').startsWith('--') || i + 1 >= process.argv.length ? true : process.argv[i + 1]; };
 const base = String(arg('base', 'HEAD')), RESULTS = path.join(HARNESS, '.results');
@@ -28,13 +30,13 @@ const list = checklist(files, diffText(base));
 if (list.length) { console.log('읽고 답할 것:'); for (const x of list) console.log(`  · [${x.id}] ${x.text}`); }
 
 function report(d) {
-  const rows = ['types', 'gateway', ...Object.keys(CASES)].map((c) => [c, d.results[c]]);
+  const rows = [...UNITS, ...Object.keys(CASES)].map((c) => [c, d.results[c]]);
   const mark = (r) => (!r ? '안 함' : r.void ? '무효(도중에 코드 바뀜)' : r.pass ? '통과' : r.state || '실패');
-  const need = new Set(['types', 'gateway', ...picked.cases, ...want]);   // 일부만 돌렸어도 바뀐 것에 필요한 것은 다 적는다
+  const need = new Set([...UNITS, ...picked.cases, ...want]);   // 일부만 돌렸어도 바뀐 것에 필요한 것은 다 적는다
   const lines = [`확인 ${d.stamp} (${new Date().toLocaleString('sv-SE')})`, ...rows.map(([c, r]) => `  ${c.padEnd(14)} ${mark(r)}${r ? `  ok ${r.ok} fail ${r.fail}${r.skip ? ` 못함 ${r.skip}` : ''}  ${r.sec}초${r.boots > 1 ? `  (앱 ${r.boots}번째에 뜸)` : ''}` : ''}${need.has(c) ? '' : '  · 이번 바뀐 것과 무관'}`)];
   const short = rows.filter(([c]) => need.has(c)), fail = short.filter(([, r]) => !r || !r.pass || r.void);
   lines.push(fail.length ? `✗ 아직: ${fail.map(([c, r]) => `${c}(${mark(r)})`).join(', ')}` : `✓ 필요한 ${short.length}가지 모두 이 코드에서 통과`);
-  const ranOk = ['types', 'gateway', ...want].every((c) => d.results[c]?.pass && !d.results[c].void);
+  const ranOk = [...UNITS, ...want].every((c) => d.results[c]?.pass && !d.results[c].void);
   return { text: lines.join('\n'), ok: !fail.length, ranOk };
 }
 if (arg('gate', false)) {
@@ -47,14 +49,14 @@ if (arg('gate', false)) {
 }
 if (arg('plan', false)) {
   for (const [f, r, c] of picked.why) console.log(`  ${r.padEnd(6)} ${f} → ${c}`);
-  console.log(`돌릴 것: types, gateway, ${want.join(', ') || '(없음)'} · 약 ${Math.ceil(want.reduce((n, c) => n + typicalSeconds(c, CASES[c]) + 15, 0) / Number(arg('slots', 2)) / 60)}분(${arg('slots', 2)}벌)`);
+  console.log(`돌릴 것: ${UNITS.join(', ')}, ${want.join(', ') || '(없음)'} · 약 ${Math.ceil(want.reduce((n, c) => n + typicalSeconds(c, CASES[c]) + 15, 0) / Number(arg('slots', 2)) / 60)}분(${arg('slots', 2)}벌)`);
   process.exit(0);
 }
 
 const d = load();
 const keep = (c, r) => { d.results[c] = r; fs.mkdirSync(RESULTS, { recursive: true }); fs.writeFileSync(file, JSON.stringify(d, null, 1)); };
 const same = () => stampOf() === stamp;
-for (const [c, fn] of [['types', types], ['gateway', gateway]]) {
+for (const [c, fn] of [['types', types], ['gateway', gateway], ['atlas', atlas], ['atlas-e2e', atlasE2e]]) {
   const r = await fn();
   keep(c, { ...r, at: Date.now(), void: !same() });
   console.log(`${r.pass ? 'ok  ' : 'FAIL'} ${c}  ${r.note || ''}`);

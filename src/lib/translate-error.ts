@@ -44,8 +44,12 @@ export function byteplusErrorText(data: any): string {
 
 /** ctx.hasAsset — 그 요청에 BytePlus 에셋(asset://) 레퍼런스가 있었나. 에셋 쪽 오류 문구는 BytePlus 가 정확히 밝히지 않아 이것으로 덧붙인다.
  *  ctx.model — 카드의 모델. 알리바바(HappyWan) 카드는 BytePlus 문구('BytePlus 가 막았어요' · 에셋 인증)를 타지 않고 hwErrorText 로만 읽는다. */
-export function translateError(error: string, ctx?: { hasAsset?: boolean; model?: string }): string {
+export function translateError(error: string, ctx?: { hasAsset?: boolean; model?: string; atlas?: boolean }): string {
   if (!error) return '알 수 없는 오류가 발생했습니다.';
+  // 개인판 서버가 '지금 고른 보내는 길이 아니라서' · '키를 아직 읽는 중이라서' 보내지 않은 것(server.ts personalRouteRefusal) — 글이 곧 안내다. 어느 길 카드든 같다.
+  if (/^(route_mismatch|keys_pending): /.test(error)) return error.replace(/^(route_mismatch|keys_pending): /, '');
+  // Atlas Cloud 로 보낸 카드(작업 번호 atlas-…, 개인판 26.12.9~)는 모델과 상관없이 Atlas 문구로 — BytePlus · 알리바바 안내가 섞이지 않게.
+  if (ctx?.atlas) return atlasErrorText(error);
   if (ctx?.model && brandOf(ctx.model) === 'alibaba') return hwErrorText(error);
   // 에셋을 썼는데 '못 받음 · 잘못된 값' 류로 거절되면 흔한 원인을 덧붙인다(정확한 문구는 아직 본 적 없음 — 단정하지 않는다).
   // 좁게: 에셋 · 레퍼런스 주소(…_url) · 리소스를 말하는 오류만 — 비율 · 길이 · 4K 같은 다른 거절에는 붙이지 않는다.
@@ -60,6 +64,23 @@ export function translateError(error: string, ctx?: { hasAsset?: boolean; model?
 // no_happywan_key · TaskNotFound(UNKNOWN — 24시간 지남) · Canceled. 코드 이름은 문서 error-code(12/8)에서: InvalidApiKey 401 · AccessDenied 403 ·
 // Arrearage · InvalidParameter · DataInspectionFailed · InvalidFile.* · InvalidURL.* 400 · Throttling.* 429 · InternalError(.Timeout) 500 · ServiceUnavailable 503.
 // 알리바바는 실패한 작업을 과금하지 않는다(문서) — 만들기 거절도 작업이 안 생겨 과금이 없다. TaskNotFound 만 모른다.
+// ── Atlas Cloud(개인판 26.12.9~) 오류 ──
+// 만들기 거절은 서버가 사람 말로 만들어 'atlas_http_<HTTP>: 글' 로 싣는다(server.ts atlasCreateText — 401 · 402 · 403 · 404 · 413 · 429 · 451).
+// 생성 실패는 조회의 error · error_code → 'atlas_<코드>: 글'(1039 = 콘텐츠 검수, /docs/en/errors). 시간 초과 'Timeout'. Atlas 는 실패 · 시간 초과를 청구하지 않는다.
+export function atlasErrorText(error: string): string {
+  const has = (re: RegExp) => re.test(error);
+  if (has(/no_atlas_key/)) return 'Atlas Cloud 키가 없어요 — 설정 › 내 키 에서 본인 Atlas Cloud 키를 넣어 주세요.';
+  const madeByApp = /^atlas_http_\d+: ([\s\S]+)$/.exec(error);
+  if (madeByApp) return madeByApp[1];
+  if (has(/atlas_1039|moderat|content (policy|safety)|sensitive|inappropriate/i)) return 'Atlas 콘텐츠 검수에 걸렸어요(청구 없음) — 프롬프트나 레퍼런스(이미지 · 영상 · 오디오)를 바꿔 다시 보내 주세요. 실존 인물 사진은 막힐 수 있어요.';
+  if (has(/^Timeout\b/)) return 'Atlas 가 시간 안에 끝내지 못해 닫았어요(청구 없음) — 다시 보내 주세요.';
+  if (has(/^(MediaExpired|TaskNotFound): /)) return error.replace(/^\w+: /, '');
+  if (has(/Failed to fetch|NetworkError/)) return '네트워크 오류: 인터넷 연결을 확인해 주세요.';
+  const failed = /^(atlas_\d+|Failed): ([\s\S]*)$/.exec(error);
+  if (failed) return `Atlas Cloud 에서 생성에 실패했어요(청구 없음).${failed[2] ? `\n(Atlas: ${failed[2]})` : ''}`;
+  return /^[A-Za-z][\w.]*(: |$)/.test(error) ? `Atlas Cloud 오류: ${error}` : error;
+}
+
 export function hwErrorText(error: string): string {
   const has = (re: RegExp) => re.test(error);
   if (has(/no_happywan_key/)) return PERSONAL ? 'HappyWan 키가 없어요 — 설정 › 내 키 에서 본인 알리바바 키를 넣어 주세요.' : '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.';
