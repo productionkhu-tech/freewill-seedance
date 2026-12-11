@@ -39,6 +39,10 @@
 - 새 시험: `cases/이름.mjs` 를 쓰고 `lib/select.mjs` 의 CASES · RULES 에 적는다
 - `atlas/`(개인판 Atlas Cloud 길, 26.12.9~) — `schemas.json` 모델 페이지의 원본 Input 스키마 · `payload-check.ts` 앱이 만드는 요청을 스키마에 대 봄(앱 안 띄움) · `e2e.mjs` 개인판 앱(`fakes/app-personal.cjs`, 슬롯 9)을 가짜 Atlas 에 붙여 끝까지. verify 가 늘 돌린다(`atlas` · `atlas-e2e`). 가짜 Atlas 는 `fakes/byteplus.mjs` 안 — 스키마를 어기면 400.
 
+- `minimax/`(MiniMax H3, 26.12.12~) — `payload-check.ts` 앱이 만드는 요청을 가짜 MiniMax 와 같은 규칙(`fakes/minimax-rules.mjs` — 문서대로)에 대 봄 · 응답 · 오류 · 과금 판정(앱 안 띄움, units `mm-payload`) ·
+  `e2e-personal.mjs` 개인판 앱(슬롯 10)을 가짜 MiniMax 에 붙여 끝까지(units `mm-personal`) · `real-smoke.mjs` 진짜 MiniMax 한 편(**돈이 나간다** — `MINIMAX_API_KEY` 가 있을 때만, verify 는 안 부른다).
+  회사판은 `cases/minimax.mjs`. 가짜 MiniMax 는 `fakes/byteplus.mjs` 안(`/v2/*` · 결과 `/mmv/` — 주소에 만료 시각, 지나면 403).
+
 ## 알아낸 것
 
 - 시험용 `npx.cmd` 에 **한글 경로를 적지 말 것** — cmd 가 .cmd 를 OEM 코드 페이지로 읽어 경로가 깨지고 서버가 안 뜬다(12/9). 환경변수(`%REPO%`)로 넘긴다.

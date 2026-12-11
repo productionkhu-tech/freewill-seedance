@@ -1309,6 +1309,9 @@ interface AppState {
   // 키가 빠진 뒤 옛 값이 남아 모델이 보이면 안 된다. 모르는 동안(false)은 숨긴다 — 서버도 키가 없으면 생성 전에 거절한다(409).
   happywanOn: boolean;
   setHappywanOn: (v: boolean) => void;
+  // Transient: MiniMax 키가 있나(26.12.12~) — 회사판은 /api/team 의 minimax(게이트웨이 키), 개인판은 '내 키' 상태. happywanOn 과 같은 까닭으로 저장하지 않는다.
+  minimaxOn: boolean;
+  setMinimaxOn: (v: boolean) => void;
   // Transient(개인판 26.12.9~): 보내는 길 · Atlas 키가 있나 — 서버 '내 키' 상태(/api/personal/status)를 App.tsx 가 올린다. 저장하지 않는다(서버가 원본).
   personalRoute: 'direct' | 'atlas';
   atlasOn: boolean;
@@ -1661,8 +1664,31 @@ const MAGI2 = {
   defaults: { resolution: '1080p', ratio: '16:9', duration: 5 },
 };
 
+// ── MiniMax H3 · H3 Highspeed (26.12.12~) — 네 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────────────
+// 문서(platform.minimax.io, 2026-12-12) — 요청 · 응답 · 미확인은 src/lib/minimax.ts 머리 주석이 원본. 진짜 키로 한 편도 안 만들었다.
+//   모드: 글→영상(비율 꼭 · adaptive 안 됨 — noAdaptive) · 첫 프레임 · 첫+끝(둘 다 비율 adaptive 고정) · 레퍼런스(이미지 9 · 영상 3 · 오디오 3, 모두 12개).
+//         프레임과 레퍼런스는 못 섞는다. 편집 · 연장 · 초안 · 같은 시드 · 마지막 프레임 반환 없음.
+//   해상도 H3 480P · 768P · 2K / Highspeed 480P · 768P(앱 값은 소문자 768p · 2k) · 길이 4~15초 정수(자동 없음) · 소리 켬/끔.
+//   파일: 이미지 jpg/png/webp/heic 30MB · 변 256~5760px · 가로÷세로 0.4~2.5 / 영상 mp4/mov 50MB · 각 2~15초 · 합계 15초 · 같은 변 · 비율 / 오디오 wav/mp3 15MB · 합계 15초.
+//   값(출력 1초): H3 480P ≈$0.038 · 768P $0.08 · 2K $0.13 / Highspeed 480P $0.04 · 768P $0.06 · 입력 이미지 5장 넘으면 장당 $0.04. 실패 과금은 문서에 없다(모름).
+//   한도: 분당 300 · 동시 30(계정). 작업 기록 7일.
+const MINIMAX = {
+  provider: 'minimax' as const,
+  modes: ['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference'] as GenerationMode[],
+  dur: [4, 15] as [number, number], noAutoDuration: true,
+  imgMax: 9, vidMax: 3, audMax: 3, refTotalMax: 12,
+  refVideoSec: 15, refAudioSec: 15,
+  mediaShape: { image: { minPx: 256, maxPx: 5760, maxRatio: 2.5 }, video: { minPx: 256, maxPx: 5760, maxRatio: 2.5, maxMB: 50 } } as MediaShape,
+  noLastFrame: true,
+  adaptiveOnly: ['image_to_video_first', 'image_to_video_first_last'] as GenerationMode[],
+  noAdaptive: ['text_to_video'] as GenerationMode[],
+};
+
 export const MODELS: {
-  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba' | 'sandai';
+  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax';
+  //   noAdaptive   비율 adaptive 를 받지 않는 모드(26.12.12~ MiniMax 글→영상). 그 모드에서는 목록에서 빠지고, 남은 adaptive 는 기본 비율로 나간다.
+  //   refTotalMax  레퍼런스 모드에서 이미지 · 영상 · 오디오를 합친 개수 상한(MiniMax 12). 없으면 종류별 한도만.
+  noAdaptive?: GenerationMode[]; refTotalMax?: number;
   // ── 개인판 Atlas Cloud 길(26.12.9~, src/lib/atlas.ts) ── 없으면 예전 그대로다(시댄스 · HappyWan · 옴니 모두 안 적는다).
   //   atlasOnly    Atlas 로만 보낼 수 있다(원천 API 연결이 없다 — MAGI-2). 원천 모드 · 회사판에서는 목록에 안 보인다.
   //   modes        고를 수 있는 모드. 없으면 GENERATION_MODES 6개 전부.
@@ -1732,6 +1758,18 @@ export const MODELS: {
   { id: 'happywan-prime', name: 'HappyWan Prime', ...HAPPYWAN,
     notes: ['HappyWan 의 빠른 판 — 기능은 같고 생성 값이 약 1.4배(넣은 영상 값은 더 싸다). 급할 때만.',
       '팀에 HappyWan 키가 있을 때만 보인다. 회사 전체 동시 한도를 같이 쓴다(넘치면 대기열).'] },
+  // ── MiniMax (26.12.12~) — 위 MINIMAX 주석. H3 는 2K 까지, Highspeed 는 768P 까지(더 싸고 빠른 판). ──
+  { id: 'MiniMax-H3', name: 'MiniMax H3', ...MINIMAX, res: ['480p', '768p', '2k'],
+    defaults: { resolution: '768p', ratio: '16:9', duration: 5 },
+    notes: ['MiniMax 모델 — 팀에 MiniMax 키가 있을 때만 보인다(개인판은 내 키 · 원천 길에서만). 길이 4~15초(자동 없음), 480p · 768p · 2k. 소리 켬/끔.',
+      '글→영상은 비율을 꼭 고른다(adaptive 안 됨). 첫 프레임 · 첫+끝 프레임은 비율이 사진을 따른다(adaptive 고정).',
+      '레퍼런스는 이미지 9 · 영상 3 · 오디오 3, 모두 합쳐 12개까지 · 영상 · 오디오는 각 2~15초 · 합계 15초. 프레임과 레퍼런스는 한 요청에 못 섞는다. 편집 · 연장 · 초안 · 마지막 프레임 반환은 없다.',
+      '프롬프트에서 레퍼런스는 [Image 1] · [Video 1] · [Audio 1] 처럼 쓰면 보낼 때 reference image 1 · reference video 1 · reference audio 1 로 바뀐다.',
+      'BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다. 생성 중(running)인 작업은 취소할 수 없다(대기 중만).'] },
+  { id: 'MiniMax-H3-Highspeed', name: 'MiniMax H3 Highspeed', ...MINIMAX, res: ['480p', '768p'],
+    defaults: { resolution: '768p', ratio: '16:9', duration: 5 },
+    notes: ['MiniMax H3 의 빠른 판 — 기능은 같고 해상도는 480p · 768p 까지(2k 없음). 같은 해상도면 H3 보다 싸다(768p 기준 약 3/4).',
+      '팀에 MiniMax 키가 있을 때만 보인다. 동시 30개 한도(계정)를 H3 와 같이 쓴다.'] },
   // ── Seedance 2.5 (official, 2026-08-07) ─────────────────────────────────────────────
   // The demo endpoint that used to sit beside this row was retired 2026-08-14; projects
   // saved on it are moved here at hydration (LEGACY_MODEL_IDS in src/lib/model-access.ts),
@@ -2274,6 +2312,8 @@ function applyModeConstraints<T extends { ratio: string; duration: number }>(
   if (ratioLockedFor(model, mode)) out.ratio = 'adaptive';
   // 비율 목록을 따로 적은 모델(MAGI-2 — adaptive 없음)은 목록 밖 값을 기본 비율로. 안 적은 모델은 예전 그대로.
   else if (m?.ratios && !m.ratios.includes(out.ratio)) out.ratio = m.defaults?.ratio ?? m.ratios[0];
+  // 그 모드에서 adaptive 를 안 받는 모델(MiniMax 글→영상, 26.12.12~) — 남은 adaptive 는 기본 비율로(패널도 같은 값을 보인다 — modelRatiosFor).
+  else if (out.ratio === 'adaptive' && m?.noAdaptive?.includes(mode)) out.ratio = m.defaults?.ratio ?? '16:9';
   if (durationLockedFor(model, mode)) out.duration = -1;
   // 자동 길이가 없는 모델(MAGI-2)은 -1 을 기본 길이로.
   else if (m?.noAutoDuration && out.duration === -1) out.duration = m.defaults?.duration ?? m.dur?.[0] ?? 5;
@@ -2285,6 +2325,15 @@ export function modelModes(model: string): GenerationMode[] {
 }
 export function modelRatios(model: string): string[] {
   return MODELS.find(m => m.id === model)?.ratios ?? SEEDANCE_RATIOS;
+}
+// 이 모드에서 고를 수 있는 비율 — adaptive 를 안 받는 모드(noAdaptive, MiniMax 글→영상)면 빼고. 안 적은 모델 · 모드는 modelRatios 그대로.
+export function modelRatiosFor(model: string, mode: GenerationMode): string[] {
+  const list = modelRatios(model);
+  return MODELS.find(m => m.id === model)?.noAdaptive?.includes(mode) ? list.filter(r => r !== 'adaptive') : list;
+}
+// 레퍼런스 모드의 합계 상한(MiniMax 12). 없으면 undefined — 종류별 한도만 본다.
+export function modelRefTotalMax(model: string): number | undefined {
+  return MODELS.find(m => m.id === model)?.refTotalMax;
 }
 export function modelHasAutoDuration(model: string): boolean {
   return !MODELS.find(m => m.id === model)?.noAutoDuration;
@@ -2324,7 +2373,7 @@ export function settingsDefaultsFor(model: string, mode: GenerationMode): { reso
   // 저장된다. 480p 가 저장되면 Draft 를 꺼도 480p 가 남는다.
   const withMode = applyModeConstraints(model, mode, base);
   // Structural validity last — a default is worthless if the model can't accept it.
-  if (!modelResolutions(model).includes(withMode.resolution)) withMode.resolution = '720p';
+  if (!modelResolutions(model).includes(withMode.resolution)) withMode.resolution = fallbackResolution(model);
   if (withMode.duration !== -1) {
     const [lo, hi] = modelDurationRange(model);
     withMode.duration = Math.max(lo, Math.min(hi, withMode.duration));
@@ -2336,15 +2385,23 @@ export function settingsDefaultsFor(model: string, mode: GenerationMode): { reso
 // Which backend a model routes to. Gemini Omni → Interactions API (server
 // /api/gemini/*, key NANOBANANA_STUDIO_KEY); everything else → BytePlus. This is
 // the single switch the send path / settings UI branch on. Default byteplus.
-export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' | 'sandai' {
+export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' {
   return MODELS.find(m => m.id === model)?.provider || 'byteplus';
 }
-// 작업 조회 · 취소 주소 — 카드의 모델로 고른다(26.12.08~ HappyWan). 서버가 알리바바 응답을 BytePlus 모양으로 바꿔 주므로
-// 폴링 · 취소 코드는 같다. 모르는 모델 · 옛 카드는 BytePlus 그대로.
+// 작업 조회 · 취소 주소 — 카드의 모델로 고른다(26.12.08~ HappyWan · 26.12.12~ MiniMax). 서버가 그 회사 응답을 BytePlus 모양으로 바꿔 주므로
+// 폴링 · 취소 코드는 같다. 모르는 모델 · 옛 카드는 BytePlus 그대로. 카드의 모델(usedSettings.model)은 저장되므로 껐다 켜도 같은 길로 묻는다.
 // Atlas 로 보낸 카드(작업 번호 'atlas-…', 26.12.9~)는 모델과 상관없이 Atlas 길 — 그 뒤 보내는 길을 원천으로 바꿔도 그 카드는 Atlas 에 묻는다.
 export function taskApiBase(model?: string, taskId?: string): string {
   if (isAtlasTaskId(taskId)) return '/api/atlas/tasks';
-  return modelProvider(model || '') === 'alibaba' ? '/api/happywan/tasks' : '/api/byteplus/tasks';
+  const p = modelProvider(model || '');
+  return p === 'alibaba' ? '/api/happywan/tasks' : p === 'minimax' ? '/api/minimax/tasks' : '/api/byteplus/tasks';
+}
+// 그 모델의 키가 지금 있나(원천 길) — 팀 · 내 키로 받는 회사(HappyWan · MiniMax)만 따진다. 나머지는 늘 true.
+export function providerKeyOn(model: string): boolean {
+  const p = modelProvider(model);
+  if (p === 'alibaba') return (useAppStore.getState() as any).happywanOn === true;
+  if (p === 'minimax') return (useAppStore.getState() as any).minimaxOn === true;
+  return true;
 }
 
 // ── 개인판 보내는 길(26.12.9~) — 원천 API(BytePlus · 알리바바 · Google 직통) / Atlas Cloud ──────────────────────
@@ -2388,6 +2445,13 @@ export function modelResolutions(model: string): string[] {
   if (model.includes('fast') || model.includes('mini')) return ['480p', '720p'];
   return ['480p', '720p', '1080p', '4k'];
 }
+// 저장값이 그 모델에 없을 때 기본으로 갈 해상도 — 예전 그대로 720p, 그 모델에 720p 가 없으면(MiniMax 768p · MAGI-2 1080p) 그 모델 기본값.
+export function fallbackResolution(model: string): string {
+  const ok = modelResolutions(model);
+  if (ok.includes('720p')) return '720p';
+  const d = MODELS.find(m => m.id === model)?.defaults?.resolution;
+  return d && ok.includes(d) ? d : ok[0] || '720p';
+}
 
 // Structural ∩ policy. 4k is gated only for models in FOUR_K_GRANTS (model-access.ts) — 26.11.1801~ that is Seedance 2.5,
 // on the billing project's sheet column F ('2.5 4K 허용', default off). Every other model with 4k structurally (2.0, Omni)
@@ -2412,7 +2476,8 @@ export function clampResolution(model: string, res: string, allow4k: boolean): s
   if (ok.includes(res)) return res;
   // 360p exists only on Gemini Omni 1.1, 480p only on Seedance — neither model sees the
   // other's rung, because every step is filtered through `ok` first.
-  const ladder = ['4k', '1080p', '720p', '480p', '360p'];
+  // 2k · 768p 는 MiniMax 만(26.12.12~) — 다른 모델의 ok 에는 없어서 그 모델들의 걸음은 예전과 같다(768p 저장값 → 720p, 2k → 1080p).
+  const ladder = ['4k', '2k', '1080p', '768p', '720p', '480p', '360p'];
   // Lowest tier this model offers. Every res list is written low→high, so it's ok[0] —
   // but derive it from the ladder instead of trusting that ordering, because this is the
   // value someone lands on by accident and it must never be the expensive one.
@@ -2547,7 +2612,8 @@ export function isModelAllowed(model: string, state: {
   // 개인판 보내는 길(26.12.9~): 그 길로 못 보내는 모델은 막는다(Atlas 길의 옴니 · 원천 길의 MAGI-2). 회사판은 늘 원천 길이라 MAGI-2 만 걸린다.
   if (!modelOnRoute(model)) return false;
   // HappyWan 키는 원천 길에서만 본다 — Atlas 길은 Atlas 키 하나로 보낸다(키가 없으면 보내기 · 서버가 이유를 말한다).
-  if (sendRoute() === 'direct' && modelProvider(model) === 'alibaba' && !(useAppStore.getState() as any).happywanOn) return false;
+  // MiniMax(26.12.12~)도 같다 — 키가 없으면 숨긴다(Atlas 길에는 아예 없어 위 modelOnRoute 가 먼저 막는다).
+  if (sendRoute() === 'direct' && !providerKeyOn(model)) return false;
   const grant = MODEL_GRANTS[model];
   if (!grant) return true;
   return findBillingProject(state.billingProjects, state.billingProjectKey)?.[grant] === true;
@@ -2601,6 +2667,8 @@ export const useAppStore = create<AppState>()(
       setTrackerReachable: (v) => { if (get().trackerReachable !== v) set({ trackerReachable: v }); },
       happywanOn: false,
       setHappywanOn: (v) => { if (get().happywanOn !== v) set({ happywanOn: v }); },
+      minimaxOn: false,
+      setMinimaxOn: (v) => { if (get().minimaxOn !== v) set({ minimaxOn: v }); },
       personalRoute: 'direct',
       atlasOn: false,
       setPersonalRoute: (route, atlasOn) => { if (get().personalRoute !== route || get().atlasOn !== atlasOn) set({ personalRoute: route, atlasOn }); },
@@ -3335,8 +3403,8 @@ export const useAppStore = create<AppState>()(
             window.dispatchEvent(new CustomEvent('seedance:cancel-failed', {
               detail: {
                 taskId,
-                // Atlas Cloud 는 취소 API 가 없다(26.12.9~) — 서버가 그 까닭을 글로 준다.
-                message: code === 'AtlasNoCancel' && said ? said
+                // Atlas Cloud 는 취소 API 가 없다(26.12.9~) · MiniMax 는 생성 중 · 끝난 작업을 취소하지 않는다(26.12.12~) — 서버가 그 까닭을 글로 준다.
+                message: (code === 'AtlasNoCancel' || code.startsWith('MiniMax')) && said ? said
                   : running
                   ? '이미 생성이 시작되어 취소할 수 없습니다. 완료될 때까지 진행됩니다 (크레딧은 소모됩니다).'
                   : `취소 실패 (${res.status}). 작업은 계속 진행됩니다.`,
@@ -3617,8 +3685,8 @@ function patchLoadedProject(p: Project, resetStaleDraft: boolean): Project {
   // A format this model doesn't offer is dropped rather than carried — same rule
   // as the resolution clamp right below, and it keeps the send path honest.
   if (s.output_format && !modelOutputFormats(s.model).includes(s.output_format)) delete s.output_format;
-  // Clamp resolution to what THIS model supports (Fast/Mini: no 1080p)
-  if (!modelResolutions(s.model).includes(s.resolution)) s.resolution = '720p';
+  // Clamp resolution to what THIS model supports (Fast/Mini: no 1080p) — 720p 가 없는 모델(MiniMax · MAGI-2)은 그 모델 기본값으로(fallbackResolution)
+  if (!modelResolutions(s.model).includes(s.resolution)) s.resolution = fallbackResolution(s.model);
   // Same rule for the Omni task. A project saved on 1.1 with 'extend' that is then
   // switched to the Flash preview has a task the preview never offered, and the API
   // would NOT reject it (it validates the schema, not the model) — it would just

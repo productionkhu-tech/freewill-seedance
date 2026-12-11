@@ -13,6 +13,7 @@ import {
   modelOutputFormat, modelRefVideoSec, modelRefAudioSec, modelRefVideoMaxPx, modelMediaShape, refVideoMinSecFor, modelAllowsAudioOnly, modelOmniTasks,
   resolveOmniTask, modelHasFirstLastFrame, modelExtendMaxSrcSec, ratioLockedFor, durationLockedFor, modelGrant,
   modeRefCaps, omniTaskRefCaps, settingsDefaultsFor, defaultSettings, GenerationMode, GenerationSettings,
+  modelModes, modelRefTotalMax, modelHasAutoDuration,
 } from '../store';
 import { PICKABLE_MODELS, useAppStore } from '../store';
 import { kindOf, isPowerShellObject, POWERSHELL_HINT, AGENT_LIMITS } from './agent-input';
@@ -53,6 +54,8 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
   const omni = modelProvider(model) === 'gemini';
   if (has('mode') && !omni && !AGENT_MODES.includes(req.mode as GenerationMode)) return { error: `모르는 모드입니다: ${req.mode}\n(${AGENT_MODES.join(', ')})` };
   const mode = has('mode') && !omni ? (req.mode as GenerationMode) : defaultSettings.mode;
+  // 모드를 따로 적은 모델(MAGI-2 · MiniMax — 편집 · 연장 없음)에 없는 모드는 받지 않는다(보내기도 막지만 이유가 먼저 오게).
+  if (!omni && !modelModes(model).includes(mode)) return { error: `${model} 에는 이 모드가 없습니다: ${mode}\n(${modelModes(model).join(', ')})` };
   // 패널에서 그 모델 · 모드를 처음 고를 때와 같은 값에서 시작한다(settingsDefaultsFor). 준 값이 그 위에 덮인다.
   const next: GenerationSettings = { ...defaultSettings, model, mode, ...settingsDefaultsFor(model, mode) };
   if (omni) {
@@ -75,12 +78,16 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
     // 일부러 안 거른다(위 주석 — BytePlus 가 과금 없이 거절).
     const r = String(req.ratio);
     if (omni && !OMNI_RATIO_IDS.includes(r)) return { error: `Omni 비율은 ${OMNI_RATIO_IDS.join(' / ')} 만 됩니다: ${r}` };
+    // 그 모드에서 adaptive 를 안 받는 모델(MiniMax 글→영상, 26.12.12~) — 보내면 앱이 기본 비율로 바꿔 나간다. 적은 값과 다르게 조용히 내지 않는다.
+    if (r === 'adaptive' && MODELS.find(m => m.id === next.model)?.noAdaptive?.includes(next.mode)) return { error: `${next.model} 의 ${next.mode} 는 비율 adaptive 를 받지 않습니다 — 16:9 처럼 정해 주세요.` };
     next.ratio = r;
   }
   if (has('duration')) {
     const d = Number(req.duration);
     const [lo, hi] = modelDurationRange(next.model);
-    if (!(d === -1 && !omni) && !(Number.isInteger(d) && d >= lo && d <= hi)) return { error: `길이는 ${lo}~${hi}초${omni ? '' : ' 또는 -1(자동)'}입니다: ${req.duration}` };
+    // 자동(-1)이 없는 모델(MAGI-2 · MiniMax)은 -1 을 받지 않는다 — 안 적은 모델은 예전 그대로.
+    const auto = !omni && modelHasAutoDuration(next.model);
+    if (!(d === -1 && auto) && !(Number.isInteger(d) && d >= lo && d <= hi)) return { error: `길이는 ${lo}~${hi}초${auto ? ' 또는 -1(자동)' : ''}입니다: ${req.duration}` };
     next.duration = d;
   }
   if (has('output_count')) {
@@ -95,6 +102,8 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
   if (has('return_last_frame')) {
     if (typeof req.return_last_frame !== 'boolean') return { error: 'return_last_frame 는 true/false 입니다' };
     if (req.return_last_frame && (omni || !RETURN_LAST_FRAME_MODES.includes(next.mode))) return { error: '이 모드에서는 마지막 프레임을 따로 받을 수 없습니다' };
+    // 마지막 프레임 반환이 없는 모델(MAGI-2 · MiniMax) — 보내기가 끄고 나간다. 적은 값과 다르게 조용히 내지 않는다.
+    if (req.return_last_frame && MODELS.find(m => m.id === next.model)?.noLastFrame) return { error: `${next.model} 은 마지막 프레임을 따로 받을 수 없습니다` };
     next.return_last_frame = req.return_last_frame;
   }
   if (has('draft')) {
@@ -173,6 +182,8 @@ const RULES = [
   '비율은 앱이 미리 거르지 않는다 — 틀리면 BytePlus 가 과금 없이 거절한다.',
   '레퍼런스를 하나라도 못 붙이거나 앱이 경고로 멈추면 보내지 않고, 그 이유가 그대로 돌아온다.',
 ];
+// MiniMax(26.12.12~) — 키가 있을 때만 설명서에 싣는다(모델 목록과 같은 기준).
+const MM_RULE = 'MiniMax(MiniMax-H3 · MiniMax-H3-Highspeed)는 MiniMax 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 모드는 text_to_video · image_to_video_first · image_to_video_first_last · multimodal_reference 뿐(편집 · 연장 · 초안 · 마지막 프레임 반환 없음). 길이 4~15초(-1 자동 없음). text_to_video 는 비율을 꼭 정한다(adaptive 를 적으면 거절). 레퍼런스는 이미지 9 · 영상 3 · 오디오 3, 합쳐 12개까지. 프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 reference image N 처럼 바꿔 보낸다 — 똑같이 쓰면 된다. BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다. 생성 중(running)인 작업은 취소할 수 없다(card.cancel 은 대기 중만). 실패한 작업의 과금은 MiniMax 문서에 없다 — charged 가 없으면 모르는 것으로 본다.';
 
 type Caps = { image: number; video: number; audio: number };
 const capsText = (c: Caps) => [c.image ? `이미지 ${c.image}` : '', c.video ? `영상 ${c.video}` : '', c.audio ? `오디오 ${c.audio}` : '']
@@ -190,7 +201,9 @@ export type AgentManual = { version: string; manual: Record<string, unknown>; te
 export function buildAgentManual(appVersion: string): AgentManual {
   // HappyWan 은 팀 키가 있을 때만 싣는다(store isModelAllowed 와 같은 기준) — 못 쓰는 모델을 설명서에 올리지 않는다.
   const hwOn = (useAppStore.getState() as any).happywanOn === true;
-  const models = PICKABLE_MODELS.filter(m => modelProvider(m.id) !== 'alibaba' || hwOn).map(m => {
+  // MiniMax(26.12.12~)도 키가 있을 때만(ChatArea 의 설명서 캐시가 minimaxOn 도 본다).
+  const mmOn = (useAppStore.getState() as any).minimaxOn === true;
+  const models = PICKABLE_MODELS.filter(m => (modelProvider(m.id) !== 'alibaba' || hwOn) && (modelProvider(m.id) !== 'minimax' || mmOn)).map(m => {
     const id = m.id;
     const omni = modelProvider(id) === 'gemini';
     const [dMin, dMax] = modelDurationRange(id);
@@ -200,7 +213,7 @@ export function buildAgentManual(appVersion: string): AgentManual {
       id, name: m.name, provider: modelProvider(id),
       guide: m.guide ?? null,
       needsGrant: !!modelGrant(id),
-      duration: { min: dMin, max: dMax, auto: !omni },
+      duration: { min: dMin, max: dMax, auto: !omni && modelHasAutoDuration(id) },
       resolutions: res,
       fourKNeedsGrant: fourKNeedsGrant(id),
       defaults: { resolution, ratio, duration },
@@ -210,12 +223,15 @@ export function buildAgentManual(appVersion: string): AgentManual {
       refSeconds: omni ? null : { video: modelRefVideoSec(id), audio: modelRefAudioSec(id) },
       refVideoMaxPx: omni || modelMediaShape(id) ? null : modelRefVideoMaxPx(id),
       mediaShape: modelMediaShape(id) ?? null,
-      modes: omni ? null : GENERATION_MODES.map(mo => ({
+      // 모드를 따로 적은 모델(MAGI-2 · MiniMax)은 그 모드만. 안 적은 모델은 예전 그대로 6개.
+      modes: omni ? null : GENERATION_MODES.filter(mo => modelModes(id).includes(mo.id)).map(mo => ({
         id: mo.id, name: mo.name, refs: modeRefCaps(id, mo.id),
         ratioLocked: ratioLockedFor(id, mo.id), durationLocked: durationLockedFor(id, mo.id),
         minRefVideoSec: mo.id === 'edit_video' ? refVideoMinSecFor(id, mo.id) : null,
-        returnLastFrame: RETURN_LAST_FRAME_MODES.includes(mo.id),
+        returnLastFrame: RETURN_LAST_FRAME_MODES.includes(mo.id) && !m.noLastFrame,
+        ...(m.noAdaptive?.includes(mo.id) ? { noAdaptive: true } : {}),
       })),
+      ...(modelRefTotalMax(id) !== undefined ? { refTotalMax: modelRefTotalMax(id) } : {}),
       tasks: omni ? modelOmniTasks(id).map(t => ({ id: t, name: OMNI_TASK_NAMES[t] || t, refs: omniTaskRefCaps(id, t) })) : null,
       firstLastFrame: omni ? (modelHasFirstLastFrame(id) ? 'official' : 'unofficial') : null,
       extendMaxSourceSec: omni ? (modelExtendMaxSrcSec(id) ?? null) : null,
@@ -234,7 +250,7 @@ export function buildAgentManual(appVersion: string): AgentManual {
       audio: { maxMB: au.maxSizeMB, minSec: au.minDuration, types: 'WAV·MP3' },
     },
     features: AGENT_FEATURES,
-    rules: RULES,
+    rules: mmOn ? [...RULES, MM_RULE] : RULES,
     commands: AGENT_COMMANDS,
     models,
   };
@@ -277,10 +293,11 @@ function manualText(m: any, version: string): string {
     if (x.mediaShape) L.push(`- 레퍼런스 파일(이 모델 — 위 공통 '파일' 대신): 이미지 한 변 ${x.mediaShape.image.minPx}~${x.mediaShape.image.maxPx}px · 영상 한 변 ${x.mediaShape.video.minPx}~${x.mediaShape.video.maxPx}px · 둘 다 긴 변이 짧은 변의 ${x.mediaShape.image.maxRatio}배 이하(화소 합 한도 없음)`);
     if (x.refVideoMaxPx) L.push(`- 레퍼런스 영상 크기: ${videoPxLabel(x.refVideoMaxPx)} 상당까지(화소 합 ${x.refVideoMaxPx})`);
     if (x.refSeconds) L.push(`- 레퍼런스 길이: 영상 ${x.refSeconds.video}초 · 오디오 ${x.refSeconds.audio}초까지(각각, 그리고 합계)${x.audioOnly ? ' · 오디오만으로도 생성 가능' : ' · 오디오만으로는 생성 불가 — 이미지나 영상을 함께'}`);
+    if (x.refTotalMax) L.push(`- 레퍼런스 합계: 이미지 · 영상 · 오디오를 합쳐 ${x.refTotalMax}개까지`);
     if (x.modes) {
       L.push('', '| mode | 이름 | 레퍼런스 | 고정 · 조건 | 마지막 프레임 |', '|---|---|---|---|---|');
       for (const mo of x.modes) {
-        const fixed = [mo.ratioLocked ? '비율 adaptive(입력 기준)' : '', mo.durationLocked ? '길이 자동' : '',
+        const fixed = [mo.ratioLocked ? '비율 adaptive(입력 기준)' : '', mo.noAdaptive ? '비율을 꼭 정함(adaptive 안 됨)' : '', mo.durationLocked ? '길이 자동' : '',
           mo.minRefVideoSec && mo.refs.video ? `원본 영상 ${mo.minRefVideoSec}초 이상` : '', mo.id === 'edit_video' ? (mo.refs.video === 1 ? '영상 1개(교체)' : '고칠 영상을 프롬프트에서 @Video 로 지목(결과 비율 · 길이는 그 영상)') : ''].filter(Boolean).join(' · ');
         L.push(`| \`${mo.id}\` | ${mo.name} | ${capsText(mo.refs)} | ${fixed || '—'} | ${mo.returnLastFrame ? '가능' : '—'} |`);
       }

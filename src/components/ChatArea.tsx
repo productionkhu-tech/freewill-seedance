@@ -16,6 +16,7 @@ import { agentSettings, buildAgentManual, AGENT_COMMANDS, AGENT_FEATURES } from 
 import { visibleProjectIds } from '../lib/split';
 import { PERSONAL } from '../lib/edition';
 import { isAtlasTaskId, atlasDraftCompletePayload, ATLAS_MEDIA_KEEP_MS } from '../lib/atlas';
+import { MM_KEEP_MS } from '../lib/minimax';
 import { refreshPersonalKeyStatus } from '../lib/personal-keys';
 import { isAssetUri, imgSrcOk, assetLabel } from '../lib/byteplus-asset';
 import { translateError, byteplusErrorText, faceBlock } from '../lib/translate-error';
@@ -877,10 +878,11 @@ let agentWaitingPrev: Record<string, number> = {};
 
 // 에이전트 설명서(src/lib/agent-inbox.ts) — 모듈 상수에서 만들므로 한 번만 만든다(바뀌려면 앱을 다시 켜야 한다).
 // 예외: 팀의 HappyWan 키 여부(happywanOn — 켠 뒤 /api/team 이 늦게 알려 준다)가 바뀌면 다시 만든다. 설명서 버전이 바뀌어 에이전트가 다시 읽는다.
-let agentManualCache: { hw: boolean; m: ReturnType<typeof buildAgentManual> } | null = null;
+// MiniMax 키 여부(minimaxOn, 26.12.12~)도 같다.
+let agentManualCache: { hw: boolean; mm: boolean; m: ReturnType<typeof buildAgentManual> } | null = null;
 const agentManual = () => {
-  const hw = useAppStore.getState().happywanOn;
-  if (!agentManualCache || agentManualCache.hw !== hw) agentManualCache = { hw, m: buildAgentManual(__APP_VERSION__) };
+  const hw = useAppStore.getState().happywanOn, mm = useAppStore.getState().minimaxOn;
+  if (!agentManualCache || agentManualCache.hw !== hw || agentManualCache.mm !== mm) agentManualCache = { hw, mm, m: buildAgentManual(__APP_VERSION__) };
   return agentManualCache.m;
 };
 
@@ -1010,6 +1012,12 @@ export function originMaybeAlive(m: { endTime?: number; timestamp?: number; task
   return at > 0 && Date.now() - at < (isAtlasTaskId(m.taskId) ? ATLAS_MEDIA_KEEP_MS : 20 * 60 * 60 * 1000);
 }
 
+// MiniMax 결과(26.12.12~)를 아직 받을 수 있나 — 링크 자체는 시간 제한이지만 서버가 작업을 다시 물어 새 주소를 받는다(작업 기록 7일, 한 시간 여유).
+export function mmMaybeAlive(m: { startTime?: number; timestamp?: number }): boolean {
+  const at = m.startTime || m.timestamp || 0;
+  return at > 0 && Date.now() - at < MM_KEEP_MS - 3600_000;
+}
+
 // 초안/본편 칩. 문자열 목록(settingsTagList)은 그대로 두고, 그리는 쪽이 이 두 값만 색을
 // 달리 칠한다 — 회색 칩 사이에서 "이건 480p 미리보기" 가 한눈에 보여야 한다.
 const DRAFT_TAG = 'Draft';
@@ -1112,8 +1120,8 @@ const baseSettingsTags = (us: any, videoUrl?: string): string[] => {
     const [dLo, dHi] = modelDurationRange(us.model);
     return [modelName, OMNI_TASK_LABELS[t], res, us.ratio, `${Math.max(dLo, Math.min(dHi, us.duration || 5))}s`];
   }
-  // API value is lowercase '4k'; display it as "4K" to match the Resolution dropdown.
-  const res = us.resolution === '4k' ? '4K' : us.resolution;
+  // API value is lowercase '4k'; display it as "4K" to match the Resolution dropdown. MiniMax 의 '2k' 도 '2K'(26.12.12~).
+  const res = us.resolution === '4k' ? '4K' : us.resolution === '2k' ? '2K' : us.resolution;
   const tags = [modelName, us.mode, res, us.ratio, us.duration === -1 ? 'Auto' : `${us.duration}s`];
   // Output format, but ONLY for models where it was a choice — every 2.0 clip has always
   // been mp4, so a chip there is noise on cards that never had a decision behind them.
@@ -1248,11 +1256,24 @@ export async function downloadClip(msgId: string, videoUrl: string, taskId: stri
     if (msg) pinMessageReferences(msg);
     const meta = msg ? await downloadMetaFor(msg) : undefined;
     // 개인판(26.10.2006~)은 보관본이 없다 — 24시간 링크(옴니는 앱 안 파일)로 받는다. 링크가 지났으면 받을 것이 없다고 말한다.
-    const src = PERSONAL ? (videoUrl.startsWith('/') || (msg && originMaybeAlive(msg)) ? videoUrl : '') : (masterSrc || videoUrl);
+    // MiniMax(26.12.12~)는 링크가 시간 제한이라 서버(/api/media)가 작업을 다시 물어 새 주소로 받는다 — 작업 기록 7일 안이면.
+    const mmCard = modelProvider(msgModel) === 'minimax';
+    const src = PERSONAL ? (mmCard ? (msg && mmMaybeAlive(msg) ? masterSrc : '') : videoUrl.startsWith('/') || (msg && originMaybeAlive(msg)) ? videoUrl : '') : (masterSrc || videoUrl);
     if (!src) {
-      window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `이 영상은 ${isAtlasTaskId(msg?.taskId) ? 'Atlas 보관 기간(14일)' : '24시간 링크'}이 지나 받을 수 없어요 — 남은 것은 첫 장면 이미지예요.`, ok: false } }));
+      window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `이 영상은 ${isAtlasTaskId(msg?.taskId) ? 'Atlas 보관 기간(14일)' : mmCard ? 'MiniMax 작업 기록 기간(7일)' : '24시간 링크'}이 지나 받을 수 없어요 — 남은 것은 첫 장면 이미지예요.`, ok: false } }));
       pendingReveal.delete(filename);
       return;
+    }
+    // MiniMax 카드(26.12.12~): 받기 전에 1바이트만 물어본다 — 주소가 죽었고 새 주소도 못 받으면(서버 404 + 이유 글) Electron 받기는 '중단됨' 만 남기므로 그 이유를 토스트로.
+    if (mmCard && src.startsWith('/')) {
+      const probe = await fetch(src, { headers: { Range: 'bytes=0-0' } }).catch(() => null);
+      if (!probe || (!probe.ok && probe.status !== 206)) {
+        const why = probe ? String((await probe.json().catch(() => null))?.error || `HTTP ${probe.status}`) : '앱 서버에 닿지 않았어요.';
+        window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `MiniMax 영상을 받지 못했어요 — ${why}`, ok: false } }));
+        pendingReveal.delete(filename);
+        return;
+      }
+      try { await probe.body?.cancel(); } catch { /* 버림 */ }
     }
     const savedPath = await downloadViaProxy(src, filename, meta);
     useAppStore.getState().updateMessage(owner.id, msgId, {
@@ -1796,7 +1817,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
                 <p className="font-medium">생성 실패</p>
                 {(() => {
                   // 얼굴 자동 인증 · 에셋 안내는 BytePlus 직통 것 — HappyWan · Atlas 카드(개인판 26.12.9~)에는 띄우지 않는다(그 길엔 'URL / Asset ID' 칸도 없다).
-                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' || isAtlasTaskId(msg.taskId) || (msg as any).via === 'atlas' ? null : faceBlock(msg.error || '');
+                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' || modelProvider(msg.usedSettings?.model || '') === 'minimax' || isAtlasTaskId(msg.taskId) || (msg as any).via === 'atlas' ? null : faceBlock(msg.error || '');
                   if (face) return <>
                     <p className="text-red-500 mt-0.5 text-[13px] break-keep">{face.head}</p>
                     <p className="text-red-600 mt-1 text-[13px] font-medium break-keep">{face.next}</p>
@@ -2853,7 +2874,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const model = st.projects.find(p => p.id === pid)?.settings.model;
     const bill = projectBilling(st, pid);
     if (model && !modelOnRoute(model)) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 지금 보내는 길(${sendRoute() === 'atlas' ? 'Atlas Cloud' : '원천 API'})로는 못 보냄(설정 › 내 키)`); return; }
-    if (model && sendRoute() === 'direct' && modelProvider(model) === 'alibaba' && !st.happywanOn) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
+    if (model && sendRoute() === 'direct' && ((modelProvider(model) === 'alibaba' && !st.happywanOn) || (modelProvider(model) === 'minimax' && !st.minimaxOn))) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
     if (model && bill && !isModelAllowed(model, { billingProjectKey: bill.key, billingProjects: st.billingProjects })) {
       sink.missing.push(`프로젝트 코드 '${bill.project}' 에 ${MODELS.find(m => m.id === model)?.name || model} 권한 없음`);
     }

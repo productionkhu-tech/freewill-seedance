@@ -158,9 +158,10 @@ export const API_LIMITS = {
 
 // 모델마다 다른 레퍼런스 파일 모양(26.12.08~ HappyWan — 알리바바 문서: 이미지 변 240~8000px · 영상 변 240~4096px · 둘 다 긴 변 ÷ 짧은 변 8 이하,
 // 화소 합 한도 없음). 모델 표(store MODELS.mediaShape)에 적고 검사기에 넘긴다. 안 넘기면 위 API_LIMITS(BytePlus) 그대로 — 기존 모델은 그대로다.
+// video.maxMB(26.12.12~ MiniMax 50MB) — 적은 모델만 영상 용량 상한이 API_LIMITS(200MB) 대신 그 값이다.
 export type MediaShape = {
   image: { minPx: number; maxPx: number; maxRatio: number };
-  video: { minPx: number; maxPx: number; maxRatio: number };
+  video: { minPx: number; maxPx: number; maxRatio: number; maxMB?: number };
 };
 const longOverShort = (w: number, h: number) => Math.max(w, h) / Math.max(1, Math.min(w, h));
 
@@ -218,7 +219,8 @@ export const videoPxLabel = (px: number) => (px >= 8847360 ? '4096x2160' : '3840
 export function validateVideoFile(file: File, maxSec?: number, minSec?: number, maxPx?: number, shape?: MediaShape): Promise<string | null> {
   return new Promise((resolve) => {
     const sizeMB = file.size / (1024 * 1024);
-    if (sizeMB > API_LIMITS.video.maxSizeMB) { resolve(`비디오 크기 초과: ${sizeMB.toFixed(1)}MB (최대 ${API_LIMITS.video.maxSizeMB}MB)`); return; }
+    const capMB = shape?.video.maxMB ?? API_LIMITS.video.maxSizeMB;
+    if (sizeMB > capMB) { resolve(`비디오 크기 초과: ${sizeMB.toFixed(1)}MB (최대 ${capMB}MB)`); return; }
     // Trust the file extension. Browser-reported MIME for .mov is wildly
     // inconsistent across Chromium builds: '', 'video/quicktime', or even the
     // non-standard 'video/mov'. The <video> metadata decode below is the real

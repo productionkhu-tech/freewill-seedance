@@ -13,6 +13,7 @@ import { isAssetUri, assetLabel } from './byteplus-asset';
 import { bpScopeQuick, assetUrlFor, hasActiveBp, certifiedAssetUrl, certifiedAnywhere, knownBpScope, panelBpState, bpEntryOf, isPhotoOf, checkSamePhoto, registerElement, kickBpPoll } from './bp-assets';
 import { isLineFull, joinLine } from './busy-line';
 import { atlasPayload, atlasSpacedTags } from './atlas';
+import { mmPayload } from './minimax';
 import { certifyPhoto, certifyVideo, videoAssetUrl, videoKnown, forgetVideoAsset } from './bp-certify';
 import {
   useAppStore, Asset, AssetRole, ElementImage, GenerationSettings, applyAssetUpdate,
@@ -21,7 +22,7 @@ import {
   resolveOmniTask, modelResolutions, modelHasFirstLastFrame, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor,
   modeRefCaps, omniTaskRefCaps, OMNI_VIDEO_MAX_MB, OUTPUT_COUNT_MAX, projectBilling, billingOf, boundCollectionOf,
   taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
-  sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute,
+  sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute, modelRefTotalMax,
 } from '../store';
 import { modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec } from '../store';
 import {
@@ -62,6 +63,7 @@ function recheckBeforePost(projectId: string, billingKey: string, model: string,
   }
   const bo = billingOf(st, projectId);
   if (route !== 'atlas' && modelProvider(model) === 'alibaba' && !st.happywanOn) return PERSONAL ? '보내는 사이 HappyWan 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 HappyWan 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
+  if (route !== 'atlas' && modelProvider(model) === 'minimax' && !st.minimaxOn) return PERSONAL ? '보내는 사이 MiniMax 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 MiniMax 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (!isModelAllowed(model, bo)) {
     return `보내는 사이 프로젝트 코드 "${now.project}" 의 ${MODELS.find(m => m.id === model)?.name || '이 모델'} 권한이 풀려 보내지 않았습니다.`;
   }
@@ -508,6 +510,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     if (!ks || ks.pending) { warn('저장된 키 · 보내는 길을 아직 읽지 못했어요. 잠시 뒤 다시 보내 주세요.'); return; }
     useAppStore.getState().setPersonalRoute(ks.route === 'atlas' ? 'atlas' : 'direct', !!ks.atlas?.set);
     useAppStore.getState().setHappywanOn(!!ks.happywan?.set);
+    useAppStore.getState().setMinimaxOn(!!ks.minimax?.set);
   }
   const route = sendRoute();
   const isAtlas = route === 'atlas';
@@ -533,6 +536,13 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       : '이 팀에는 HappyWan 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
     return;
   }
+  // MiniMax(26.12.12~)도 같은 까닭으로 따로 말한다.
+  if (!isAtlas && modelProvider(settings.model) === 'minimax' && !useAppStore.getState().minimaxOn) {
+    warn(PERSONAL
+      ? 'MiniMax 키가 없어요 — 설정 › 내 키 에서 본인 MiniMax API 키를 넣어 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)'
+      : '이 팀에는 MiniMax 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
+    return;
+  }
   if (!isModelAllowed(settings.model, billingOf(useAppStore.getState(), project.id))) {
     const label = MODELS.find(m => m.id === settings.model)?.name || '이 모델';
     warn(`프로젝트 코드 "${bill.project}" 는 ${label} 권한이 없습니다.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)`);
@@ -547,7 +557,9 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   // 요청은 알리바바 모양(input.media · parameters)으로 /api/happywan/tasks 에 보낸다(서버가 응답을 BytePlus 모양으로 바꿔 준다).
   // Atlas 길(26.12.9~)도 BytePlus 전용(에셋 asset:// · 자동 인증 · 대기열 줄 서기)을 건너뛴다 — offBp. 알리바바 직통 모양(hwPayload)은 isHw 만.
   const isHw = !isAtlas && modelProvider(settings.model) === 'alibaba';
-  const offBp = isHw || isAtlas;
+  // MiniMax(26.12.12~)도 같은 시댄스 길 — 요청 몸통만 mmPayload(src/lib/minimax.ts), 주소는 /api/minimax/tasks(taskApiBase). BytePlus 전용은 건너뛴다(offBp).
+  const isMm = !isAtlas && modelProvider(settings.model) === 'minimax';
+  const offBp = isHw || isMm || isAtlas;
   // Force mention labels to the CURRENT asset order before reading the prompt.
   // The [project.assets] sync effect (ChatArea) is async (passive), so if the user
   // reorders/replaces and sends in the same tick, the pills could still hold
@@ -662,6 +674,13 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     if (vCount > vCap) { warn(`비디오 ${vCount}개 — 최대 ${vCap}개까지만 보낼 수 있습니다.\n비디오를 줄이거나 모델을 바꿔주세요.`); return; }
     if (aCount > aCap) { warn(`오디오 ${aCount}개 — 최대 ${aCap}개까지만 보낼 수 있습니다.\n오디오를 줄이거나 모델을 바꿔주세요.`); return; }
   }
+  // 레퍼런스 합계 상한(26.12.12~ MiniMax 12 — 종류별 9 · 3 · 3 을 다 채우면 15라 따로 본다). 적은 모델만 — 나머지는 지나간다.
+  if (mode === 'multimodal_reference' && modelRefTotalMax(settings.model) !== undefined) {
+    const cap = modelRefTotalMax(settings.model)!;
+    const total = assets.length + mentionedElements.reduce((n, e) => n + e.images.length, 0);
+    if (total > cap) { warn(`레퍼런스 합계 ${total}개 — 이 모델은 이미지 · 영상 · 오디오를 합쳐 ${cap}개까지만 보낼 수 있습니다.\n레퍼런스를 줄여 주세요.`); return; }
+    if (isMm && total === 0) { warn('레퍼런스 모드인데 레퍼런스가 없어요 — 넣거나 Text to Video 로 바꿔 주세요.'); return; }
+  }
 
   // ★ Task-type constraints BEFORE anything reads these settings, so the payload, the
   // stored usedSettings and the card tag all show what was actually sent. Getting this
@@ -738,7 +757,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   // raw public URLs have no cacheId, so they're passed through unchanged.
   // HappyWan 은 BytePlus 에셋을 모른다 — 'URL / Asset ID 로 추가' 로 넣은 asset://(원본 없음)는 보낼 수 없다. 원본이 있는 칸은 아래에서 R2 로 올라간다.
   if (offBp && currentAssets.some(a => isAssetUri(a.url) && !a.cacheId && !a.originalPath)) {
-    warn(`${isAtlas ? 'Atlas Cloud' : 'HappyWan'} 에는 BytePlus 에셋 ID(asset://…)를 보낼 수 없어요.\n그 칸을 사진 · 영상 파일로 다시 넣거나 지운 뒤 보내 주세요.`);
+    warn(`${isAtlas ? 'Atlas Cloud' : isMm ? 'MiniMax' : 'HappyWan'} 에는 BytePlus 에셋 ID(asset://…)를 보낼 수 없어요.\n그 칸을 사진 · 영상 파일로 다시 넣거나 지운 뒤 보내 주세요.`);
     return;
   }
   io.busy?.(true);
@@ -889,7 +908,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     let imgN = currentAssets.filter(a => a.type === 'image_url').length;
     const elementTagMap = new Map<string, string>();
     for (const el of mentionedElements) {
-      elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw || (isAtlas && atlasSpacedTags(currentSettings.model)) ? ' ' : ''));
+      elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw || isMm || (isAtlas && atlasSpacedTags(currentSettings.model)) ? ' ' : ''));
     }
     const apiText = getPlainText(promptHtml, elementTagMap);
     const content: any[] = [{ type: 'text', text: apiText }];
@@ -915,7 +934,17 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       }
       atlasBody = ab.body;
     }
-    const payload: any = isAtlas ? { ...atlasBody, project: bill.project, project_id: bill.id } : isHw ? hwPayload(currentSettings, content, outFmt, bill) : {
+    // MiniMax(26.12.12~): 같은 content · 같은 설정에서 MiniMax 모양으로(src/lib/minimax.ts). 못 보내는 조합이면 Atlas 와 같이 카드를 그 이유로 닫는다(나가지 않음 — 과금 없음).
+    let mmBody: Record<string, unknown> | undefined;
+    if (isMm) {
+      const mb = mmPayload(currentSettings, content);
+      if (!mb.body) {
+        for (const sid of systemMessageIds) useAppStore.getState().updateMessage(project.id, sid, { content: '영상 생성 실패', status: 'failed', error: mb.error || 'MiniMax 로 보낼 수 없는 조합이에요.', endTime: Date.now(), charged: 'none' } as any);
+        return systemMessageIds;
+      }
+      mmBody = mb.body;
+    }
+    const payload: any = isAtlas ? { ...atlasBody, project: bill.project, project_id: bill.id } : isMm ? { ...mmBody, project: bill.project, project_id: bill.id } : isHw ? hwPayload(currentSettings, content, outFmt, bill) : {
       model: currentSettings.model, content,
       generate_audio: currentSettings.return_last_frame ? false : currentSettings.generate_audio,
       ratio: currentSettings.ratio, duration: currentSettings.duration,
@@ -928,7 +957,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     // 2.0 request byte-for-byte what it has always been.
     // User's pick when this model offers one, else the model's default. Models that
     // never declared a format still send nothing at all — unchanged requests.
-    if (!isHw && !isAtlas) {
+    if (!isHw && !isAtlas && !isMm) {
       if (outFmt) payload.output_format = outFmt;
       // The mode the user picked, stated outright. reference / edit / extend all travel as
       // the same reference_* role, so without this the API had to read the intent out of the
@@ -964,7 +993,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     };
     const started = (sysMsgId: string, taskId: string) => {
       const refs = content.filter(c => isAssetUri(c?.[c?.type]?.url)).length;
-      const sentText = isAtlas ? String(payload?.prompt ?? '') : isHw ? String(payload?.input?.prompt ?? apiText) : apiText;   // 카드에는 실제로 나간 글
+      const sentText = isAtlas ? String(payload?.prompt ?? '') : isMm ? String(payload?.content?.[0]?.text ?? apiText) : isHw ? String(payload?.input?.prompt ?? apiText) : apiText;   // 카드에는 실제로 나간 글
       useAppStore.getState().updateMessage(project.id, sysMsgId, { content: `Task 생성 완료. ID: ${taskId}`, taskId, status: 'running', startTime: Date.now(), charged: undefined, canceled: undefined, usedSettings: currentSettings, usedAssets: thumbAssets, usedElementImages, promptText: plainText, promptHtml, ...(sentText !== plainText ? { apiPrompt: sentText } : {}), bpFix: undefined, ...(refs ? { bpAssetRefs: refs } : {}) } as any);
       // taskId 는 받자마자 디스크에(1.5초 미루지 않는다) — 그 사이 앱이 죽으면 과금된 작업이 id 없는 카드로 남아 '모름' 으로 닫힌다(26.12.08~, 시댄스도 같이).
       void flushPersist();
@@ -1016,7 +1045,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       return { index, src, kind: (gone ? 'gone' : 'face') as 'gone' | 'face', goneId: gone?.[1], label: `[${t === 'video_url' ? 'Video' : 'Image'} ${n}] ${src.name}` };
     };
     // 실사 얼굴인데 자동 인증을 시작할 수 없는 칸 — 카드에 이유를 남긴다(없으면 카드는 '재생성하면 자동 인증' 이라고 말한다).
-    const whyNoFix = (err: string) => (!PERSONAL && !isHw && /PrivacyInformation|real person/i.test(err) && !err.includes('[자동 인증 못 함]')
+    const whyNoFix = (err: string) => (!PERSONAL && !isHw && !isMm && /PrivacyInformation|real person/i.test(err) && !err.includes('[자동 인증 못 함]')
       ? `${err}\n\n[자동 인증 못 함] 어느 사진 · 영상인지 알 수 없거나 이 PC 에 원본이 없는 칸이에요 — 그 칸을 파일로 다시 넣고 재생성(✦)해 주세요.` : err);
     const markGone = (id: string) => {
       const now = Date.now();

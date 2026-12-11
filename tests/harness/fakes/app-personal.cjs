@@ -22,6 +22,8 @@ Object.assign(process.env, {
   SEEDANCE_GATEWAY: 'off',
   // HARNESS_ATLAS_REAL=1 이면 진짜 Atlas 로(잔액 0 키로 402 만 보는 시험 — 돈이 나갈 수 없을 때만). 아니면 가짜 서버.
   ...(process.env.HARNESS_ATLAS_REAL === '1' ? {} : { SEEDANCE_ATLAS_BASE: FAKE }),
+  // MiniMax(26.12.12~) — 키는 시험이 '내 키' 로 넣는다. 주소만 가짜 서버로(서버는 127.0.0.1 만 받는다).
+  SEEDANCE_MINIMAX_BASE: FAKE,
   // 원천 길 시험용(개인판이 회사 키로 보지 않게 — 키는 '내 키' 파일에서만 올라간다)
   SEEDANCE_BP_BASE: FAKE,
   // 회사 키인지 묻는 게이트웨이 — 닫힌 포트(못 물어봄 = 지우지 않음). 가짜 서버로 두면 POST 에 ok 를 줘서 시험 키를 회사 키로 보고 지운다.

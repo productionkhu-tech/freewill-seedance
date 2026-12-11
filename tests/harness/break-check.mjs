@@ -23,7 +23,7 @@ const BREAKS = [
   ['저작권 막힘도 자동 인증하려 함', 'auto-certify', S, 'const face = /PrivacyInformation|real person/i.test(err);', 'const face = /PrivacyInformation|real person|PolicyViolation/i.test(err);'],
   ['막힌 칸을 6번까지만 고침(옛 버그)', 'modes', S, 'const MAX_FIX = Math.min(16,', 'const MAX_FIX = Math.min(6,'],
   ['정리 확인을 10분마다', 'evict-watch', C, 'setInterval(run, 60 * 60_000)', 'setInterval(run, 10 * 60_000)'],
-  ['대기열이 꽉 차면 카드를 실패시킴(옛 동작)', 'busy-line', S, 'busy: !isHw && isLineFull(res.status, data),', 'busy: false,'],
+  ['대기열이 꽉 차면 카드를 실패시킴(옛 동작)', 'busy-line', S, 'busy: !offBp && isLineFull(res.status, data),', 'busy: false,'],
   ['줄에서 취소해도 보냄', 'busy-line', 'src/lib/busy-line.ts', 'for (let i = line.length - 1; i >= 0; i--) if (!line[i].w.wanted()) line.splice(i, 1)[0].w.left?.(false);', ''],
   ['쓰기 한도(안 풀리는 429)도 줄에 세움', 'busy-line', 'src/lib/busy-line.ts', '  return !/SetLimit|Overdue', '  return true || !/SetLimit|Overdue'],
   ['기다린 카드가 저마다 물어봄', 'busy-line', 'src/lib/busy-line.ts', '  if (pumping) return;', ''],
@@ -38,12 +38,17 @@ const BREAKS = [
   ['에이전트가 기다리는 카드를 못 멈춤(옛 동작)', 'agent-wait', 'src/components/ChatArea.tsx', "if (!m.taskId && m.status === 'queued' && (m as any).bpFix) {", "if (false as boolean) {"],
   ['에이전트에게 charged · canceled 칸을 안 줌', 'agent-wait', 'src/components/ChatArea.tsx', "const flagsOf = (m: any) => ({", "const flagsOf = (m: any) => ({} || {"],
   ['끊김의 charged 를 서버가 안 알림', 'agent-wait', 'server.ts', "error: createFailText(error), ...(neverSent(error) ? { charged: 'none' } : net ? { charged: 'unknown' } : {})", "error: createFailText(error)"],
-  ['본편이 대기열에 막히면 실패', 'busy-line', 'src/components/ChatArea.tsx', "if (isLineFull(res.status, data)) { busyError = byteplusErrorText(data); return 'busy'; }", ''],
+  ['본편이 대기열에 막히면 실패', 'busy-line', 'src/components/ChatArea.tsx', "if (!atlasDraft && isLineFull(res.status, data)) { busyError = byteplusErrorText(data); return 'busy'; }", ''],
   ['HappyWan 편집 · 연장을 auto 로 보냄(모드가 서버에 안 감)', 'happywan', S, "    : want === 'edit' || want === 'extend' ? (types.includes('reference_video') ? want : 'auto') : 'auto';", "    : 'auto';"],
   ['HappyWan 프롬프트에 [Image N] 을 그대로 보냄', 'happywan', S, "    .replace(/\\[(Image|Video|Audio) (\\d+)\\]/g, '$1 $2')", ''],
   ['HappyWan 5xx 를 과금 없음으로 판정(두 번 과금 길)', 'happywan', 'server.ts', "const charged = response.ok || response.status >= 500 || response.status === 408 ? 'unknown' : 'none';", "const charged = response.ok ? 'unknown' : 'none';"],
   ['HappyWan 젊은 UNKNOWN 을 만료로 닫음', 'happywan', 'server.ts', "if (data.raw_status === 'UNKNOWN' && madeAt && Date.now() - madeAt < 23 * 3600_000) {", 'if (false as boolean) {'],
   ['정리 뒤 옛 번호를 돌려줌(옛 버그)', 'evict', 'worker/seedance-gateway.js', 'try { await env.SD_TOKENS.delete(`ast:lock:${project}:${x.Name}`); } catch {}', ''],
+  // MiniMax(26.12.12~)
+  ['MiniMax 프롬프트에 [Image N] 을 그대로 보냄', 'minimax', 'src/lib/minimax.ts', "    .replace(/\\[(Image|Video|Audio) (\\d+)\\]/g, (_m, k: string, n: string) => `reference ${k.toLowerCase()} ${n}`)", ''],
+  ['MiniMax 생성 중 · 끝난 작업에도 DELETE 를 부름(끝난 기록이 지워짐)', 'minimax', 'server.ts', '      const st = q.data?.status;\n      if (st === \'running\') return res.status(409).json(running);', "      const st = 'queued' as string;\n      if (st === 'running') return res.status(409).json(running);"],
+  ['MiniMax 죽은 결과 주소를 새로 받지 않음(보관 실패)', 'minimax', 'ncp.ts', '        if (r.status === 403 || r.status === 410) {', '        if (false as boolean) {'],
+  ['MiniMax 5xx 를 과금 없음으로 판정(두 번 과금 길)', 'minimax', 'src/lib/minimax.ts', "  if (code && MM_RETRY_CODES.has(code)) return 'unknown';", "  if (code && MM_RETRY_CODES.has(code)) return 'none';"],
 ];
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1] || true; };
 const list = BREAKS.filter(([name, c]) => !arg('only', '') || String(arg('only')).split(',').some((x) => name.includes(x) || c === x));

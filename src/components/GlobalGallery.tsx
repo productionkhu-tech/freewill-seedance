@@ -219,7 +219,7 @@ export function GlobalGallery({ onClose }: { onClose: () => void }) {
   const modelLabel = (id?: string) =>
     MODELS.find(m => m.id === id)?.name || id || '알 수 없음';
   // API stores '4k' lowercase; show it the way the Resolution dropdown does.
-  const resLabel = (r?: string) => (r === '4k' ? '4K' : r);
+  const resLabel = (r?: string) => (r === '4k' ? '4K' : r === '2k' ? '2K' : r);
   // ★ This is the duration that was REQUESTED, not the length of the file that came back.
   // Nothing else exists to filter on: the app never records the actual length (the task
   // response's duration isn't kept), and reading it off the <video> would only work for
@@ -235,7 +235,9 @@ export function GlobalGallery({ onClose }: { onClose: () => void }) {
   //   · OPEN sets (project, model) → only what exists. These grow without bound and
   //     listing every model that ever shipped would be noise.
   // Everything carries a count, so an empty choice is visibly empty rather than a dead end.
+  // 768p · 2K 는 MiniMax(26.12.12~) — 그 영상이 있을 때만 줄에 낀다(아래 — 고정 사다리는 예전 넷 그대로 늘 보인다).
   const RES_LADDER = ['480p', '720p', '1080p', '4K'];
+  const RES_ORDER = ['480p', '720p', '768p', '1080p', '2K', '4K'];
   const RATIO_LADDER = ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
 
   // In 직접 mode an empty box means "unbounded on that side", so you can ask for
@@ -361,7 +363,7 @@ export function GlobalGallery({ onClose }: { onClose: () => void }) {
         models: build('model', r => modelLabel(r.usedSettings?.model),
           keys => MODELS.map(m => m.name).filter(n => keys.includes(n)).concat(extra(keys, MODELS.map(m => m.name)))),
         res: build('res', r => resLabel(r.usedSettings?.resolution),
-          keys => [...RES_LADDER, ...extra(keys, RES_LADDER)]),
+          keys => [...RES_LADDER, ...extra(keys, RES_LADDER)].map((k, i) => [k, RES_ORDER.includes(k) ? RES_ORDER.indexOf(k) : 100 + i] as const).sort((a, b) => a[1] - b[1]).map(([k]) => k)),
         ratios: build('ratio', r => r.usedSettings?.ratio,
           keys => [...RATIO_LADDER, ...extra(keys, RATIO_LADDER)]),
         // Duration is an OPEN set spanning three models' ranges (2.0 4–15, 2.5 4–30,

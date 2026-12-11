@@ -187,6 +187,15 @@ HappyWan 의 실제 설계와 실측은 `HAPPYWAN_PLAN.md`, 앱 전체 규칙은
   - 키가 없는 팀은 모델이 안 보이니 앱이 3보다 먼저 나가도 안전하다.
 - [ ] `HANDOFF.md` §5 에 회사 절을 더하고, 메모리를 남긴다.
 
+## 9-1. MiniMax(네 번째, 2026-12-12)에서 더한 것 — 다음 회사도 그대로 쓴다
+
+- 요청 몸통 · 응답 바꾸기 · 오류 코드 · 과금 판정을 **한 파일**(`src/lib/minimax.ts`)에 두고 화면 · 서버 · 시험이 같이 읽는다. 가짜 서버의 규칙도 파일 하나(`fakes/minimax-rules.mjs`)로
+  빼서 앱을 안 띄우는 조합 시험(`minimax/payload-check.ts`)과 가짜 서버가 같이 쓴다 — 둘이 어긋나지 않는다.
+- 모델 칸을 더할 때는 '안 적으면 예전 그대로' 로: `noAdaptive`(그 모드에서 adaptive 를 안 받음) · `refTotalMax`(레퍼런스 합계) · `MediaShape.video.maxMB`.
+- 결과 주소가 시간 제한인 회사(다시 물으면 새 주소)는 `ncp.ts setSourceRefresher` 에 한 줄 + `/api/media` · `/api/download` 의 403 · 410 처리로 보관 · 재생 · 받기가 같이 산다.
+- 취소가 '끝난 작업이면 기록을 지운다' 같은 회사는 서버가 먼저 묻고 대기 중일 때만 부른다.
+- 실패 과금이 문서에 없으면 `charged` 를 싣지 않는다(카드에 '과금 없음' 이 안 뜨게).
+
 ## 10. 이번에 밟은 함정
 
 - 이 저장소는 TypeScript `strict` 가 꺼져 있다. `{ok:true}|{ok:false}` 유니온이 `if (!q.ok)` 로 좁혀지지 않는다. 평평한 모양으로 쓴다.
