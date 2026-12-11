@@ -2,6 +2,7 @@
 
 import { PERSONAL } from './edition';
 import { brandOf } from './model-access';
+import { MM_REFUSED_CODES } from './minimax';
 
 const ASSET_GONE_RE = /asset\s+asset-[A-Za-z0-9._-]+\s+is\s+not\s+found/i;
 
@@ -51,6 +52,7 @@ export function translateError(error: string, ctx?: { hasAsset?: boolean; model?
   // Atlas Cloud 로 보낸 카드(작업 번호 atlas-…, 개인판 26.12.9~)는 모델과 상관없이 Atlas 문구로 — BytePlus · 알리바바 안내가 섞이지 않게.
   if (ctx?.atlas) return atlasErrorText(error);
   if (ctx?.model && brandOf(ctx.model) === 'alibaba') return hwErrorText(error);
+  if (ctx?.model && brandOf(ctx.model) === 'minimax') return mmErrorText(error);
   // 에셋을 썼는데 '못 받음 · 잘못된 값' 류로 거절되면 흔한 원인을 덧붙인다(정확한 문구는 아직 본 적 없음 — 단정하지 않는다).
   // 좁게: 에셋 · 레퍼런스 주소(…_url) · 리소스를 말하는 오류만 — 비율 · 길이 · 4K 같은 다른 거절에는 붙이지 않는다.
   const assetHint = ctx?.hasAsset && !ASSET_GONE_RE.test(error) && /asset|_url|resource|not found|NotFound|permission|Forbidden|access denied/i.test(error)
@@ -98,6 +100,91 @@ export function hwErrorText(error: string): string {
   if (has(/InternalError|ServiceUnavailable|SystemError/)) return '알리바바 쪽 오류로 실패했어요 — 잠시 뒤 다시 보내 주세요.';
   if (has(/Failed to fetch|NetworkError/)) return '네트워크 오류: 인터넷 연결을 확인해 주세요.';
   return /^[A-Za-z][\w.]*(: |$)/.test(error) ? `HappyWan(알리바바) 오류: ${error}` : error;
+}
+
+// ── MiniMax(26.12.12~) 오류 — 어느 길로 와도 한국어 한 줄 + 할 일 + (MiniMax 원문 코드 · 글) ──
+// 카드 오류 글의 앞말이 길을 말한다(서버 · src/lib/minimax.ts):
+//   mm_<코드>: 글      만들기 거절(오류 모양 {type:'error', error:{message:'… (코드)', http_code}} · 옛 base_resp.status_code) — 작업이 안 생겼다.
+//   mmtask_<코드>: 글  생성 실패(조회의 task.error.code · message) — 작업은 생겼고 끝이 실패. 과금은 MiniMax 문서에 없다.
+//   http_<HTTP>: 글    JSON 이 아닌 답(중간 서버의 502 · 504 HTML 등) · 모양을 모르는 답.
+//   앱 코드: no_minimax_key · TaskNotFound(7일 지남 = 'invalid task_id') · MediaExpired · Canceled · mm_url_expired · route_mismatch · keys_pending ·
+//   bad_model · powershell_object · too_large · wrong_provider(서버가 한국어 글을 같이 싣는다). 끊김 · 시간 초과 · 화면이 만든 거절은 처음부터 한국어 글이다.
+// ★ 과금 문구: '과금 없음' 은 확실할 때만 — 만들기 전 거절 코드(MM_REFUSED_CODES — 작업이 안 생김) · 대기 중 취소. 생성 실패 · 검수 · 서버 일시 오류 · 모르는 코드는
+//   '과금 여부는 MiniMax 청구 내역으로 확인'. 모르는 코드도 원문 코드 · 글을 그대로 보인다(뭉뚱그린 '알 수 없는 오류' 로 감추지 않는다).
+// 코드 뜻은 MiniMax 오류 코드 표(platform.minimax.io/docs/api-reference/errorcode, 2026-12-12)의 글 — src/lib/minimax.ts 머리 주석에 원문.
+type MmKind = 'server' | 'rate' | 'busy' | 'key' | 'money' | 'in' | 'out' | 'identity' | 'param' | 'model' | 'plan';
+export const MM_CODE_INFO: Record<string, { kind: MmKind; what: string }> = {
+  '1000': { kind: 'server', what: 'MiniMax 쪽 알 수 없는 오류(unknown error)' },
+  '1001': { kind: 'server', what: 'MiniMax 쪽 요청 시간 초과' },
+  '1024': { kind: 'server', what: 'MiniMax 내부 오류' },
+  '2064': { kind: 'server', what: 'MiniMax 서버가 붐벼요(high load)' },
+  '2066': { kind: 'server', what: 'MiniMax 가 처리하다 시간이 넘었어요' },
+  '1002': { kind: 'rate', what: 'MiniMax 요청 한도(분당 요청 수)에 걸렸어요' },
+  '1039': { kind: 'rate', what: 'MiniMax 토큰 한도에 걸렸어요' },
+  '2062': { kind: 'rate', what: 'MiniMax 요금제(M Plan) 요청 한도에 걸렸어요' },
+  '1045': { kind: 'busy', what: 'MiniMax 동시 작업 한도(계정)에 걸렸어요' },
+  '1004': { kind: 'key', what: 'MiniMax 가 키를 받지 않아요(인증 실패)' },
+  '2049': { kind: 'key', what: 'MiniMax 가 키를 받지 않아요(잘못된 API 키)' },
+  '1008': { kind: 'money', what: 'MiniMax 계정 잔액이 부족해요' },
+  '2053': { kind: 'money', what: 'MiniMax 크레딧이 부족해요' },
+  '2067': { kind: 'money', what: 'MiniMax 사용 한도에 닿았고 크레딧 자동 사용이 꺼져 있어요' },
+  '1026': { kind: 'in', what: '넣은 내용(프롬프트 · 레퍼런스)이 MiniMax 검수에 걸렸어요' },
+  '1027': { kind: 'out', what: '만들어진 영상이 MiniMax 검수에 걸렸어요' },
+  '1046': { kind: 'identity', what: 'MiniMax 신원 정책에 걸린 프롬프트예요' },
+  '2013': { kind: 'param', what: 'MiniMax 가 값이 맞지 않는다고 거절했어요' },
+  '2022': { kind: 'model', what: '이 계정에 없는 MiniMax 모델이에요' },
+  '2069': { kind: 'model', what: '더는 제공되지 않는 MiniMax 모델이에요' },
+  '2061': { kind: 'plan', what: '지금 요금제(토큰 플랜)로는 이 MiniMax 모델을 쓸 수 없어요' },
+  '2068': { kind: 'plan', what: '지금 요금제 등급으로는 이 MiniMax 모델을 쓸 수 없어요' },
+};
+const MM_NEXT = (kind: MmKind, personal: boolean): string => ({
+  server: '잠시 뒤 다시 보내 주세요.',
+  rate: '잠시 뒤 다시 보내 주세요(한꺼번에 많이 보내지 말 것).',
+  busy: '돌던 작업이 끝난 뒤 다시 보내 주세요 — 같은 것을 여러 번 보내지 마세요.',
+  key: personal ? '설정 › 내 키 에서 MiniMax 키를 다시 넣어 주세요.' : '앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.',
+  money: personal ? 'MiniMax 콘솔에서 충전 · 요금제를 확인한 뒤 다시 보내 주세요.' : '관리자에게 알려 주세요(MiniMax 충전 · 요금제).',
+  in: '프롬프트나 레퍼런스(이미지 · 영상 · 오디오)를 바꿔 다시 보내 주세요. 실존 인물 사진은 막힐 수 있어요.',
+  out: '프롬프트나 레퍼런스를 바꿔 다시 만들어 주세요 — 다시 만들면 달라질 수 있어요.',
+  identity: '실존 인물 · 특정인이라고 밝히는 표현을 빼고 다시 보내 주세요.',
+  param: '해상도 · 길이 · 비율 · 레퍼런스를 확인해 주세요(아래 원문이 어느 값인지 말해요).',
+  model: personal ? '다른 모델을 골라 주세요.' : '다른 모델을 골라 주세요 — 계속되면 관리자에게 알려 주세요.',
+  plan: personal ? '요금제를 올리거나 다른 모델을 골라 주세요.' : '다른 모델을 골라 주세요 — 관리자에게 알려 주세요(MiniMax 요금제).',
+}[kind]);
+const MM_BILL_NONE = '만들기 전에 거절 — 과금 없음';
+const MM_BILL_ASK = '과금 여부는 MiniMax 청구 내역으로 확인';
+export function mmErrorText(error: string, personal: boolean = PERSONAL): string {
+  const e = String(error || '').trim();
+  if (!e) return 'MiniMax 오류(내용 없음) — 과금 여부는 MiniMax 청구 내역으로 확인해 주세요.';
+  // 앱이 붙인 코드
+  if (/no_minimax_key/.test(e)) return personal ? 'MiniMax 키가 없어요 — 설정 › 내 키 에서 본인 MiniMax 키를 넣어 주세요(보내지 않아 과금 없음).' : '이 팀에는 MiniMax 키가 아직 없어요 — 관리자에게 알려 주세요(보내지 않아 과금 없음).';
+  if (/^TaskNotFound\b/.test(e)) return `MiniMax 에서 이 작업을 더는 찾을 수 없어요 — 작업 기록은 7일만 남아요(또는 키가 다른 계정으로 바뀜). 그 안에 끝났다면 과금됐을 수 있어요(${MM_BILL_ASK}).\n(MiniMax: invalid task_id)`;
+  if (/^MediaExpired\b/.test(e)) return `${e.replace(/^\w+: /, '')} — 성공한 작업이라 과금됐을 수 있어요(${MM_BILL_ASK}).`;
+  if (/^Canceled\b/.test(e)) return '작업이 취소됐어요(대기 중 취소 — 과금 없음).';
+  if (/^mm_url_expired\b/.test(e)) return e.replace(/^mm_url_expired: ?/, '') || 'MiniMax 결과 주소가 만료됐고 새 주소를 받지 못했어요.';
+  const app = /^(route_mismatch|keys_pending|bad_model|powershell_object|too_large|wrong_provider|bad_id|MiniMax\w*): ([\s\S]+)$/.exec(e);
+  if (app) return app[2];
+  // MiniMax 코드 — 만들기 거절(mm_) · 생성 실패(mmtask_)
+  const m = /^(mm_|mmtask_)(\d+|failed): ?([\s\S]*)$/.exec(e);
+  if (m) {
+    const task = m[1] === 'mmtask_', code = m[2], raw = m[3].trim();
+    const info = MM_CODE_INFO[code];
+    const rawLine = `\n(MiniMax 코드 ${code === 'failed' ? '없음' : code}${raw ? `: ${raw}` : ''})`;
+    const bill = task ? `생성은 시작됐다가 실패 — ${MM_BILL_ASK}` : MM_REFUSED_CODES.has(code) ? MM_BILL_NONE : `작업이 생겼는지 몰라요 — ${MM_BILL_ASK}`;
+    if (!info) return `MiniMax 가 ${task ? '생성에 실패했어요' : '요청을 받지 않았어요'}(모르는 코드 ${code === 'failed' ? '없음' : code}) — ${bill}.${rawLine}`;
+    return `${info.what} — ${bill}.\n${MM_NEXT(info.kind, personal)}${rawLine}`;
+  }
+  // JSON 이 아닌 답 · 모양을 모르는 답(중간 서버의 502 · 504 HTML 등)
+  const h = /^http_(\d{3}): ?([\s\S]*)$/.exec(e);
+  if (h) {
+    const s = Number(h[1]), raw = h[2].trim();
+    const sure = s >= 400 && s < 500 && s !== 408;
+    const head = s === 200 ? 'MiniMax 가 작업 번호 없이 답했어요' : `MiniMax(또는 가운데 서버)가 HTTP ${s} 로 답했어요${s >= 500 ? ' — 잠시 뒤 다시 보내 주세요' : ''}`;
+    return `${head} — ${sure ? '만들기 전에 거절 — 과금 없음' : `작업이 생겼는지 몰라요(${MM_BILL_ASK} · 바로 다시 보내지 말 것)`}.${raw ? `\n(원문: ${raw.slice(0, 300)})` : ''}`;
+  }
+  if (/Failed to fetch|NetworkError/.test(e)) return '네트워크 오류: 이 PC 의 앱 서버에 닿지 않았어요 — 앱 · 인터넷을 확인해 주세요. 다시 보내기 전에 카드 · 청구 내역을 확인해 주세요.';
+  // 그 밖에 영문 코드 모양 — 원문을 그대로 보인다
+  if (/^[A-Za-z][\w.]*(: |$)/.test(e)) return `MiniMax 오류(모르는 모양) — ${MM_BILL_ASK}.\n(원문: ${e.slice(0, 300)})`;
+  return e;   // 서버 · 화면이 만든 한국어 글(끊김 · 시간 초과 · 보내기 전 거절)은 그대로
 }
 
 function translateErrorBase(error: string): string {

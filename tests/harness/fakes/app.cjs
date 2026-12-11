@@ -31,6 +31,9 @@ Object.assign(process.env, {
   // HappyWan(알리바바, 26.12.08~) — 가짜 서버의 /api/v1/* 로(server.ts hwBase 는 http://127.0.0.1:포트 를 받는다)
   SEEDANCE_HAPPYWAN_KEY: 'hw-test',
   SEEDANCE_HAPPYWAN_BASE: FAKE,
+  // MiniMax(26.12.12~) — 가짜 서버의 /v2/* 로(server.ts mmBase 는 http://127.0.0.1:포트 만 받는다)
+  SEEDANCE_MINIMAX_KEY: 'mm-test-company',
+  SEEDANCE_MINIMAX_BASE: FAKE,
 });
 
 app.setPath('userData', path.join(ROOT, 'user'));

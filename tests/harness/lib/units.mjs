@@ -38,6 +38,21 @@ export async function atlasE2e() {
   const ok = (out.match(/^ok {2}/gm) || []).length, fail = (out.match(/^FAIL/gm) || []).length;
   return { pass: code === 0 && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: fail ? out.split(/\r?\n/).filter((l) => /^FAIL|^STOP/.test(l)).slice(0, 3).join(' | ').slice(0, 400) : `확인 ${ok}개` };
 }
+// MiniMax(26.12.12~) — 앱이 만드는 요청을 가짜 MiniMax 와 같은 규칙(문서)에 대 보고 응답 · 오류 바꾸기를 본다(앱을 띄우지 않음 · 2초).
+export async function mmPayload() {
+  const t0 = Date.now();
+  const { code, out } = await run([path.join(REPO, 'node_modules', 'tsx', 'dist', 'cli.mjs'), path.join(HARNESS, 'minimax', 'payload-check.ts')]);
+  const m = /통과 (\d+) 실패 (\d+)/.exec(out);
+  const ok = m ? +m[1] : 0, fail = m ? +m[2] : 1;
+  return { pass: code === 0 && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: (out.split(/\r?\n/).find((l) => /문서 규칙/.test(l)) || out.slice(-300)).trim() };
+}
+// MiniMax 개인판 끝까지 — 개인판 앱(슬롯 10)을 가짜 MiniMax 에 붙여 내 키 · 보내기 · 받기 · 두 번 누름 · Atlas 길 막기를 본다(약 2분).
+export async function mmPersonal() {
+  const t0 = Date.now();
+  const { code, out } = await run([path.join(HARNESS, 'minimax', 'e2e-personal.mjs')]);
+  const ok = (out.match(/^ok {2}/gm) || []).length, fail = (out.match(/^FAIL/gm) || []).length;
+  return { pass: code === 0 && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: fail ? out.split(/\r?\n/).filter((l) => /^FAIL|^STOP/.test(l)).slice(0, 3).join(' | ').slice(0, 400) : `확인 ${ok}개` };
+}
 export async function gateway() {
   const t0 = Date.now();
   const { code, out } = await run([path.join(REPO, 'worker', 'gateway.test.mjs')]);

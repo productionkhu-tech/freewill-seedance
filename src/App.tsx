@@ -105,6 +105,8 @@ export default function App() {
   useEffect(() => {
     if (PERSONAL && personalKeys && !personalKeys.pending) {
       useAppStore.getState().setHappywanOn(!!personalKeys.happywan?.set);
+      // MiniMax(26.12.12~)도 내 키 상태로 보인다(원천 길에서만 — Atlas 길이면 modelOnRoute 가 숨긴다).
+      useAppStore.getState().setMinimaxOn(!!personalKeys.minimax?.set);
       // 보내는 길 · Atlas 키(26.12.9~) — 서버 '내 키' 파일이 원본이다. 옛 서버(키 없음)는 원천 길.
       useAppStore.getState().setPersonalRoute(personalKeys.route === 'atlas' ? 'atlas' : 'direct', !!personalKeys.atlas?.set);
     }
@@ -120,6 +122,8 @@ export default function App() {
         // HappyWan 키가 이 팀에 있나 — 있을 때만 모델 목록에 보인다(store isModelAllowed). 확인이 실패하면 지난 값 그대로.
         // 5분마다 다시 본다: 보관본으로 켠 뒤 게이트웨이 새 묶음이 늦게 와도(키를 새로 넣었거나 뺐을 때) 끄고 켜지 않고 따라간다.
         if (j) useAppStore.getState().setHappywanOn(j.happywan === true);
+        // MiniMax(26.12.12~) — 같은 규칙(게이트웨이 묶음에 키가 오면 보인다). 옛 서버(칸 없음)는 숨긴다.
+        if (j) useAppStore.getState().setMinimaxOn(j.minimax === true);
       })
       .catch(() => { /* 확인 실패는 경고하지 않는다 */ });
     void check();

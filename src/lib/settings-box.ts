@@ -103,7 +103,8 @@ const ASSET_ROLES = new Set(['reference_image', 'reference_video', 'reference_au
 const MODES = new Set(['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference', 'edit_video', 'extend_video']);
 const OMNI_TASKS = new Set(['text_to_video', 'image_to_video', 'reference_to_video', 'edit', 'extend']);
 const RATIOS = new Set(['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
-const RESOLUTIONS = new Set(['360p', '480p', '720p', '1080p', '4k']);
+// 768p · 2k 는 MiniMax(26.12.12~) — 모르는 값은 버리므로(아래) 새 해상도는 여기에도 적는다.
+const RESOLUTIONS = new Set(['360p', '480p', '720p', '768p', '1080p', '2k', '4k']);
 const CATEGORIES = new Set(['character', 'location', 'prop']);
 function cleanSettings(s: any): Record<string, any> | undefined {
   if (!s || typeof s !== 'object') return undefined;

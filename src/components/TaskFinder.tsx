@@ -76,7 +76,7 @@ function ResultRow({ hit, shared, selected, onPick, onGo }: { key?: string; hit:
   const m = hit.msg;
   const s = m.usedSettings;
   const model = MODELS.find(x => x.id === s?.model)?.name || s?.model;
-  const res = s?.resolution === '4k' ? '4K' : s?.resolution;
+  const res = s?.resolution === '4k' ? '4K' : s?.resolution === '2k' ? '2K' : s?.resolution;
   return (
     <button type="button" role="option" aria-selected={selected} onMouseMove={onPick} onClick={onGo}
       className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-left ${selected ? 'bg-indigo-50' : ''}`}>

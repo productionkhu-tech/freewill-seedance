@@ -3,6 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { mmInvalid } from './minimax-rules.mjs';
 const DIR = process.env.FAKE_CLIPS;   // 결과 영상(fixtures 가 만든다)
 const FAKE_PORT = Number(process.env.FAKE_PORT || 3946);   // 슬롯(병렬 시험, 11/24)
 const state = { delayMs: 3500, queue: [], tasks: {}, n: 0, seen: [] };
@@ -155,6 +156,72 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, { code: 404, msg: 'not found' });
   }
   if (u.pathname === '/__atlas') return send(res, 200, { seen: state.atlasSeen || [] });
+  // ── 가짜 MiniMax(26.12.12~) — 문서 규칙(fakes/minimax-rules.mjs)을 어기면 400 + 코드 2013. 키는 'Bearer mm-test…' 만(아니면 401 · 1004).
+  //   만들기 → queued(mmPendMs) → running(mmRunMs) → succeeded. 프롬프트 MMFAIL → failed(1027 결과 검수) · MMPEND → 2분 queued.
+  //   결과 주소는 조회할 때마다 새로 — 만료 시각(exp)이 지나면 403(서명 만료 흉내). state.mmUrlTtlMs(기본 60초) · state.mmExpireFirst 면 그 작업의 첫 주소는 이미 죽어 있다.
+  //   취소: queued → cancelled · running → 400 오류 · succeeded/failed → 기록을 지운다(문서 그대로 — 앱이 부르면 안 된다). state.mm400 · mm429 · mm5xx → 남은 수만큼 그 답.
+  //   /__mm — 받은 요청(seen) · 취소(cancels) · 결과 받기(hits: 403/200) 기록.
+  if (u.pathname === '/__mm') return send(res, 200, { seen: state.mmSeen || [], cancels: state.mmCancels || [], hits: state.mmHits || [], queries: state.mmQueries || 0 });
+  const mmErr = (code, http, msg) => send(res, http, { type: 'error', error: { type: http === 401 ? 'authentication_error' : 'invalid_request_error', message: `${msg} (${code})`, http_code: http }, request_id: 'fake' });
+  if (u.pathname.startsWith('/v2/') || u.pathname.startsWith('/v1/files')) {
+    if (!/^Bearer mm-test/.test(req.headers.authorization || '')) return mmErr(1004, 401, 'invalid api key');
+    if (req.method === 'POST' && u.pathname === '/v2/video_generation') {
+      let p = null; try { p = JSON.parse(body); } catch { return mmErr(2013, 400, 'body is not json'); }
+      (state.mmSeen ||= []).push(p);
+      if (state.mm400 > 0) { state.mm400--; return mmErr(2013, 400, 'invalid params: forced by test'); }
+      if (state.mm429 > 0) { state.mm429--; return mmErr(1002, 429, 'rate limit exceeded'); }
+      if (state.mm5xx > 0) { state.mm5xx--; return mmErr(1000, 500, 'internal error'); }
+      const why = mmInvalid(p, raw.length);
+      if (why) return mmErr(2013, why.includes('64MB') ? 413 : 400, `invalid params: ${why}`);
+      const id = `${Date.now()}${String(++state.n).padStart(4, '0')}`;
+      const prompt = String((p.content.find((c) => c.type === 'text') || {}).text || '');
+      const list = clips();
+      state.tasks[id] = { mm: true, clip: list[(state.n - 1) % list.length], at: Date.now(), delay: 0, p,
+        pend: prompt.includes('MMPEND') ? 120000 : (state.mmPendMs ?? 1200), run: state.mmRunMs ?? 2000,
+        fail: prompt.includes('MMFAIL'), canceled: false, expireFirst: !!state.mmExpireFirst, gaveUrl: false };
+      return send(res, 200, { task_id: id });
+    }
+    const qm = /^\/v2\/query\/video_generation\/([^/]+)$/.exec(u.pathname);
+    const dm = /^\/v2\/video_generation\/([^/]+)$/.exec(u.pathname);
+    const id = decodeURIComponent((qm || dm || [])[1] || '');
+    const t = state.tasks[id];
+    const stOf = () => { if (t.canceled) return 'cancelled'; const age = Date.now() - t.at; if (age < t.pend) return 'queued'; if (age < t.pend + t.run) return 'running'; return t.fail ? 'failed' : 'succeeded'; };
+    if (qm && req.method === 'GET') {
+      state.mmQueries = (state.mmQueries || 0) + 1;
+      if (!t || !t.mm || t.deleted) return mmErr(2013, 400, 'invalid task_id');
+      const st = stOf(), dur = t.p.duration || 5;
+      const task = { id, model: t.p.model, status: st, created_at: Math.floor(t.at / 1000), updated_at: Math.floor((t.at + Math.min(Date.now() - t.at, t.pend + t.run)) / 1000),
+        resolution: t.p.resolution, duration: dur, ratio: t.p.ratio || 'adaptive' };
+      if (st === 'succeeded') {
+        const exp = t.expireFirst && !t.gaveUrl ? Date.now() - 1000 : Date.now() + (state.mmUrlTtlMs ?? 60000);
+        t.gaveUrl = true;
+        task.content = { url: `http://127.0.0.1:${FAKE_PORT}/mmv/${id}.mp4?exp=${exp}&sig=fake` };
+        task.usage = { total_seconds: dur, output_seconds: dur, input_image_count: t.p.content.filter((c) => c.type === 'image_url').length };
+      }
+      if (st === 'failed') task.error = { code: 1027, message: 'output video may contain sensitive content (1027)' };
+      return send(res, 200, state.mmFlat ? task : { task });
+    }
+    if (dm && req.method === 'DELETE') {
+      if (!t || !t.mm || t.deleted) return mmErr(2013, 400, 'invalid task_id');
+      const st = stOf();
+      (state.mmCancels ||= []).push({ id, st });
+      if (st === 'queued') { t.canceled = true; res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{}'); }
+      if (st === 'running') return mmErr(2013, 400, 'task is running and cannot be cancelled');
+      t.deleted = true;   // 끝난 작업에 부르면 기록을 지운다(문서) — 앱은 부르면 안 된다
+      res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{}');
+    }
+    return mmErr(2013, 404, 'not found');
+  }
+  const mv = /^\/mmv\/([^/]+)\.mp4$/.exec(u.pathname);
+  if (mv) {
+    const t = state.tasks[decodeURIComponent(mv[1])];
+    const dead = Number(u.searchParams.get('exp')) < Date.now();
+    (state.mmHits ||= []).push({ id: mv[1], st: !t ? 404 : dead ? 403 : 200, at: Date.now() });
+    if (!t) return send(res, 404, { error: 'no clip' });
+    if (dead) { res.writeHead(403, { 'Content-Type': 'application/xml' }); return res.end('<Error><Code>AccessDenied</Code><Message>Request has expired</Message></Error>'); }
+    if (fs.existsSync(path.join(DIR, t.clip))) return serveFile(req, res, path.join(DIR, t.clip));
+    return send(res, 404, { error: 'no clip' });
+  }
   if (u.pathname.startsWith('/api/v1/')) {
     if (!/^Bearer hw-test/.test(req.headers.authorization || '')) return send(res, 401, { code: 'InvalidApiKey', message: 'Invalid API-key provided.', request_id: 'fake' });
     if (req.method === 'POST' && u.pathname === '/api/v1/services/aigc/video-generation/video-synthesis') {

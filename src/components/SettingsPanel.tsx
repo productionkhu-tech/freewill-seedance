@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore } from 'react';
-import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration } from '../store';
+import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn } from '../store';
 import { fileBaseName } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { Settings, Image as ImageIcon, Video, Music, Trash2, Plus, Upload, ChevronDown, GripVertical, RefreshCw, Layers, FolderOpen, PanelLeft, PanelRight, ShieldCheck, ShieldAlert, ShieldOff } from 'lucide-react';
@@ -25,7 +25,10 @@ const RESOLUTIONS: { id: string; name: string }[] = [
   { id: '360p', name: '360p' },
   { id: '480p', name: '480p' },
   { id: '720p', name: '720p' },
+  // 768p · 2K 는 MiniMax 만(26.12.12~) — 다른 모델의 해상도 목록에 없어 allowedResolutions() 가 걸러 낸다.
+  { id: '768p', name: '768p' },
   { id: '1080p', name: '1080p' },
+  { id: '2k', name: '2K' },
   // 4k only appears when the selected billing project has "4K 허용" in the tracker
   // sheet — see allowedResolutions(). Flagship Seedance 2.0 only.
   { id: '4k', name: '4K' },
@@ -297,6 +300,8 @@ export function SettingsPanel() {
   const [elementOpen, setElementOpen] = useState(false);
   // HappyWan(알리바바) 팀 키가 있나(아래 selectableModels) — 훅이라 아래 '프로젝트 없으면 null' 보다 앞에 둔다.
   const happywanOn = useAppStore(s => s.happywanOn);
+  // MiniMax 키(26.12.12~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 providerKeyOn 이 스토어에서 읽는다).
+  const minimaxOn = useAppStore(s => s.minimaxOn);
   // 개인판 보내는 길(26.12.9~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 modelOnRoute 가 스토어에서 읽는다).
   const personalRoute = useAppStore(s => s.personalRoute);
   // 태스크 찾기(Ctrl+F)가 카드로 갈 때 — 라이브러리에 가려 도착한 카드가 안 보이면 안 된다.
@@ -356,8 +361,12 @@ export function SettingsPanel() {
   // HappyWan(알리바바, 26.12.08~) — 시댄스와 같은 화면을 쓰되 BytePlus 것(에셋 방패 · 'URL / Asset ID' · 편집/연장 뜻 안내 ·
   // '마지막 프레임이면 소리 끔')만 감춘다. 모드는 reference_task_type 으로 못 박아 보내 프롬프트 말투에 기대지 않는다.
   const isHw = modelProvider(settings.model) === 'alibaba';
-  // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
-  const offBp = isHw || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
+  // MiniMax(26.12.12~)도 BytePlus 것을 감춘다 — 편집 · 연장 · 마지막 프레임이 없어 그 칸들은 저절로 안 보인다.
+  const isMm = modelProvider(settings.model) === 'minimax';
+  // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · MiniMax · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
+  const offBp = isHw || isMm || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
+  // 키가 있어야 보이는 회사(HappyWan · MiniMax)의 키가 지금 없나 — 자리 글 · 안내가 같이 본다(Atlas 길은 Atlas 키 하나라 안 따진다).
+  const keyOff = (model: string) => personalRoute !== 'atlas' && !providerKeyOn(model);
   const modelMeta = MODELS.find(m => m.id === settings.model);
   // 초기화 — 모드 · 비율 · 해상도 · 길이를 따로 적은 모델(MAGI-2)은 그 모델 기본값으로(일반 기본값 16:9 · 720p 가 그 모델 목록 밖일 수 있다)
   const magiLike = (model: string) => {
@@ -439,6 +448,9 @@ export function SettingsPanel() {
   const ratioLockHint = ratioLockLabel === '원본 이미지 따라감'
     ? '비율을 첨부 이미지에서 그대로 따옵니다. 해상도 설정은 픽셀 수만 정하므로, 16:9 가 아닌 이미지를 넣으면 1920x1080 이 아닌 크기로 나옵니다.'
     : '비율을 첨부 영상에서 그대로 따옵니다. 해상도 설정은 픽셀 수만 정합니다.';
+  // 그 모드에서 adaptive 를 안 받는 모델(MiniMax 글→영상, 26.12.12~) — 저장된 adaptive 는 그대로 두고(모드를 바꾸면 돌아온다), 보이는 값은 실제로 나갈
+  // 기본 비율(store applyModeConstraints 와 같은 규칙). 안 적은 모델은 저장값 그대로.
+  const shownRatio = settings.ratio === 'adaptive' && modelMeta?.noAdaptive?.includes(settings.mode) ? (modelMeta.defaults?.ratio ?? '16:9') : settings.ratio;
   const durationLockedToSource = durationLockedFor(settings.model, settings.mode);
   // ★ These are DISPLAY flags. They must never write to the project.
   // A constraint is a function of (model, mode) — it is not a property of the project, so
@@ -474,8 +486,10 @@ export function SettingsPanel() {
   // gap instead; the send gate (client + server) is what actually enforces this.
   // HappyWan(알리바바)은 코드를 고르기 전에도 팀 키가 있어야 보인다 — isModelAllowed 가 그 확인을 하지만 코드가 없으면 위 까닭으로 건너뛰므로 따로.
   // 보내는 길(26.12.9~): Atlas 길이면 Atlas 에 있는 모델만(옴니 ✗ · MAGI-2 ✓), 원천 길이면 MAGI-2 ✗. HappyWan 키는 원천 길에서만 본다.
+  // MiniMax(26.12.12~)도 같다 — 키가 있어야 보인다(Atlas 길에는 없어 modelOnRoute 가 먼저 뺀다).
   const selectableModels = PICKABLE_MODELS.filter(m => modelOnRoute(m.id)
-    && (personalRoute === 'atlas' || m.provider !== 'alibaba' || happywanOn) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
+    && (personalRoute === 'atlas' || m.provider !== 'alibaba' || happywanOn)
+    && (personalRoute === 'atlas' || m.provider !== 'minimax' || minimaxOn) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
   // Shown when the stored model isn't in the list above, so the control reads as "not
   // available to you" instead of silently displaying the first option as if it were picked.
   // Formats this model offers, and which one is in effect right now.
@@ -484,7 +498,7 @@ export function SettingsPanel() {
   const modelPlaceholder = selectableModels.some(m => m.id === settings.model)
     ? undefined
     : !modelOnRoute(settings.model) ? `${modelLabel} (${routeBlockReason(settings.model)})`
-    : modelProvider(settings.model) === 'alibaba' && !happywanOn ? `${modelLabel} (${PERSONAL ? '키 없음' : '팀 키 없음'})` : `${modelLabel} (권한 없음)`;
+    : keyOff(settings.model) ? `${modelLabel} (${PERSONAL ? '키 없음' : '팀 키 없음'})` : `${modelLabel} (권한 없음)`;
   // Single store write on slider release (no-op if nothing is in flight).
   // Omni 길이 — 범위는 모델에서(1.2: 3~15s, 연장은 붙일 길이 3~10s). 보이는 값 = 보내는 값(send-request 도 같은 범위로 자른다).
   // 첫·끝 프레임 · 참조 영상 수는 길이에 따라 막히므로 슬라이더 밑에 바로 말한다(보낼 때도 같은 문구로 멈춘다).
@@ -1042,8 +1056,8 @@ export function SettingsPanel() {
             <p className="text-[11px] text-amber-600 leading-snug -mt-1">
               {!modelOnRoute(settings.model)
                 ? (personalRoute === 'atlas' ? `${modelLabel} 은(는) Atlas Cloud 에 없어요 — 설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꾸면 쓸 수 있어요.` : `${modelLabel} 은(는) Atlas Cloud 로만 보낼 수 있어요 — 설정 › 내 키 에서 보내는 길을 'Atlas Cloud' 로 바꿔 주세요.`)
-                : modelProvider(settings.model) === 'alibaba' && !happywanOn
-                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 알리바바 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
+                : keyOff(settings.model)
+                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : '알리바바'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
                 : !billingProjectKey
                 ? `프로젝트 코드를 고르면 ${modelLabel} 사용 가능 여부가 확인됩니다.`
                 : `이 프로젝트 코드는 ${modelLabel} 권한이 없습니다`}
@@ -1081,7 +1095,7 @@ export function SettingsPanel() {
               <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">Ratio</label>
               {omniRatioFromSource || ratioLockedToSource
                 ? <div title={ratioLockHint} className="text-[12px] text-gray-400 py-1.5 px-1 cursor-help">{ratioLockLabel}</div>
-                : <CustomSelect value={settings.ratio} onChange={(val) => updateProjectSettings(project.id, { ratio: val })} options={isOmni ? OMNI_RATIOS : (modelMeta?.ratios ? modelRatios(settings.model) : RATIOS).map(r => ({ id: r, name: r }))} />}
+                : <CustomSelect value={shownRatio} onChange={(val) => updateProjectSettings(project.id, { ratio: val })} options={isOmni ? OMNI_RATIOS : (modelMeta?.ratios || modelMeta?.noAdaptive ? modelRatiosFor(settings.model, settings.mode) : RATIOS).map(r => ({ id: r, name: r }))} />}
             </div>
           </div>
 
@@ -1247,7 +1261,7 @@ export function SettingsPanel() {
                   asset={asset}
                   name={namedAssets[i]?.name ?? ''}
                   locked={framesFixed}
-                  bpOk={!isOmni && !isHw && !PERSONAL}
+                  bpOk={!isOmni && !isHw && !isMm && !PERSONAL}
                   onReplaceFile={handleReplaceFile}
                   onRemove={(id) => removeAsset(project.id, id)}
                   dragOverId={dragOverAssetId}
@@ -1477,7 +1491,7 @@ export function SettingsPanel() {
                     />
                   </div>
                   {assetIdType === 'video_url' && (
-                    <p className="text-[10px] text-amber-600 bg-amber-50 px-2 py-1 rounded">{`비디오: MP4/MOV, 480p~4k, 2~${Math.floor(refVidSec)}초, 200MB 이하, 24~60fps`}</p>
+                    <p className="text-[10px] text-amber-600 bg-amber-50 px-2 py-1 rounded">{`비디오: MP4/MOV, 480p~4k, 2~${Math.floor(refVidSec)}초, ${modelMediaShape(settings.model)?.video.maxMB ?? 200}MB 이하, 24~60fps`}</p>
                   )}
                   {assetIdType === 'audio_url' && (
                     <p className="text-[10px] text-amber-600 bg-amber-50 px-2 py-1 rounded">{`오디오: WAV/MP3, 2~${Math.floor(refAudSec)}초, 15MB 이하`}</p>

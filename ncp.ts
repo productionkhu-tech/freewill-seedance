@@ -348,6 +348,21 @@ type Job = {
 };
 const queue = new Map<string, Job>();
 const running = new Set<string>();
+// 결과 주소가 죽었을 때(403 · 410) 새 주소를 받는 곳 — server.ts 가 단다(26.12.12~ MiniMax: 주소가 시간 제한이고 다시 물으면 새 주소를 준다).
+// 모르는 회사 · 못 받으면 '' — 예전처럼 실패로 센다.
+type SourceRefresher = (taskId: string, provider: string) => Promise<string>;
+let sourceRefresher: SourceRefresher | null = null;
+export function setSourceRefresher(fn: SourceRefresher) { sourceRefresher = fn; }
+async function freshSource(job: Job): Promise<string> {
+  if (!sourceRefresher) return '';
+  try {
+    const u = await sourceRefresher(job.taskId, String(job.provider));
+    if (!u || u === job.sourceUrl) return '';
+    job.sourceUrl = u; saveQueue();
+    console.log(`[NCP] ${job.taskId} 원본 주소가 죽어 새 주소를 받음(${job.provider})`);
+    return u;
+  } catch { return ''; }
+}
 // 링크가 만료돼 더 해볼 게 없다고 판단한 taskId. 디스크에 남겨야 한다 — 앱을 켤 때마다
 // 소급 보관이 히스토리 전체를 다시 보내는데, 이게 없으면 죽은 링크 수백 개를 매 실행
 // 새 작업으로 받아 3번씩 다시 두드린다(포기하면 큐에서 빠지므로 tries 가 0 으로 리셋된다).
@@ -499,6 +514,14 @@ async function ensureLocalCopy(job: Job): Promise<string> {
         let r: Response;
         try { r = await fetch(job.sourceUrl, { signal: g.signal }); }
         catch (e) { g.done(); throw e; }
+        // 죽은 주소(403 · 410)면 그 회사에 다시 물어 새 주소로 한 번 더(freshSource — MiniMax 만 단다). 없으면 예전처럼 실패.
+        if (r.status === 403 || r.status === 410) {
+          const fresh = await freshSource(job);
+          if (fresh) {
+            try { await r.body?.cancel(); } catch { /* 버림 */ }
+            try { r = await fetch(fresh, { signal: g.signal }); } catch (e) { g.done(); throw e; }
+          }
+        }
         if (!r.ok || !r.body) { g.done(); throw new Error(`원본 다운로드 실패 (HTTP ${r.status})`); }
         // .part 로 받고 나서 rename 한다. 도중에 죽으면 잘린 파일이 남는데, 그게
         // 최종 이름을 갖고 있으면 다음에 "이미 있다"고 판단해 그대로 영상으로 쓰인다.
@@ -546,7 +569,10 @@ async function keepPosterOnly(job: Job) {
   const safeName = String(job.taskId).replace(/[^A-Za-z0-9._-]/g, '') || 'unknown';
   const out = path.join(CACHE_DIR, `${safeName}.poster.webp`);
   try {
-    if (!(await makePoster(src, out))) throw new Error('썸네일을 만들지 못했습니다');
+    let made = await makePoster(src, out);
+    // 링크가 죽었을 수 있다(MiniMax — 시간 제한 주소) — 새 주소를 받을 수 있으면 한 번 더.
+    if (!made && src === job.sourceUrl) { const fresh = await freshSource(job); if (fresh) made = await makePoster(fresh, out); }
+    if (!made) throw new Error('썸네일을 만들지 못했습니다');
     savePosterLocal(job.taskId, fs.readFileSync(out));
     queue.delete(job.taskId);
     saveQueue();

@@ -19,6 +19,7 @@ import { MODEL_GRANTS, FOUR_K_GRANTS, brandOf } from './src/lib/model-access';
 import { AgentInputError, agentText, findPowerShellObject, kindOf, AGENT_LIMITS, POWERSHELL_HINT } from './src/lib/agent-input';
 import { PERSONAL_BILLING } from './src/lib/edition';
 import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
+import { MM_MODEL_RE, MM_TASK_RE, MM_KEEP_MS, mmNormalize, mmErrorOf, mmNotFound, mmCreateCharged, mmResultHostOk, type MmUsage } from './src/lib/minimax';
 import { stripSettingsBoxes } from './src/lib/settings-box-strip';
 import { assetImageProblem, ASSET_SPEC_HEAD_BYTES } from './src/lib/asset-image-spec';
 import { normalizeAssetRef } from './src/lib/byteplus-asset';
@@ -32,6 +33,7 @@ import {
   presignPreview, previewState,
   lastNcpError, resetNcpBackoff,
   initC2paIndex, taskIdForC2pa,
+  setSourceRefresher,
 } from './ncp';
 import { extractFrame } from './transcode';
 
@@ -45,7 +47,7 @@ if (PERSONAL) {
   for (const k of ['SEEDANCE_API_KEY', 'R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'NANOBANANA_STUDIO_KEY', 'SEEDANCE_GEMINI_KEY',
     'SEEDANCE_TRACKER_URL', 'SEEDANCE_TRACKER_SECRET', 'SEEDANCE_TEAM', 'SEEDANCE_TEAM_LABEL',
     'SEEDANCE_NCP_ACCESS_KEY_ID', 'SEEDANCE_NCP_SECRET_ACCESS_KEY', 'SEEDANCE_NCP_ENDPOINT', 'SEEDANCE_NCP_BUCKET',
-    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY']) delete process.env[k];
+    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY', 'SEEDANCE_MINIMAX_KEY']) delete process.env[k];
 }
 
 // 키 · 주소는 쓸 때마다 process.env 에서 읽는다(26.10.802~). 설치본은 앱을 켤 때 게이트웨이(electron/gateway.cjs)에서
@@ -71,6 +73,15 @@ const hwBase = () => {
 // 개인판(26.12.801~)은 회사 키를 켤 때 지우고(위 PERSONAL 지우기 목록 · main.cjs COMPANY_ENV), 사용자가 '내 키' 에 넣은 본인 키만 올린다
 // (applyPersonalKeys) — 그래서 판을 가르지 않고 키 · 주소가 있는지만 본다.
 const hwReady = () => !!(hwKey() && hwBase());
+// MiniMax(26.12.12~, src/lib/minimax.ts) — 회사판은 게이트웨이 묶음(Cloudflare 비밀값 PC_SEEDANCE_MINIMAX_KEY 모든 팀 몫 · PC_SEEDANCE_MINIMAX_KEY__<팀> 팀 몫 —
+// 게이트웨이 코드는 그대로), 개인판은 '내 키' 파일(applyPersonalKeys). 주소는 하나뿐 — SEEDANCE_MINIMAX_BASE 는 격리 시험의 가짜 서버(127.0.0.1)만 받는다.
+const mmKey = () => process.env.SEEDANCE_MINIMAX_KEY || '';
+const MM_BASE_DEFAULT = 'https://api.minimax.io';
+const mmBase = () => {
+  const b = (process.env.SEEDANCE_MINIMAX_BASE || '').trim().replace(/\/+$/, '');
+  return /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : MM_BASE_DEFAULT;
+};
+const mmReady = () => !!mmKey();
 // Atlas Cloud(개인판 · 26.12.9~, src/lib/atlas.ts) — 본인 키는 '내 키' 파일에서만 올린다(applyPersonalKeys). 주소는 하나뿐이다.
 // SEEDANCE_ATLAS_BASE 는 격리 시험의 가짜 서버(이 PC 127.0.0.1)만 받는다 — 키가 다른 곳으로 나가지 않게.
 const atlasKey = () => process.env.SEEDANCE_ATLAS_KEY || '';
@@ -172,7 +183,9 @@ const reportedTasks = new Set<string>();
 // 서버는 다른 키처럼 process.env 에서 읽는다(아래 apiKey · r2* · 옴니) — 넣는 순간 다음 요청부터 그 키다.
 type PersonalKeys = { byteplus?: string; gemini?: string; r2?: { endpoint: string; bucket: string; keyId: string; secret: string }; happywan?: { key: string; base: string };
   /** Atlas Cloud API 키(26.12.9~) · 보내는 길 — 앱을 껐다 켜도 · 업데이트해도 그대로(키와 같은 암호 파일). */
-  atlas?: string; route?: 'direct' | 'atlas' };
+  atlas?: string; route?: 'direct' | 'atlas';
+  /** MiniMax API 키(26.12.12~) — 원천 길에서만 쓴다(Atlas 길에는 MiniMax 가 없다). */
+  minimax?: string };
 const personalKeysFile = () => process.env.SEEDANCE_PERSONAL_KEYS_FILE
   || path.join(path.dirname(process.env.MEDIA_CACHE_DIR || path.join(process.cwd(), 'media-cache')), 'personal-keys.bin');
 function personalSafeStorage(): any {
@@ -236,7 +249,7 @@ function personalRouteRefusal(want: 'direct' | 'atlas'): { status: number; code:
   if (personalRoute === want) return null;
   return { status: 409, code: 'route_mismatch', message: want === 'atlas'
     ? '지금 보내는 길이 원천 API 라서 Atlas Cloud 로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 Atlas Cloud 로 바꾼 뒤 다시 보내 주세요.'
-    : '지금 보내는 길이 Atlas Cloud 라서 원천 API(BytePlus · 알리바바 · Google)로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 원천 API 로 바꾼 뒤 다시 보내 주세요.' };
+    : '지금 보내는 길이 Atlas Cloud 라서 원천 API(BytePlus · 알리바바 · MiniMax · Google)로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 원천 API 로 바꾼 뒤 다시 보내 주세요.' };
 }
 function writePersonalKeys(k: PersonalKeys) {
   const kind = personalStorageKind();
@@ -263,6 +276,8 @@ function applyPersonalKeys(k: PersonalKeys) {
   put('SEEDANCE_HAPPYWAN_KEY', k.happywan?.key); put('SEEDANCE_HAPPYWAN_BASE', k.happywan?.base);
   // Atlas Cloud(26.12.9~) — 키 하나로 시댄스 · HappyWan · MAGI-2 를 보낸다. 길은 키가 없어도 저장된 값 그대로(화면이 '키 넣기' 를 띄운다).
   put('SEEDANCE_ATLAS_KEY', k.atlas);
+  // MiniMax(26.12.12~) — 본인 키 하나(GroupId 없음).
+  put('SEEDANCE_MINIMAX_KEY', k.minimax);
   personalRoute = k.route === 'atlas' ? 'atlas' : 'direct';
 }
 let personalRefused: string | undefined;   // 켤 때 저장된 키를 지운 이유(화면 띠에 한 번)
@@ -277,6 +292,7 @@ function personalStatus() {
     r2: { set: r2Set, bucket: r2Set ? String(process.env.R2_BUCKET) : '', host },
     happywan: { set: hwReady(), tail: tail4(process.env.SEEDANCE_HAPPYWAN_KEY), host: (() => { try { return hwReady() ? new URL(hwBase()).hostname : ''; } catch { return ''; } })() },
     atlas: { set: !!atlasKey(), tail: tail4(atlasKey()) },
+    minimax: { set: mmReady(), tail: tail4(mmKey()) },
     route: personalRoute,
     ...(personalRefused ? { refused: personalRefused } : {}),
     ...(personalLoaded ? {} : { pending: true }),   // 저장된 키를 아직 여는 중 — 화면은 '키 넣기' 띠를 띄우지 않는다
@@ -348,6 +364,19 @@ async function verifyAtlas(key: string): Promise<string> {
     if (r.status === 401) return 'invalid';
     if (r.status === 403) return 'scope';
     return `HTTP ${r.status}`;
+  } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
+}
+// MiniMax(26.12.12~) — 없는 작업을 조회해 본다(만들지 않으니 과금 0). 401 · 403 · 코드 1004/2049(키 틀림)면 틀린 키, 그 밖의 답(없는 작업 등)이면 통하는 키.
+// ★ 진짜 MiniMax 가 없는 작업에 무엇으로 답하는지는 미확인(문서: 'invalid task_id') — 키 오류 코드만 '틀림' 으로 본다.
+async function verifyMiniMax(key: string): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 15000);
+  try {
+    const r = await fetch(`${mmBase()}/v2/query/video_generation/fw-key-check-${crypto.randomBytes(6).toString('hex')}`, { headers: { Authorization: `Bearer ${key}` }, signal: ac.signal });
+    const j: any = await r.json().catch(() => null);
+    const e = mmErrorOf(j, r.status);
+    if (r.status === 401 || r.status === 403 || (e && (e.code === '1004' || e.code === '2049'))) return 'invalid';
+    return r.status < 500 ? 'ok' : `HTTP ${r.status}`;
   } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
 }
 // R2 — 작은 파일을 올리고, 서명 주소로 받아 보고(BytePlus 가 가져가는 길), 지운다. 셋 다 돼야 쓸 수 있다.
@@ -442,8 +471,9 @@ function signedTrackerUrl(base: string): string {
 //   (26.12.08 검수: 안 가르면 HappyWan 의 UUID 를 BytePlus 에 물어 404 → '끝남' 으로 찍혀 시트에 영영 안 남는다).
 // hw: HappyWan 이 성공했을 때의 사용량(초 · 해상도). 알리바바는 작업 기록을 24시간만 두므로 보고에 필요한 값을 처음 본 순간
 //   디스크에 남긴다 — 시트 보고가 늦어져도(GAS 가 아직 안 나감 · 연결 끊김) 알리바바에 다시 묻지 않고 이 값으로 보낸다.
-type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number };
-type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas'; model?: string; hw?: HwUsage };
+// provider: 'minimax'(26.12.12~)도 같은 모양 — hw 에 MiniMax 사용량(나온 초 · 해상도 · 넣은 사진 수 images)을 남겨 같은 시트 탭(usage_sec)으로 보낸다.
+type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number };
+type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax'; model?: string; hw?: HwUsage };
 const taskToProject = new Map<string, TaskProject>();
 // Same directory CACHE_DIR resolves to further down (userData/media-cache in the packaged
 // app), resolved independently because that constant is declared inside startServer().
@@ -463,14 +493,15 @@ function loadTaskProjects() {
     let kept = 0;
     for (const [id, v] of Object.entries(raw || {})) {
       // 보고한 표시는 프로젝트가 비어 있어도 남긴다 — 다시 보고하지 않는 것이 그 줄의 일이다.
-      if ((!v?.project && !v?.projectId && !v?.reported && v?.provider !== 'atlas') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
+      if ((!v?.project && !v?.projectId && !v?.reported && v?.provider !== 'atlas' && v?.provider !== 'minimax') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
       const hw = v.hw && typeof v.hw === 'object' && Number.isFinite(Number(v.hw.outSec)) ? {
         model: String(v.hw.model || ''), resolution: String(v.hw.resolution || ''), ratio: String(v.hw.ratio || ''),
-        inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0 } : undefined;
+        inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0,
+        ...(Number.isFinite(Number(v.hw.images)) && v.hw.images !== undefined ? { images: Number(v.hw.images) } : {}) } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
         ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}),
-        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}) });
+        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}) });
       taskProjectAt.set(id, v.at);
       if (v.reported) reportedTasks.add(id);
       kept++;
@@ -495,6 +526,59 @@ function saveTaskProjects() {
   }
 }
 loadTaskProjects();
+
+// ── MiniMax 조회 · 새 결과 주소 (26.12.12~) — 라우트(startServer 안)와 보관(ncp.ts) · 받기(/api/download · /api/media)가 같이 쓴다 ──
+// 결과 주소는 시간 제한이고 다시 물으면 새 주소를 준다(문서). 그래서 주소가 죽으면(403 · 410) 작업을 다시 물어 새 주소로 받는다 — 작업 기록 7일 안.
+type MmQ = { ok: boolean; data?: any; status?: number; error?: { code: string; message: string } };
+let mmRefreshAt = 0;
+const mmUrlTask = new Map<string, string>();   // 결과 주소(쿼리 뺌) → 작업 번호. 자동 다운로드(/api/download?url=)가 죽은 주소를 받을 때 쓴다(이 실행 안)
+const urlKeyOf = (u: string) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return ''; } };
+const isMmTask = (id: string, hint?: unknown) => MM_TASK_RE.test(id) && (taskToProject.get(id)?.provider === 'minimax' || hint === 'minimax');
+async function mmQuery(taskId: string, timeoutMs: number): Promise<MmQ> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${mmBase()}/v2/query/video_generation/${encodeURIComponent(taskId)}`, { headers: { Authorization: `Bearer ${mmKey()}` }, signal: ac.signal });
+    // 401 — 키가 바뀌었을 수 있다. 다시 받기는 10분에 한 번만(HappyWan 과 같은 까닭 — 게이트웨이 2분 창을 BytePlus · R2 와 같이 쓴다).
+    if (r.status === 401 && Date.now() - mmRefreshAt > 10 * 60_000) { mmRefreshAt = Date.now(); refreshKeys('MiniMax 401').catch(() => {}); }
+    const j: any = await r.json().catch(() => null);
+    const e = mmErrorOf(j, r.status);
+    if (e || !r.ok) {
+      // 'invalid task_id' — 7일이 지났거나 다른 계정 키. 만든 지 7일(한 시간 여유)이 안 됐으면 다른 까닭이다(키가 바뀜 등) — 닫으면 과금된 영상 ·
+      // 보고를 잃는다. 진행 중으로 두고 계속 묻는다. 만든 때를 모르면 만료로.
+      if (mmNotFound(e)) {
+        const madeAt = taskProjectAt.get(taskId) || 0;
+        if (madeAt && Date.now() - madeAt < MM_KEEP_MS - 3600_000) return { ok: true, data: { id: taskId, model: taskToProject.get(taskId)?.model || '', status: 'running', provider: 'minimax', raw_status: 'not_found_young' } };
+        return { ok: true, data: { id: taskId, model: taskToProject.get(taskId)?.model || '', status: 'expired', provider: 'minimax', raw_status: 'not_found',
+          error: { code: 'TaskNotFound', message: 'MiniMax 에서 이 작업을 더는 찾을 수 없어요(작업 기록 7일 · 다른 계정 키).' } } };
+      }
+      return { ok: false, status: r.ok ? 502 : (r.status || 502), error: { code: e?.code ? `mm_${e.code}` : `http_${r.status}`, message: e?.message || '' } };
+    }
+    const data = mmNormalize(j, taskToProject.get(taskId)?.model || '');
+    // 성공인데 결과 주소가 없다 — 7일 안은 진행 중(다음 조회가 다시 본다), 넘으면 만료(받을 길이 없다).
+    if (data.no_url) {
+      const madeAt = taskProjectAt.get(taskId) || 0;
+      if (!madeAt || Date.now() - madeAt > MM_KEEP_MS) { data.status = 'expired'; data.error = { code: 'MediaExpired', message: 'MiniMax 가 성공이라고 했지만 결과 주소를 주지 않아요(작업 기록 7일이 지남).' }; }
+    }
+    if (data.content?.video_url) mmUrlTask.set(urlKeyOf(String(data.content.video_url)), taskId);
+    return { ok: true, data };
+  } catch (e: any) {
+    return { ok: false, status: 502, error: { code: 'network', message: e?.name === 'AbortError' ? 'MiniMax 가 제때 답하지 않았어요' : String(e?.message || e) } };
+  } finally { clearTimeout(timer); }
+}
+// 새 결과 주소 — 성공한 작업이면 다시 물어 받는다(1분 기억, force 면 다시 묻는다). 못 받으면 ''.
+const mmFresh = new Map<string, { at: number; url: string }>();
+async function mmFreshUrl(taskId: string, force = false): Promise<string> {
+  if (!mmReady() || !MM_TASK_RE.test(taskId)) return '';
+  const c = mmFresh.get(taskId);
+  if (c && !force && Date.now() - c.at < 60_000) return c.url;
+  const q = await mmQuery(taskId, 10_000);
+  const url = q.ok && q.data?.status === 'succeeded' ? String(q.data?.content?.video_url || '') : '';
+  if (url) mmFresh.set(taskId, { at: Date.now(), url });
+  return url;
+}
+// 보관(ncp.ts)이 원본 주소가 죽었다고 하면 — MiniMax 작업만 새 주소를 준다(보관 폴더 이름 = brandOf = 'minimax').
+setSourceRefresher(async (taskId, provider) => (provider === 'minimax' ? mmFreshUrl(taskId, true) : ''));
 
 // Map: BytePlus task id → R2 object keys uploaded for this task.
 // extend_video can carry up to 3 videos, so this is string[] not string.
@@ -702,7 +786,10 @@ async function startServer() {
   // 점 경계로 본다(26.12.08~) — 예전 endsWith(d) 는 'evilbyteplus.com' 같은 이름도 통과시켰다.
   // Atlas Cloud(개인판 26.12.9~) 결과 — 모델 페이지 예시 static.atlascloud.ai. atlascloud.ai 아래만(점 경계).
   const ATLAS_RESULT_DOMAIN = 'atlascloud.ai';
+  // MiniMax(26.12.12~) 결과 — 문서 예시의 두 호스트만 정확히(mmResultHostOk, 미확인). 격리 시험은 가짜 서버(SEEDANCE_MINIMAX_BASE 가 127.0.0.1 일 때만 그 호스트).
+  const mmTestHost = () => { const b = mmBase(); return b === MM_BASE_DEFAULT ? '' : new URL(b).hostname; };
   const downloadHostOk = (h: string) => ALLOWED_DOWNLOAD_HOSTS.some(d => h === d || h.endsWith('.' + d)) || ALIBABA_RESULT_HOST.test(h)
+    || mmResultHostOk(h) || (!!mmTestHost() && h === mmTestHost())
     || (PERSONAL && (h === ATLAS_RESULT_DOMAIN || h.endsWith('.' + ATLAS_RESULT_DOMAIN) || atlasResultHosts.has(h)));
 
   app.get('/api/download', async (req, res) => {
@@ -726,7 +813,15 @@ async function startServer() {
 
     const upstreamController = new AbortController();
     try {
-      const response = await fetch(url, { signal: upstreamController.signal });
+      let response = await fetch(url, { signal: upstreamController.signal });
+      // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 그 작업을 다시 물어 새 주소로 한 번 더(26.12.12~). 이 실행에서 조회로 본 주소만(mmUrlTask).
+      if (response.status === 403 || response.status === 410) {
+        const tid = mmUrlTask.get(urlKeyOf(url));
+        const fresh = tid ? await mmFreshUrl(tid, true) : '';
+        if (fresh && fresh !== url) {
+          try { if (downloadHostOk(new URL(fresh).hostname)) { try { await response.body?.cancel(); } catch { /* 버림 */ } response = await fetch(fresh, { signal: upstreamController.signal }); } } catch { /* 주소가 아니면 처음 답 그대로 */ }
+        }
+      }
       if (!response.ok) return res.status(response.status).json({ error: response.statusText });
 
       res.setHeader('Content-Type', response.headers.get('content-type') || 'application/octet-stream');
@@ -1753,10 +1848,12 @@ async function startServer() {
   // 키가 아예 없는 경우는 여기까지 오지 않는다 — startServer() 첫 줄에서 이미
   // process.exit(1) 이다. 그래서 known:false 는 '키는 있는데 모르는 키' 하나뿐이다.
   // happywan — 이 팀에 HappyWan 키 · 주소가 왔나(26.12.08~). 없으면 화면이 모델 목록에서 HappyWan 을 숨긴다(팀별 키라 없는 팀이 있다).
-  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady() }) : res.json({
+  // minimax — 이 팀(개인판은 내 키)에 MiniMax 키가 있나(26.12.12~). 없으면 화면이 MiniMax 두 줄을 숨긴다.
+  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady() }) : res.json({
     team: teamName(),
     known: teamName() !== 'UNKNOWN',
     happywan: hwReady(),
+    minimax: mmReady(),
   }));
 
   // ── 개인판 내 키(26.10.2005~) ── 회사판에서는 없다. 값은 받기만 하고 돌려주지 않는다(끝 네 글자만).
@@ -1786,7 +1883,7 @@ async function startServer() {
       let changed = false;
       const looksLikeKey = (v: string) => /^[\x21-\x7e]{8,512}$/.test(v);
       for (const w of Array.isArray(b.clear) ? b.clear : []) {
-        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas') continue;
+        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas' && w !== 'minimax') continue;
         if ((cur as any)[w]) { delete (cur as any)[w]; changed = true; }
         results[w] = { saved: true, ok: true, message: '지웠어요.' };
       }
@@ -1842,10 +1939,20 @@ async function startServer() {
           else { cur.atlas = k; changed = true; results.atlas = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 Atlas 가 다시 확인해요.` }; }
         }
       }
+      // MiniMax(26.12.12~) — 없는 작업을 조회해 확인(돈 안 듦). 틀린 키(401 · 1004 · 2049)만 거절하고, 확인을 못 하면 저장한다(다른 키와 같다).
+      if (typeof b.minimax === 'string' && b.minimax.trim()) {
+        const k = b.minimax.trim();
+        if (!looksLikeKey(k)) results.minimax = { saved: false, ok: false, message: '키 모양이 아니에요 — 공백 · 한글이 섞이지 않았는지 확인해 주세요.' };
+        else {
+          const v = await verifyMiniMax(k);
+          if (v === 'invalid') results.minimax = { saved: false, ok: false, message: 'MiniMax 가 이 키를 받지 않아요(401). 키를 다시 복사해 주세요(platform.minimax.io › API Keys).' };
+          else { cur.minimax = k; changed = true; results.minimax = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 MiniMax 가 다시 확인해요.` }; }
+        }
+      }
       // 보내는 길 — 키 없이도 바꿀 수 있다(먼저 고르고 키를 넣어도 된다). 같은 값이면 쓰지 않는다.
       if (b.route === 'direct' || b.route === 'atlas') {
         if ((cur.route || 'direct') !== b.route) { cur.route = b.route; changed = true; }
-        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · Google 키)로 보내요.' };
+        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · MiniMax · Google 키)로 보내요.' };
       }
       if (b.r2 && typeof b.r2 === 'object') {
         const raw = b.r2 as Record<string, unknown>;
@@ -2454,11 +2561,22 @@ async function startServer() {
       if (p?.localPath && fs.existsSync(p.localPath)) { touchCache(p.localPath); return res.sendFile(p.localPath); }
       if (p?.sourceUrl) { url = p.sourceUrl; pendingExt = p.ext || ''; }
     }
-    if (!url) return res.status(404).json({ error: 'not archived' });
+    // 4. MiniMax(26.12.12~) — 보관본 · 보관 전 원본이 없으면 MiniMax 에 다시 물어 새 결과 주소로(작업 기록 7일 안). 개인판은 보관하지 않으므로 늘 이 길이다.
+    const mm = isMmTask(rawId, req.query.provider);
+    // MiniMax 주소가 죽었고 새 주소도 못 받음 — 404(화면은 404 를 '남아 있지 않음' 으로 읽는다)에 이유 글을 싣는다(받기 버튼이 토스트로 보인다).
+    const mmGone = { error: 'MiniMax 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 작업 기록(7일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'mm_url_expired' };
+    if (!url && mm) url = await mmFreshUrl(rawId);
+    if (!url) return res.status(404).json(mm ? mmGone : { error: 'not archived' });
 
     try {
       const range = req.headers.range;
-      const upstream = await fetch(url, { headers: range ? { Range: range } : {} });
+      let upstream = await fetch(url, { headers: range ? { Range: range } : {} });
+      // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 다시 물어 새 주소로 한 번 더.
+      if (mm && (upstream.status === 403 || upstream.status === 410)) {
+        const fresh = await mmFreshUrl(rawId, true);
+        if (fresh && fresh !== url) { try { await upstream.body?.cancel(); } catch { /* 버림 */ } upstream = await fetch(fresh, { headers: range ? { Range: range } : {} }); }
+        if (upstream.status === 403 || upstream.status === 410) return res.status(404).json(mmGone);
+      }
       if (!upstream.ok && upstream.status !== 206) {
         // NCP(또는 보관 전 원본 주소)가 '없다'(404) — 30일 수명 규칙이 지운 보관본이다. 화면에도 404 로 넘긴다: 화면(VideoPlayer)은
         // 마스터 404 만 '보관 기간이 지남' 으로 읽고 첫 장면 '이미지 다운로드' 를 보여 준다. 502 로 감싸 넘기면 '지금 못 불러옴 ·
@@ -3404,12 +3522,14 @@ async function startServer() {
       project: t.project || '',
       project_id: t.projectId || '',
       task_id: taskId,
-      provider: 'alibaba',
+      // MiniMax(26.12.12~)도 같은 탭 · 같은 칸 — provider 로 가른다. 넣은 사진 수(input_image_count)는 MiniMax 만(5장 넘으면 장당 값이 붙는다).
+      provider: t.provider === 'minimax' ? 'minimax' : 'alibaba',
       model: t.hw.model,
       resolution: t.hw.resolution,
       ratio: t.hw.ratio,
       input_video_sec: t.hw.inSec,
       output_video_sec: t.hw.outSec,
+      ...(t.provider === 'minimax' && t.hw.images !== undefined ? { input_image_count: t.hw.images } : {}),
       source: 'app',
       // 끝난 시각으로 적는다(알리바바 end_time) — 늦게 보내도 그날 · 그 주에 들어가게. 모르면 지금.
       timestamp: t.hw.endAt > 0 ? t.hw.endAt : Date.now(),
@@ -3417,8 +3537,8 @@ async function startServer() {
   }
 
   function handleTaskStatus(taskId: string, data: any, via: 'client' | 'sweep' = 'client') {
-    // HappyWan — 처음 성공을 본 순간 사용량을 디스크에 남기고 보고(위 reportHappyWan). 아래 토큰 보고는 시댄스만.
-    const isHw = taskToProject.get(taskId)?.provider === 'happywan';
+    // HappyWan · MiniMax(26.12.12~) — 처음 성공을 본 순간 사용량(초)을 디스크에 남기고 보고(위 reportHappyWan — usage_sec). 아래 토큰 보고는 시댄스만.
+    const isHw = taskToProject.get(taskId)?.provider === 'happywan' || taskToProject.get(taskId)?.provider === 'minimax';
     if (!PERSONAL && isHw && data?.status === 'succeeded' && !reportedTasks.has(taskId)) {
       if (!taskToProject.get(taskId)?.hw && data?.hw) markTask(taskId, { hw: data.hw });
       reportHappyWan(taskId);
@@ -3531,6 +3651,25 @@ async function startServer() {
         if (now - (lastClientPoll.get(taskId) || 0) < SWEEP_IDLE_MS) continue;
         // HappyWan(26.12.08~) — 알리바바에 묻는다. 성공 사용량을 이미 디스크에 남겼으면(보고만 아직) 묻지 않고 다시 보낸다 —
         // 알리바바는 작업 기록을 24시간만 두므로 그 뒤엔 물어도 UNKNOWN 이다.
+        // MiniMax(26.12.12~) — HappyWan 과 같은 규칙(사용량을 남겼으면 다시 보내기만 · 키가 없으면 다음에). 7일 지난 작업은 'invalid task_id' → mmQuery 가 만료로 닫는다.
+        if (t.provider === 'minimax') {
+          if (t.hw) {
+            if (hwResendLeft > 0 && ((t.reportTries || 0) < 20 || sweepRound % 10 === 0)) { hwResendLeft--; reportHappyWan(taskId); }
+            continue;
+          }
+          if (!mmReady()) continue;
+          try {
+            const q = await mmQuery(taskId, 8_000);
+            if (!q.ok) {
+              const s = q.status || 0;
+              if (s >= 400 && s < 500 && s !== 401 && s !== 429 && now - (taskProjectAt.get(taskId) || 0) > MM_KEEP_MS) markTask(taskId, { done: true });
+              continue;
+            }
+            if (q.data.status === 'succeeded' && !t.reported) console.log(`[Tracker] 화면이 묻지 않던 MiniMax 작업 ${taskId} 를 서버가 확인해 보고`);
+            handleTaskStatus(taskId, q.data, 'sweep');
+          } catch { /* 다음 확인에 */ }
+          continue;
+        }
         if (t.provider === 'happywan') {
           if (t.hw) {
             if (hwResendLeft > 0 && ((t.reportTries || 0) < 20 || sweepRound % 10 === 0)) { hwResendLeft--; reportHappyWan(taskId); }
@@ -3772,6 +3911,129 @@ async function startServer() {
       });
     } catch (e: any) {
       res.status(500).json({ error: { code: 'network', message: String(e?.message || e) } });
+    }
+  });
+
+  // ── MiniMax 길 (26.12.12~ — src/lib/minimax.ts) ─────────────────────────────────────────────────────────────
+  // HappyWan 과 같은 짜임: 화면은 시댄스 보내기 길 그대로(요청 몸통만 mmPayload) · 서버는 키를 붙여 넘기고 응답을 BytePlus 모양으로(mmNormalize).
+  // 만들기 POST /v2/video_generation → { task_id }. 만들기는 fetchUnlessSent 로 한 번만 — 보내던 중 끊기면 다시 보내지 않는다(두 번 과금).
+  // 조회는 위 mmQuery(진행 중 15초 기억 — 분당 300 · 화면은 카드마다 10초). 취소는 queued 만(아래). 개인판은 원천 길에서만(personalRouteRefusal).
+  const mmSeen = new Map<string, { at: number; data: any }>();
+  app.post('/api/minimax/tasks', async (req, res) => {
+    const psIn = findPowerShellObject(req.body);
+    if (psIn) return res.status(400).json({ error: { message: `${psIn} 칸이 PowerShell 객체입니다 — 글자로 보내 주세요. ${POWERSHELL_HINT}`, code: 'powershell_object' }, charged: 'none' });
+    const { project: billingProject, project_id: rawProjectId, ...body } = (req.body && typeof req.body === 'object') ? req.body : {} as any;
+    const billingProjectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
+    const model = String(body?.model || '');
+    if (!MM_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `MiniMax 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
+    // 개인판: Atlas 길을 골랐으면 본인 MiniMax 키로 만들지 않는다(Atlas 에는 MiniMax 가 없다 — 화면도 목록에서 뺀다).
+    { const rr = personalRouteRefusal('direct'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
+    if (!mmReady()) return res.status(409).json({ error: { code: 'no_minimax_key', message: PERSONAL ? '설정 › 내 키 에서 본인 MiniMax API 키를 넣어 주세요.' : '이 팀에는 MiniMax 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
+    const gate = await billingGate(billingProject, billingProjectId, model, String(body?.resolution || '').toLowerCase());
+    if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
+    // 보내는 칸은 문서에 있는 것만(모르는 칸은 거절될 수 있다) — 화면이 만든 값 그대로(검사는 화면 · MiniMax 가 한다).
+    const send: Record<string, unknown> = { model, content: Array.isArray(body.content) ? body.content : [] };
+    for (const k of ['resolution', 'duration', 'ratio', 'generate_audio']) if (body[k] !== undefined) send[k] = body[k];
+    const text = JSON.stringify(send);
+    // 문서: 요청 몸통 64MB 까지. 앱은 R2 주소만 싣으므로 닿을 일이 없지만, 넘으면 보내지 않는다(과금 없음).
+    if (Buffer.byteLength(text) > 64 * 1024 * 1024) return res.status(413).json({ error: { code: 'too_large', message: '요청이 64MB 를 넘어요.' }, charged: 'none' });
+    try {
+      const create = () => fetchUnlessSent(() => fetch(`${mmBase()}/v2/video_generation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${mmKey()}` },
+        body: text,
+      }));
+      let response = await create();
+      // 401 = 키가 틀렸다(게이트웨이에서 바꿈). 만들기는 401 이면 작업이 안 생기므로 다시 보내도 두 번 만들어지지 않는다.
+      if (response.status === 401 && await refreshKeys('MiniMax 401') && mmReady()) response = await create();
+      const raw = await response.text();
+      let j: any = null; try { j = JSON.parse(raw); } catch { /* 아래 */ }
+      const taskId = typeof j?.task_id === 'string' ? j.task_id : typeof j?.task_id === 'number' ? String(j.task_id) : (typeof j?.task?.id === 'string' ? j.task.id : '');
+      const e = mmErrorOf(j, response.status);
+      if (!response.ok || e || !taskId || !MM_TASK_RE.test(taskId)) {
+        // 문서의 거절 코드 · 4xx 는 만들기 전 거절이라 과금 없음. 서버 일시 오류 · 5xx · 408 · 200 인데 번호 없음은 모른다(mmCreateCharged).
+        const charged = mmCreateCharged(response.ok && !e ? 200 : (e?.http || response.status), e?.code || '');
+        console.warn(`[MiniMax] 만들기 실패 HTTP ${response.status} ${e?.code || ''} ${String(e?.message || raw).slice(0, 200)}`);
+        const st = response.ok ? (e?.http && e.http >= 400 && e.http <= 599 ? e.http : 502) : response.status;
+        // JSON 이 아닌 답(가운데 서버의 502 · 504 HTML 등)은 글만 짧게 — 카드가 원문을 같이 보인다(translate-error mmErrorText 의 http_).
+        const plain = j ? '' : raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+        return res.status(st).json({
+          error: { code: e?.code ? `mm_${e.code}` : `http_${response.status}`, message: String(e?.message || (response.ok ? '작업 번호를 읽지 못했어요 — 만들어졌는지 몰라요. 다시 만들기 전에 확인해 주세요.' : `HTTP ${response.status}${plain ? ` — ${plain}` : ''}`)) },
+          request_id: j?.request_id, charged,
+        });
+      }
+      // R2 정리 — BytePlus 길과 같이 이 작업이 쓰는 R2 파일을 센다.
+      const keys = (send.content as any[]).map((c: any) => c?.[c?.type]?.url).filter((u: any) => typeof u === 'string' && isR2Url(u)).map((u: string) => extractR2Key(u)).filter((k: any): k is string => !!k);
+      if (keys.length) {
+        taskToR2Keys.set(taskId, keys);
+        for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
+      }
+      // 보낼 때의 과금 프로젝트 · 제공처 · 모델을 바로 디스크에 — 재시작을 넘겨 조회 · 보관 · 시트 보고 · 받기(/api/media)가 MiniMax 에 묻게(개인판도 — 시트는 안 보낸다).
+      taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'minimax', model });
+      taskProjectAt.set(taskId, Date.now());
+      saveTaskProjects();
+      console.log(`[MiniMax] 만듦 ${taskId} (${model} · ${String(send.resolution || '')} · ${String(send.duration || '')}초 · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
+      res.json({ id: taskId, status: 'queued', provider: 'minimax', request_id: j?.request_id });
+    } catch (error: any) {
+      console.error('[MiniMax] 만들기 오류:', error?.message || error);
+      const net = error?.message === 'fetch failed' || error?.name === 'TypeError';
+      const msg = neverSent(error) ? `MiniMax 에 연결하지 못했어요(${error?.cause?.code || '연결 실패'}) — 요청이 나가지 않아 과금이 없어요. 인터넷을 확인하고 재생성(✦)하세요.`
+        : net ? `MiniMax 에 보내는 중 연결이 끊겨 답을 받지 못했어요(${error?.cause?.code || '끊김'}) — 요청이 들어갔다면 과금됐을 수 있어요. 다시 만들기 전에 필요한지 확인해 주세요.`
+        : String(error?.message || error);
+      res.status(500).json({ error: msg, ...(neverSent(error) ? { charged: 'none' } : net ? { charged: 'unknown' } : {}) });
+    }
+  });
+
+  app.get('/api/minimax/tasks/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!MM_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    // 이 PC 가 다른 회사로 보낸 작업이면 손대지 않는다 — MiniMax 가 '없음' 이라 답하면 남의 작업 R2 · 보고를 닫는다.
+    if (taskToProject.has(id) && taskToProject.get(id)?.provider !== 'minimax') return res.status(409).json({ error: { code: 'wrong_provider', message: 'MiniMax 작업이 아니에요.' } });
+    if (!mmReady()) return res.status(503).json({ error: { code: 'no_minimax_key', message: 'MiniMax 키가 없어 확인하지 못했어요(다음 확인에 다시).' } });
+    lastClientPoll.set(id, Date.now());
+    const seen = mmSeen.get(id);
+    if (seen && Date.now() - seen.at < 15_000) return res.json(seen.data);
+    const q = await mmQuery(id, 7000);
+    // 조회 실패(429 · 5xx · 끊김)는 화면이 '다음 주기에 다시' 로 읽는다(HTTP 오류). 끝난 것으로 닫지 않는다.
+    if (!q.ok) return res.status(q.status >= 400 ? q.status : 502).json({ error: q.error });
+    // 처음 성공을 본 순간: 보관 예약 · 시트 보고 · R2 정리를 화면에 알리기 '전에' 한다(HappyWan 과 같은 순서).
+    handleTaskStatus(id, q.data);
+    const { hw: _hw, no_url: _nu, ...forClient } = q.data;
+    if (forClient.status === 'queued' || forClient.status === 'running') mmSeen.set(id, { at: Date.now(), data: forClient }); else mmSeen.delete(id);
+    res.json(forClient);
+  });
+
+  // 취소 — MiniMax 는 queued 만 받는다(무료). running 에 부르면 오류, succeeded · failed 에 부르면 작업 기록을 지운다(문서) — 그래서 먼저 묻고 queued 일 때만 부른다.
+  // 생성 중이면 409(카드는 계속 · 이유 토스트) — 돈 낸 영상을 받고 시트에 남게. 취소가 받아들여졌을 때만 R2 를 정리한다.
+  app.delete('/api/minimax/tasks/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!MM_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    if (taskToProject.has(id) && taskToProject.get(id)?.provider !== 'minimax') return res.status(409).json({ error: { code: 'wrong_provider', message: 'MiniMax 작업이 아니에요.' } });
+    if (!mmReady()) return res.status(503).json({ error: { code: 'no_minimax_key', message: 'MiniMax 키가 없어 취소하지 못했어요.' } });
+    const running = { error: { code: 'MiniMaxRunning', message: 'MiniMax 는 생성이 시작된 작업을 취소할 수 없어요 — 끝날 때까지 진행되고 값이 청구돼요. 카드는 계속 확인해요.' } };
+    try {
+      // 실패 글은 code 'MiniMax…' + 한국어 — 화면(store cancelTask)이 이 글을 그대로 토스트로 보인다.
+      const q = await mmQuery(id, 7000);
+      if (!q.ok) return res.status(q.status >= 400 ? q.status : 502).json({ error: { code: 'MiniMaxCancelFailed', message: `MiniMax 에 상태를 묻지 못해 취소하지 않았어요 — 작업은 계속 확인해요.${q.error?.code || q.error?.message ? `\n(${q.error?.code || ''}${q.error?.message ? `: ${q.error.message}` : ''})` : ''}` } });
+      const st = q.data?.status;
+      if (st === 'running') return res.status(409).json(running);
+      if (st !== 'queued') return res.status(409).json({ error: { code: 'MiniMaxFinished', message: '이미 끝난 작업이라 취소하지 않았어요(MiniMax 는 끝난 작업을 취소하면 기록을 지워요).' } });
+      const r = await fetch(`${mmBase()}/v2/video_generation/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${mmKey()}` }, signal: AbortSignal.timeout(15_000) });
+      const j: any = await r.json().catch(() => null);
+      const e = mmErrorOf(j, r.status);
+      if (r.ok && !e) {
+        scheduleR2Delete(id);
+        mmSeen.delete(id);
+        markTask(id, { done: true });
+        console.log(`[MiniMax] 취소함 ${id}`);
+        return res.status(204).end();
+      }
+      // 묻고 부르는 사이 생성이 시작됐다 — MiniMax 가 오류로 답한다. 카드는 계속.
+      const q2 = await mmQuery(id, 7000);
+      if (q2.ok && (q2.data?.status === 'running' || q2.data?.status === 'succeeded')) return res.status(409).json(running);
+      return res.status(r.status >= 400 ? r.status : 502).json({ error: { code: 'MiniMaxCancelFailed', message: `MiniMax 가 취소를 받지 않았어요 — 작업은 계속 확인해요.\n(MiniMax 코드 ${e?.code || `HTTP ${r.status}`}${e?.message ? `: ${e.message}` : ''})` } });
+    } catch (e: any) {
+      res.status(500).json({ error: { code: 'MiniMaxCancelFailed', message: `MiniMax 에 닿지 않아 취소하지 못했어요 — 작업은 계속 확인해요.\n(${String(e?.message || e).slice(0, 200)})` } });
     }
   });
 

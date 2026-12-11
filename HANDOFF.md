@@ -1,6 +1,7 @@
 # Freewill Seedance 2.0 — 인수인계
 
 > 최종 정리: **2026-12-09** / 버전 **26.12.901** (개인판만 — Atlas Cloud 길(원천 API | Atlas Cloud 토글 · 키 · 길 저장) · MAGI-2(Atlas 전용) · 고른 키만 쓰기(만들기는 고른 길로만 — 서버가 409 로 막음 · 키 창은 그 길 칸만) · 개인판 두 번 누름 막기(보내기 · 본편), §5-10. 회사판은 26.12.801 그대로(이번 변경으로 회사판 동작은 바뀌지 않음). 26.12.801 — 회사판 · 개인판 — HappyWan(알리바바) 세 번째 제공처 · 회사판 팀 키는 게이트웨이 · 개인판은 내 키 · 시트 usage_sec, §5-9 · 30일 지난 카드 이미지 받기 고침, §4-5. 26.11.2702 — 회사판 — MCP 실패 카드에 기계가 읽을 칸(charged: none · unknown · canceled: waiting · task, features card_flags), §5-8. 26.11.2701 — 회사판 — MCP 에 기다리는 이유(waiting: certifying · queue_full) · card.cancel 이 기다리는 카드도 · 설명서 얼굴 문장(영상도 자동 인증) · 대기열 · 끊김 문구, §5-8. 26.11.2601 — 회사판 — 실사 얼굴로 막히면 사진 · 영상을 BytePlus 에셋으로 자동 인증해 같은 카드로 다시(게이트웨이가 등록, BytePlus Advanced 11/26 확인), 레퍼런스 칸 인증 배지 · 화소가 같은 사진은 인증을 이어받음, §5-8. 회사판 · 개인판 — BytePlus 대기열이 꽉 차면(429) 줄에 서서 저절로 다시 · 연결 전에 끊긴 것만 다시, 2.5 레퍼런스 영상 4096x2160, 오류 카드가 상자 밖으로 나가던 것, §5-1 · §5-2. 시험 하네스 tests/harness. 26.11.1802 — 에이전트 입구 검사: 글자 칸이 글자가 아니면 · 너무 길면 · PowerShell 객체면 거절 + 이유, /api/agent 몸통 1MB, §7-55. 작업 기록을 카드마다 한 칸에 저장(바뀐 카드만 — MCP 로 몰아 보낼 때 랙 고침, 옛 한 덩어리는 처음 켤 때 옮김), §4-1 · §7-56. 26.11.1801 — 2.0 4K 누구나 · 2.5 4K 는 시트 F열 '2.5 4K 허용'(기본 꺼짐) · 초안 → 1080p / 4K 본편(한 초안에 해상도마다 하나), §5-2 · §5-6. 26.11.1702 — 미니 창: 같은 프롬프트 · 같은 설정 병렬은 '×N' 한 줄 · 트레이의 '본창을 숨겼을 때 새 작업이 생기면…' 줄 뺌(동작은 그대로, 미니 창 우클릭에서 끔), §6 미니 창. 26.11.1701 — 미니 창은 본창 대신 뜬다(켜면 본창은 트레이로 · 본창이 보이면 미니 창은 물러남) · '미니 창으로' 단추는 오른쪽 위 Settings 머리줄, §6 미니 창. 26.11.1602 — 미니 창: 본창을 숨기면 화면 구석에 지금 작업만 · 나노바나나 미니 창과 겹치지 않게 쌓기 · 핀(구석 고정 / 자유) · 크기 셋, §6 미니 창. 26.11.1601 — Seedance 2.5 Flash 추가 · 누구나 · 목록에서 2.5 바로 아래, 실측 §5-7. 26.11.1201 — Element 창 드롭 안내가 스크롤과 함께 밀리던 것 고침 §7-53. 26.11.1002 — Gemini Omni 는 1.2 Flash 하나(1.1 · 미리보기 retired, 1002), 실측 한도 §5-4 · 옛 모델 규칙 §7-52. 26.11.601 — 에이전트 요청은 앱 설정을 읽지 않음 · 카드의 과금 코드 · 4K 를 낮추지 않고 거절 · Omni 4K · 끊긴 카드 정리, §6 · 규칙 §7-51. 26.11.502 — 레퍼런스 · 어셋 이미지의 원본 폴더 열기 · 없으면 디스크에서 내용으로 찾기, §6 · 경로 규칙 §7-50. 26.11.401 태스크 찾기 Ctrl+F · 태그 먹통 고침 §7-49)
+> **2026-12-12(아직 배포 안 함 · 버전 그대로)** — MiniMax H3 · H3 Highspeed 네 번째 제공처(회사판 팀 키 · 개인판 내 키 · 원천 길만), 해상도 768p · 2k, §5-11. 진짜 키로 한 편도 안 만들었다.
 > 이 문서 하나로 인수받을 수 있게 쓴다. 시간순 기록이 아니라 **주제별**이다.
 > 여기 적힌 숫자는 전부 실측이다. 확인 못 한 것은 "미확인"이라고 명시한다.
 >
@@ -59,6 +60,7 @@ BytePlus Seedance + Gemini Omni Flash 로 영상을 만드는 사내 도구.
 | `electron/main.cjs` | 윈도우 전용. 서버 기동, 다운로드, 트레이, 자동 업데이트, 백업 IPC |
 | `scripts/build.cjs` | Vite 빌드 + esbuild 로 `server.ts` → `dist-server/server.cjs` |
 | `src/lib/edition.ts` | 판(회사판 · 개인판, 26.10.2005~) — `PERSONAL` · 개인판의 코드 자리 `PERSONAL_BILLING`. 서버도 읽는다(React 금지) |
+| `src/lib/minimax.ts` | MiniMax(26.12.12~, §5-11) 요청 몸통 · 응답을 BytePlus 모양으로 · 오류 코드 · 과금 판정 — 화면 · 서버 · 시험이 같이 쓴다(React 금지) |
 | `src/lib/personal-keys.ts` · `src/components/PersonalKeys.tsx` | 개인판 '내 키' — 상태(있는지 · 끝 네 글자) · 설정 패널 카드 · 안내 띠 · 키 창(R2 만드는 법) |
 | `electron-builder.personal.yml` | 개인판 패키징(`extends: electron-builder.yml`) — appId · 이름 · `extraMetadata.seedanceEdition` · 주황 아이콘 · 받는 곳 · `release-personal/` |
 
@@ -1054,6 +1056,83 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   그래서 잔액 0 키로는 요청 모양을 공짜로 검증할 수 없다(원본 스키마 대조 9,384가지가 지금의 근거).
 - **미확인(아직 한 편도 안 만듦)**: 성공 응답 모양(감쌈/맨 위) · 결과 주소 호스트 · `draft_id` 가 예측 id 와 같은지 · 시댄스 `[Image N]` · HappyWan `Image 1` 이 Atlas 를
   거쳐도 같게 먹는지 · 레퍼런스 R2 서명 주소를 Atlas 가 가져가는지 · 생성 실패 코드 문구. 충전되면 첫 실측은 MAGI-2 글→영상 5초($0.40) → 시댄스 레퍼런스 한 편.
+
+### 5-11. MiniMax H3 (네 번째 제공처 · 회사판 · 개인판, 26.12.12~ — 아직 배포 안 함 · 진짜 키로 한 편도 안 만듦)
+
+HappyWan(§5-9)과 같은 짜임이다 — 화면은 시댄스 보내기 길을 그대로 타고(요청 몸통만 다름), 서버가 MiniMax 응답을 BytePlus 모양으로 바꿔 준다.
+요청 · 응답 · 오류 코드는 `src/lib/minimax.ts` 한 곳(머리 주석이 문서 요약 · 미확인 목록의 원본). 문서는 platform.minimax.io(2026-12-12 읽음).
+
+- **무엇**: `MiniMax-H3`(480p · 768p · 2k) · `MiniMax-H3-Highspeed`(480p · 768p). 목록에서 `happywan-prime` 바로 다음(기존 줄 순서 그대로). provider `minimax` ·
+  NCP 폴더 · 받은 파일 이름 `minimax`(`BRAND_RULES`). **키가 있을 때만 보인다** — 회사판은 게이트웨이 묶음의 `SEEDANCE_MINIMAX_KEY`(`/api/team` 의 `minimax` →
+  store `minimaxOn`, App.tsx 가 켤 때 · 10초 · 30초 · 5분마다), 개인판은 '내 키'. 막는 곳은 `isModelAllowed` 한 곳(`providerKeyOn`) — 패널 · 보내기 · 보내기 직전 확인 · 에이전트가 따라온다.
+  에이전트 설명서도 키가 있을 때만 두 줄 + 규칙 한 줄(`MM_RULE`)을 싣는다(설명서 캐시가 `minimaxOn` 을 본다).
+- **모델 칸**(store `MINIMAX`): `modes` 넷(글→영상 · 첫 프레임 · 첫+끝 · 레퍼런스 — 편집 · 연장 없음) · `dur` 4~15 · `noAutoDuration` · `noLastFrame` · 초안 없음 ·
+  `adaptiveOnly` 프레임 둘 · **새 칸 `noAdaptive: ['text_to_video']`**(글→영상은 adaptive 를 안 받는다 — 패널 비율 목록에서 빠지고(`modelRatiosFor`), 저장된 adaptive 는
+  보낼 때 기본 16:9 로 나가며 패널도 그 값을 보인다 · 에이전트가 adaptive 를 적으면 거절) · **새 칸 `refTotalMax: 12`**(이미지 9 · 영상 3 · 오디오 3 을 합쳐 12 — 보내기 전 검사) ·
+  `mediaShape` 이미지 · 영상 변 256~5760px · 긴 변/짧은 변 2.5 · **영상 50MB**(`MediaShape.video.maxMB` 새 칸 — 안 적은 모델은 200MB 그대로) · 레퍼런스 영상 · 오디오 각/합계 15초.
+- **해상도 768p · 2k**(앱 값은 소문자, 보낼 때 `768P` · `2K`): 패널 목록 · 카드 태그(`2K`) · 갤러리 필터 · 태스크 찾기 · 받은 영상 설정 상자(`settings-box` RESOLUTIONS)에 더함.
+  내리는 사다리(`clampResolution`)는 `4k > 2k > 1080p > 768p > 720p > 480p > 360p` — 다른 모델의 목록엔 없어서 그 모델들의 걸음은 예전과 같다(768p 저장값 → 720p, 2k → 1080p).
+  ★ 결정: 시댄스 720p 에서 MiniMax 로 바꾸면 **480p** 로 내려간다(사다리 규칙 '올려 잡지 않는다' 그대로 — 768p 는 두 배 값). 모드를 고르거나 초기화하면 모델 기본값 768p.
+  저장값이 그 모델에 없을 때의 기본(`fallbackResolution`)은 예전처럼 720p, 720p 가 없는 모델은 그 모델 기본값(MiniMax 768p · MAGI-2 1080p — MAGI-2 는 예전에 없는 720p 로 갔다).
+- **보내기**(`send-request.ts`): `isMm` 이 `offBp` 에 들어가 BytePlus 에셋 · 자동 인증 · 대기열 줄 서기를 건너뛰고 R2 서명은 24시간. 몸통은 `mmPayload` — `content`
+  (text + image_url/video_url/audio_url + role: first_frame · last_frame · reference_*) · `resolution` · `duration` · `ratio` · `generate_audio` 여섯 칸뿐(seed · watermark ·
+  return_last_frame · callback_url · response_format 은 안 보낸다). 프롬프트의 `[Image N]` · `[Video N]` · `[Audio N]` → `reference image N` …(문서 예시 글 · **종류마다 센다고 가정 — 미확인**),
+  `[Start Frame]` → `the first frame`. 못 보내는 조합(7000자 넘음 · 편집 모드 등)은 Atlas 처럼 카드를 그 이유로 닫는다(charged none). 레퍼런스 모드에 레퍼런스가 없으면 보내기 전에 멈춘다.
+  두 번 누름 막기 · `fetchUnlessSent` · 카드마다 POST 한 번 · `recheckBeforePost`(MiniMax 키 확인 더함) · 작업 번호 받자마자 `flushPersist` 그대로.
+- **서버**(`server.ts` MiniMax 절 · 맨 위 `mmQuery` · `mmFreshUrl`): 키 `SEEDANCE_MINIMAX_KEY`, 주소 `https://api.minimax.io` 하나(`SEEDANCE_MINIMAX_BASE` 는 시험의 127.0.0.1 만 · 설치본 개인판은 지움).
+  만들기 `POST /api/minimax/tasks` — 개인판 `personalRouteRefusal('direct')`(Atlas 길이면 409 route_mismatch) · 키 없으면 409 `no_minimax_key` · `billingGate` · 앱 칸 떼고 · 64MB 확인 ·
+  `fetchUnlessSent` · 401 이면 키 다시 받고 한 번. 과금 판정 `mmCreateCharged`: 문서의 만들기 전 거절 코드(1002 · 1004/2049 · 1008/2053 · 1026 · 1045 · 1046 · 2013 · 2022/2069 · 2061/2068)
+  · 4xx(408 빼고) = none, 서버 일시 오류(1000 · 1001 · 1024 · 2064 · 2066) · 5xx · 408 · 200 인데 번호 없음 = unknown. `taskToProject` 에 provider `minimax` · 모델을 디스크에(개인판도 —
+  재시작 뒤 받기가 MiniMax 로 묻게). 조회 `GET` — 진행 중 15초 기억 · 다른 회사 번호 409 · 'invalid task_id' 는 만든 지 7일(1시간 여유) 안이면 running 으로 둔다(키가 바뀐 경우를
+  과금된 영상째 닫지 않게), 넘으면 expired. 성공인데 주소가 없으면 7일 안은 running. 상태 queued · running · succeeded · failed · cancelled(→ failed + canceled task + charged none) ·
+  모르는 값 → running. **실패 작업의 과금은 문서에 없다 → charged 를 싣지 않는다(카드에 '과금 없음' 이 안 뜬다).**
+  취소 `DELETE` — 먼저 물어 **queued 일 때만** MiniMax 에 DELETE(무료), running 이면 409 `MiniMaxRunning`(카드는 계속 · "MiniMax 는 생성이 시작된 작업을 취소할 수 없어요" 토스트),
+  끝난 작업이면 409 `MiniMaxFinished` 로 부르지 않는다(문서: 끝난 작업에 부르면 기록을 지운다). 묻고 부르는 사이에 시작됐으면 MiniMax 오류 → 다시 물어 running 이면 같은 409.
+  시트: HappyWan 과 같은 `usage_sec` 탭 · `reportHappyWan`(provider `minimax` · model · resolution · output_video_sec · input_image_count) · 서버 확인(sweep)도 같은 규칙.
+- **죽은 결과 주소**: MiniMax 결과 주소는 시간 제한이고 다시 물으면 새 주소를 준다(문서). 403 · 410 이면 `mmFreshUrl` 로 작업을 다시 물어 새 주소로 한 번 더 —
+  ① 보관(`ncp.ts setSourceRefresher` — `ensureLocalCopy` · 개인판 썸네일 `keepPosterOnly`) ② `/api/media/:taskId`(보관본 · 보관 전 원본이 없거나 죽었으면 — **개인판 받기는 늘 이 길**,
+  카드의 다운로드 버튼이 MiniMax 카드면 7일 안(`mmMaybeAlive`) `/api/media` 로) ③ `/api/download?url=`(자동 다운로드 — 이 실행에서 조회로 본 주소만, `mmUrlTask`).
+  받기 허용 호스트는 문서 예시 둘만 정확히(`cdn.hailuoai.com` · `video-product.cdn.minimax.io` — **미확인**) + 시험의 127.0.0.1.
+- **오류 글**(`translate-error.ts mmErrorText` · 표 `MM_CODE_INFO`, 코디네이터 12/12 요구 — 어느 길로 와도 한국어 한 줄 + 할 일 + `(MiniMax 코드 N: 원문)`):
+  카드 오류 글의 앞말이 길을 말한다 — `mm_<코드>` 만들기 거절 · `mmtask_<코드>` 생성 실패(조회 task.error) · `http_<HTTP>` JSON 아닌 답. 코드 뜻은 MiniMax 오류 코드 표(platform.minimax.io/docs/api-reference/errorcode, 12/12).
+  **'과금 없음' 은 확실할 때만** — 만들기 전 거절 코드(`MM_REFUSED_CODES`, 작업이 안 생김)와 대기 중 취소. 생성 실패는 모든 코드가 '과금 여부는 MiniMax 청구 내역으로 확인'(문서에 없다).
+
+  | 코드 | 뜻(문서 글) | 갈래 · 할 일 | 만들기 거절 | 생성 실패 |
+  |---|---|---|---|---|
+  | 1000 · 1001 · 1024 · 2064 · 2066 | unknown error · request timeout · internal error · high load · timed out while processing | 일시 오류 · 잠시 뒤 다시 | 모름(청구 내역 확인) | 청구 내역 확인 |
+  | 1002 · 1039 · 2062 | rate limit · token limit · M Plan rate limit | 한도 · 잠시 뒤 · 몰아 보내지 말 것 | 과금 없음 | 청구 내역 확인 |
+  | 1045 | rate limit exceeded(task concurrency) | 동시 한도 · 끝난 뒤 다시 | 과금 없음 | 청구 내역 확인 |
+  | 1004 · 2049 | not authorized · invalid API Key | 키 — 회사: 새 키 받는 중/관리자 · 개인: 내 키 | 과금 없음 | 청구 내역 확인 |
+  | 1008 · 2053 · 2067 | insufficient balance · insufficient credit · usage limit + 크레딧 자동 사용 꺼짐 | 잔액 — 회사: 관리자 · 개인: 콘솔 충전 | 과금 없음 | 청구 내역 확인 |
+  | 1026 | input content flagged | 입력 검수 · 바꿔서 다시 | 과금 없음 | 청구 내역 확인 |
+  | 1027 | output content flagged | 결과 검수 · 다시 만들기 | **모름**(결과가 있어야 나오는 코드 — 결정) | 청구 내역 확인 |
+  | 1046 | prompt rejected by identity policy | 신원 표현 빼기 | 과금 없음 | 청구 내역 확인 |
+  | 2013 | invalid parameters | 값 확인(원문이 어느 값인지) | 과금 없음 | 청구 내역 확인 |
+  | 2022 · 2069 | model is not exist · no longer available | 다른 모델 | 과금 없음 | 청구 내역 확인 |
+  | 2061 · 2068 | plan not support model · plan tier | 요금제 — 회사: 관리자 · 개인: 요금제 올리기 | 과금 없음 | 청구 내역 확인 |
+  | 모르는 코드 | — | '모르는 코드 N' + 원문 그대로(감추지 않음) | 청구 내역 확인 | 청구 내역 확인 |
+  | `http_502` · `http_504` 등(HTML) | 가운데 서버 | HTTP 번호 + 원문 조각 | 모름(바로 다시 보내지 말 것) · 4xx 는 과금 없음 | — |
+  | 앱 코드 | `no_minimax_key` 키 없음 · `TaskNotFound`('invalid task_id' — 7일 지남) · `MediaExpired` · `mm_url_expired`(주소 만료 + 새로 받기 실패 — 받기 버튼이 토스트로) · `Canceled`(과금 없음) · `route_mismatch` · `keys_pending` · `bad_model` · `too_large` · 취소 `MiniMaxRunning` · `MiniMaxFinished` · `MiniMaxCancelFailed`(토스트) | 서버 · 화면의 한국어 글 | | |
+  | 끊김 · 시간 초과 | 서버가 만든 한국어(나가지 않음 = 과금 없음 · 보내던 중 끊김 = 과금됐을 수 있음) · 화면→앱 서버 끊김 = '네트워크 오류' | | | |
+
+  시험: `minimax/payload-check.ts` ⑤ — 시험이 코드마다 갈래 · 뜻 · 과금 문구를 **따로 적은 표**로 두 길(새 오류 모양 · 옛 base_resp · 조회 task.error)을 대 본다(구현 표에서 코드가 빠지면 '모르는 코드' 글이 나와 걸린다 — 2062 를 빼 보고 확인).
+  BytePlus 얼굴 안내 · 자동 인증은 MiniMax 카드에 안 뜬다. 조회 중 오류(429 · 5xx · 끊김 · 키)는 카드를 실패로 닫지 않고 다음 주기에 다시 묻는다(다른 회사와 같다).
+- **개인판**: 설정 › 내 키 에 MiniMax 칸(원천 길에서만 — Atlas 길에서는 '쉬는 키' 한 줄). 저장할 때 없는 작업을 조회해 확인(401 · 1004 · 2049 면 거절 — **진짜 MiniMax 의 '없는 작업' 답 모양은 미확인**).
+  Atlas 지도(`atlas.ts FAMILY`)에 없으므로 Atlas 길이면 두 줄이 숨는다(`modelOnRoute`). BytePlus · HappyWan · MiniMax 키 중 하나만 있어도 원천 길로 생성할 수 있다.
+- **시험**(도장은 아래 결과 줄): `tests/harness/cases/minimax.mjs`(회사판 — 모드별 요청 · 끝 · 시트 · NCP · 받기 · 죽은 주소 셋 · 취소 셋 · 오류 다섯 · 두 번 누름 · 에이전트 · 키 없음),
+  `tests/harness/minimax/payload-check.ts`(units `mm-payload` — 요청 1만5천여 조합을 가짜 규칙에 · 응답 · 오류 · 과금 판정), `tests/harness/minimax/e2e-personal.mjs`(units `mm-personal`, 슬롯 10 —
+  내 키 · 보내기 · 받기 · 두 번 누름 · Atlas 길 409 · 쉬는 키 · 키 지우기). 가짜 MiniMax 는 `fakes/byteplus.mjs` 안(규칙은 `fakes/minimax-rules.mjs` — 문서대로, 어기면 400 · 2013).
+  break-check 넷(태그 · 끝난 작업 DELETE · 죽은 주소 · 5xx 과금). 진짜 한 편 시험 `tests/harness/minimax/real-smoke.mjs`(**돈이 나간다 · 안 돌림** — `MINIMAX_API_KEY` 로 768P 4초 · 조회 · 받기 ·
+  다시 물어 주소가 바뀌는지 — 아래 미확인을 메우는 첫 실측).
+- **결과(도장 `0e8523aace`, 12/12)**: `verify.mjs --all` 22가지 모두 통과 — types 59(기준 59) · gateway 218 · atlas 9468 · atlas-e2e 85 · mm-payload 15,664 · mm-personal 23 ·
+  기존 시험 15가지 그대로 통과 · minimax 44. `compare-send` 시댄스 12가지 모두 같음. break-check 는 `--plan` 만(자리 36 · 없음 0) — 망가뜨려 돌려 보기는 안 함.
+- **미확인(진짜 키 전까지 문서 그대로)**: 프롬프트 `reference image N` 번호가 종류마다인지 전체 순서인지 · 조회 응답이 `{ task }` 로 감싸 오는지 · 시각 모양 · 결과 주소 호스트와
+  수명 · 다시 물으면 주소가 바뀌는지 · usage 칸 이름(`output_seconds` · `input_image_count`) · 실패 · 검수 작업 과금 · R2 서명 주소(쿼리 붙음)를 가져가는지 · 'invalid task_id' 의 HTTP ·
+  없는 작업 조회의 답(키 확인) · 작업 번호 모양 · 이미지 heic 외 형식(앱은 bmp · gif · tiff 도 받는다 — MiniMax 가 거절하면 400 · 과금 없음) · fps 23.976~60 검사(앱은 안 본다).
+- **관리자가 할 일(배포 전)**: ① MiniMax 콘솔에서 키 발급(쓴 만큼 내는 키) → `cd worker` `node setup-minimax-keys.mjs --all "<키 파일>"`(모든 팀) 또는 `--teams`(팀마다) — 비밀값
+  `PC_SEEDANCE_MINIMAX_KEY[__<팀>]`, 게이트웨이 코드 · 배포는 필요 없음(`bundleFor`). ② 시트: GAS `usage_sec` 가지가 `provider: 'minimax'` 줄을 받는지(task_id 겹침 거름 그대로) ·
+  단가 탭에 MiniMax-H3 · Highspeed 해상도별 초당 값 + 입력 사진 5장 넘으면 장당 값. ③ NCP 버킷에 `minimax/` 폴더를 만들고 Lifecycle 을 다른 폴더와 같게. ④ `real-smoke.mjs` 로 한 편
+  실측 → 위 미확인을 이 절에 적는다. 키가 없는 팀은 모델이 안 보이므로 앱이 ①보다 먼저 나가도 안전하다.
 
 ---
 
@@ -2097,6 +2176,7 @@ F:\시댄스\                                ← 키 배포 (윈도우 전용, s
   | BytePlus 주소(리전) | `BP_BASE` | 다음 실행 |
   | 옴니 키 | `GEMINI_KEY` | 다음 실행 |
   | HappyWan 팀 키 · 주소(26.12.08~) | `PC_SEEDANCE_HAPPYWAN_KEY__<팀>` · `PC_SEEDANCE_HAPPYWAN_BASE` — `worker/setup-happywan-keys.mjs` 로만(알리바바 값 · 시크릿 · 관리자 기록이 같이 바뀐다, §5-9) | 다음 실행 |
+  | MiniMax 키(26.12.12~, 아직 안 넣음) | 모든 팀 같은 키 `PC_SEEDANCE_MINIMAX_KEY` 또는 팀마다 `PC_SEEDANCE_MINIMAX_KEY__<팀>` — `worker/setup-minimax-keys.mjs`(넣기 전 무료 확인 · `--list` · `--remove`, §5-11). 주소는 앱에 박힘(`https://api.minimax.io`) | 다음 실행 |
   | 게이트웨이 이사 | 옛 게이트웨이에 `GATEWAY_URL` = 새 주소 → PC 가 기억하고 다음 실행부터 새 주소 | 다음 다음 실행 |
   | 앞으로 생길 값 | `PC_<이름>` (한 팀만: `PC_<이름>__<팀>`) → PC 의 `<이름>` (앱이 읽어야 쓰인다) | 다음 실행 |
   | PC 한 대 끊기 | 관리 화면(`/admin`) '끊기' — 보관본 · bat 키 모두 안 쓰고 안내 창 후 종료. '되살리기' 가능 | 다음 실행 / 뒤에서 받는 즉시 |
