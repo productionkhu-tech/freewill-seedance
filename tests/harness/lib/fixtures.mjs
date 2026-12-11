@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { DATA } from './app.mjs';
 
 export const FIX = path.join(DATA, 'fixtures');
-const VER = '3';
+const VER = '4';   // 4: prores.mov(26.12.12 — HappyWan mov = ProRes 4444 편집용 원본)
 const ff = (...a) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...a], { stdio: ['ignore', 'ignore', 'inherit'] });
 const at = (f) => path.join(FIX, f);
 
@@ -56,6 +56,8 @@ export function makeFixtures() {
   // 영상
   [['asset-video.mp4', 864, 496], ['frame-raw.mp4', 864, 496], ['frame-T1.mp4', 864, 496], ['frame-T2.mp4', 864, 496], ['frame-T4.mp4', 864, 496], ['reencoded-face.mp4', 560, 752]].forEach(([f, w, h], i) => video(f, w, h, i + 1));
   ['art01.mp4', 'art02.mp4', 'art03.mp4'].forEach((f, i) => video(path.join('clips', f), 640, 360, 20 + i, 2));
+  // HappyWan mov 결과와 같은 코덱(ProRes 4444 · 12비트 4:4:4) — 크롬이 화면을 못 푸는 원본(소리만). clips 에 두지 않는다(다른 시험의 결과로 섞이지 않게).
+  ff('-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=24', '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '2', '-c:v', 'prores_ks', '-profile:v', '4', '-pix_fmt', 'yuv444p12le', '-c:a', 'aac', at('prores.mov'));
   fs.writeFileSync(at('.version'), VER);
   return FIX;
 }

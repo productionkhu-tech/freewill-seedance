@@ -38,6 +38,20 @@ export async function atlasE2e() {
   const ok = (out.match(/^ok {2}/gm) || []).length, fail = (out.match(/^FAIL/gm) || []).length;
   return { pass: code === 0 && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: fail ? out.split(/\r?\n/).filter((l) => /^FAIL|^STOP/.test(l)).slice(0, 3).join(' | ').slice(0, 400) : `확인 ${ok}개` };
 }
+// HappyWan(알리바바) 오류 → 사람 말(26.12.12~) — 알리바바 오류 표의 코드를 하나씩 넣어 본다. 회사판 · 개인판 문구 둘 다(앱을 띄우지 않음 · 몇 초).
+export async function hwErrors() {
+  const t0 = Date.now();
+  const one = (edition) => new Promise((r) => {
+    let out = '';
+    const p = spawn(process.execPath, [path.join(REPO, 'node_modules', 'tsx', 'dist', 'cli.mjs'), path.join(HARNESS, 'errors', 'happywan.ts')], { cwd: REPO, windowsHide: true, env: { ...process.env, EDITION: edition } });
+    p.stdout.on('data', (x) => { out += x; }); p.stderr.on('data', (x) => { out += x; });
+    p.on('close', (code) => r({ code, out }));
+  });
+  const rs = [await one('company'), await one('personal')];
+  let ok = 0, fail = 0;
+  for (const { code, out } of rs) { const m = /통과 (\d+) \/ (\d+)/.exec(out); if (m) { ok += +m[1]; fail += +m[2] - +m[1]; } if (code !== 0 && !fail) fail = 1; }
+  return { pass: rs.every((x) => x.code === 0) && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: fail ? rs.map((x) => x.out).join(' ').split(/\r?\n/).filter((l) => /✗/.test(l)).slice(0, 3).join(' | ').slice(0, 400) : `코드 ${ok / 2}개 × 회사 · 개인` };
+}
 export async function gateway() {
   const t0 = Date.now();
   const { code, out } = await run([path.join(REPO, 'worker', 'gateway.test.mjs')]);

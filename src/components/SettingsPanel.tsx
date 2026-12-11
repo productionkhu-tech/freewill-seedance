@@ -1321,6 +1321,13 @@ export function SettingsPanel() {
                   );
                 })}
               </div>
+              {/* HappyWan mov = ProRes 4444 12비트 편집용 원본(26.12.12 실측 — happywan-prime 1080p 30초 1.04GB · 277Mbps).
+                  앱 플레이어(크롬)는 ProRes 화면을 못 풀어 재생용 사본으로 보여 준다(VideoPlayer noPicture). */}
+              {modelProvider(settings.model) === 'alibaba' && currentOutputFormat === 'mov' && (
+                <p data-hw-mov-note className="text-[11px] text-amber-600 leading-snug">
+                  HappyWan 의 mov 는 ProRes 4444 편집용 원본이에요 — 1080p 30초에 약 1GB. 받기 · 보관이 오래 걸리고, 앱에서는 재생용 사본{PERSONAL ? '이 없어 화면이 안 나와요(받아서 편집 프로그램으로)' : '이 생긴 뒤에 화면이 나와요'}. 편집 납품이 아니면 mp4 를 권해요.
+                </p>
+              )}
             </div>
           )}
         </div>
