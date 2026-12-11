@@ -81,22 +81,40 @@ export function atlasErrorText(error: string): string {
   return /^[A-Za-z][\w.]*(: |$)/.test(error) ? `Atlas Cloud 오류: ${error}` : error;
 }
 
+// 26.12.12 — 알리바바 오류 표 전체(alibabacloud.com/help/en/model-studio/error-code, 12/11 판)와 한 줄씩 맞췄다. 시험: tests/harness/errors/happywan.ts.
+//   · 이름에 data_inspection 이 붙어도 throttling. · timeout. · internal_error. 는 검열이 아니다(한도 · 검사 시간 초과 · 검사 서버 오류) — 검열보다 먼저 거른다.
+//   · 사람 말 뒤에 원래 글(코드: 메시지)을 붙여, 어떤 규격 · 어떤 까닭에 걸렸는지 잃지 않게 한다(파일 · 값 · 서버 오류).
+//   · 모르는 코드는 원래 글 그대로 보여 준다(숨기지 않는다).
+const hwAdmin = () => PERSONAL ? '알리바바 Model Studio 콘솔에서 확인해 주세요.' : '관리자에게 알려 주세요.';
 export function hwErrorText(error: string): string {
   const has = (re: RegExp) => re.test(error);
+  const raw = `\n(알리바바: ${error.length > 300 ? error.slice(0, 300) + '…' : error})`;
   if (has(/no_happywan_key/)) return PERSONAL ? 'HappyWan 키가 없어요 — 설정 › 내 키 에서 본인 알리바바 키를 넣어 주세요.' : '이 팀에는 HappyWan 키가 아직 없어요 — 관리자에게 알려 주세요.';
   if (has(/TaskNotFound/)) return '알리바바에서 이 작업을 더는 찾을 수 없어요 — 작업 기록은 24시간만 남아요.\n그 안에 끝났다면 과금됐을 수 있어요(청구서로 확인).';
   if (has(/^Canceled\b/)) return '작업이 취소됐어요(과금 없음).';
-  if (has(/InvalidApiKey/)) return PERSONAL ? 'HappyWan 키가 거부됐어요(과금 없음) — 설정 › 내 키 에서 키와 워크스페이스 주소를 다시 넣어 주세요.' : 'HappyWan 키가 거부됐어요(과금 없음). 앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.';
-  if (has(/Arrearage|overdue|good standing/i)) return '알리바바 계정의 잔액 · 결제 문제로 거절됐어요(과금 없음) — 관리자에게 알려 주세요.';
-  if (has(/AccessDenied|ModelNotFound/)) return '이 키로는 이 HappyWan 모델을 쓸 수 없어요(과금 없음) — 관리자에게 알려 주세요.';
-  if (has(/DataInspectionFailed|data_inspection|inappropriate/i)) return '알리바바 콘텐츠 검사에 걸렸어요(과금 없음) — 프롬프트나 레퍼런스(이미지 · 영상 · 오디오)를 바꿔 다시 보내 주세요.';
-  if (has(/Throttling|(?<![0-9A-Za-z])429(?![0-9A-Za-z])/)) return '알리바바 요청 한도에 걸렸어요(과금 없음) — 잠시 뒤 다시 보내 주세요. 계속되면 관리자에게 알려 주세요.';
+  // 키 · 워크스페이스
+  if (has(/InvalidApiKey|invalid_api_key|invalid access token|^http_401\b/i)) return PERSONAL ? 'HappyWan 키가 거부됐어요(과금 없음) — 설정 › 내 키 에서 키와 워크스페이스 주소를 다시 넣어 주세요.' : 'HappyWan 키가 거부됐어요(과금 없음). 앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.';
+  if (has(/NOT AUTHORIZED|WorkSpaceNotFound|Workspace\.AccessDenied/i)) return (PERSONAL ? '이 키로 그 워크스페이스에 들어갈 수 없어요(과금 없음) — 설정 › 내 키 에서 워크스페이스 주소(지역)와 키가 짝이 맞는지 확인해 주세요.' : '이 팀 키로 알리바바 워크스페이스에 들어갈 수 없어요(과금 없음) — 관리자에게 알려 주세요.') + raw;
+  // 돈 · 구매 · 예산
+  if (has(/Arrearage|overdue|good standing|OUT_OF_SERVICE/i)) return `알리바바 계정의 잔액 · 결제 문제로 거절됐어요(과금 없음) — ${hwAdmin()}`;
+  if (has(/BudgetLimitExceeded/)) return `알리바바 계정에 정해 둔 예산을 다 써서 멈췄어요 — ${hwAdmin()}\n(알리바바: 멈추기까지 걸린 사이에 쓴 것은 청구될 수 있어요)`;
+  if (has(/AllocationQuota\.FreeTierOnly|CommodityNotPurchased|AccessDenied\.Unpurchased/)) return `알리바바 계정에서 이 모델을 유료로 쓰게 켜져 있지 않아요(무료 한도만 쓰기 · 미구매 · 과금 없음) — ${hwAdmin()}` + raw;
+  if (has(/Endpoint\.AccessDenied/)) return `알리바바가 이 모델을 더는 받지 않아요(종료된 모델 · 과금 없음) — ${hwAdmin()}`;
+  if (has(/AccessDenied|access_denied|ModelNotFound|model_not_found/i)) return `이 키로는 이 HappyWan 모델을 쓸 수 없어요(과금 없음) — ${hwAdmin()}` + raw;
+  // 저작권 · 검열 — 검열이 아닌 data_inspection(한도 · 시간 초과 · 검사 서버 오류)을 먼저 거른다
+  if (has(/IPInfringementSuspect/)) return '알리바바가 지식재산권(저작권 · 캐릭터 · 상표) 침해가 의심된다고 거절했어요(과금 없음) — 프롬프트나 레퍼런스에서 유명 캐릭터 · 브랜드 · 작품을 빼고 다시 보내 주세요.';
+  if (has(/Throttling|rate_limit_exceeded|insufficient_quota|LimitRequests|ResourceExhausted|Too many requests|(?<![0-9A-Za-z])429(?![0-9A-Za-z])/i)) return `알리바바 요청 한도에 걸렸어요(과금 없음) — 잠시 뒤 다시 보내 주세요. 계속되면 ${PERSONAL ? '알리바바 콘솔에서 한도를 확인해 주세요.' : '관리자에게 알려 주세요.'}`;
+  if (has(/(timeout|internal_error)\.data_inspection/i)) return '알리바바 콘텐츠 검사 단계가 제때 끝나지 못했어요(검사에 걸린 건 아니에요) — 잠시 뒤 다시 보내 주세요.' + raw;
+  if (has(/DataInspectionFailed|data_inspection_failed|inappropriate/i)) return '알리바바 콘텐츠 검사에 걸렸어요(과금 없음) — 프롬프트나 레퍼런스(이미지 · 영상 · 오디오)를 바꿔 다시 보내 주세요.';
   if (has(/mutually exclusive/i)) return '첫(끝) 프레임과 레퍼런스는 같이 보낼 수 없어요(과금 없음) — 모드에 맞게 칸을 정리해 주세요.';
-  if (has(/InvalidFile|InvalidURL|DownloadFailed|download/i)) return '알리바바가 레퍼런스 파일을 받지 못했거나 규격이 맞지 않아요(과금 없음).\n이미지 240~8000px · 30MB · 영상 mp4/mov 2~45초 · 24~60fps · 변 240~4096px · 200MB · 오디오 wav/mp3 2~45초 · 15MB 인지 확인해 주세요.';
+  // 파일 — 사람 조건(얼굴 · 몸)은 따로, 나머지 규격 · 받기 실패는 하나로(원래 글이 어느 규격인지 말한다)
+  if (has(/InvalidFile\.(NoHuman|BodyProportion|FacePose|FrontBody|FullFace|FaceNotMatch|Content|FullBody|BodyPose|MultiHuman)|InvalidPerson|InvalidImage\.NoHumanFace/)) return '알리바바가 사람(얼굴 · 몸) 조건에 맞지 않는 사진이라고 거절했어요(과금 없음) — 사진을 바꿔 다시 보내 주세요.' + raw;
+  if (has(/InvalidFile|InvalidURL|InvalidImage|DownloadFailed|TooLarge|download/i)) return '알리바바가 레퍼런스 파일을 받지 못했거나 규격이 맞지 않아요(과금 없음).\n이미지 240~8000px · 30MB · 영상 mp4/mov 2~45초 · 24~60fps · 변 240~4096px · 200MB · 오디오 wav/mp3 2~45초 · 15MB 인지 확인해 주세요.' + raw;
   if (has(/InternalError\.Timeout/)) return '알리바바가 3시간 안에 끝내지 못해 실패로 닫았어요(과금 없음) — 다시 보내 주세요.';
-  if (has(/InvalidParameter/)) return `알리바바가 값이 맞지 않는다고 거절했어요(과금 없음):\n${error}`;
-  if (has(/InternalError|ServiceUnavailable|SystemError/)) return '알리바바 쪽 오류로 실패했어요 — 잠시 뒤 다시 보내 주세요.';
+  if (has(/InvalidParameter|BadRequest|InvalidSchema|InvalidInputLength|invalid_request/)) return `알리바바가 값이 맞지 않는다고 거절했어요(과금 없음):\n${error}`;
+  if (has(/InternalError|internal_error|ServiceUnavailable|service_unavailable|SystemError|ModelServiceFailed|ModelUnavailable|ResponseTimeout|RequestTimeOut|cuda_error|Embedding_pipeline_Error|^http_5\d\d\b/i)) return '알리바바 쪽 오류로 실패했어요 — 잠시 뒤 다시 보내 주세요.' + raw;
   if (has(/Failed to fetch|NetworkError/)) return '네트워크 오류: 인터넷 연결을 확인해 주세요.';
+  if (has(/^http_4\d\d\b/)) return '알리바바가 요청을 거절했어요(과금 없음).' + raw;
   return /^[A-Za-z][\w.]*(: |$)/.test(error) ? `HappyWan(알리바바) 오류: ${error}` : error;
 }
 
