@@ -55,7 +55,10 @@ ok('프로젝트', !!pid);
 const setS = (o) => S(`S.getState().updateProjectSettings(${JSON.stringify(pid)}, ${JSON.stringify({ model: H3, mode: 'text_to_video', ratio: '16:9', resolution: '768p', duration: 5, output_count: 1, generate_audio: true, return_last_frame: false, ...o })}); return 1;`);
 const add = (type, role, cacheId, name) => S(`S.getState().addAsset(${JSON.stringify(pid)}, { type: ${JSON.stringify(type)}, url: '', role: ${JSON.stringify(role)}, file_name: ${JSON.stringify(name)}, cacheId: ${JSON.stringify(cacheId)}, thumbnailUrl: 'data:image/png;base64,iVBORw0KGgo=' }); return 1;`);
 const panelClear = () => S(`S.getState().replaceAllAssets(${JSON.stringify(pid)}, []); return 1;`);
-const send = (text) => S(`const w = []; const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); await R.sendRequest({ projectId: pr.id, promptHtml: ${JSON.stringify(text)}, settings: pr.settings, assets: pr.assets }, { warn: (m) => w.push(m) }); return JSON.stringify(w);`).then(JSON.parse);
+// 보내기가 카드 없이 멈춘 까닭(경고 글)을 남긴다 — 12/12 전체 시험(부하)에서 6-2~6-5 가 카드 없이 끝난 원인을 보려고. 실패 확인의 detail 에 lastWarn 을 싣는다.
+let lastWarn = [];
+const send = (text) => S(`const w = []; const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); await R.sendRequest({ projectId: pr.id, promptHtml: ${JSON.stringify(text)}, settings: pr.settings, assets: pr.assets }, { warn: (m) => w.push(m) }); return JSON.stringify(w);`).then(JSON.parse)
+  .then((w) => { lastWarn = w; if (w.length) console.log(`  보내기 경고(${text.slice(0, 14)}): ${w.join(' | ').replace(/\n/g, ' ').slice(0, 300)}`); return w; });
 const cards = (tag) => S(`const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); return JSON.stringify(pr.messages.filter(m => m.role === 'system' && (m.promptText || '').includes(${JSON.stringify(tag)})).map(m => ({ id: m.id, st: m.status, task: m.taskId || '', err: (m.error || '').slice(0, 300), charged: m.charged || '', canceled: m.canceled || '', fix: m.bpFix || null, video: m.videoUrl || '', api: m.apiPrompt || '', ratio: m.usedSettings && m.usedSettings.ratio, res: m.usedSettings && m.usedSettings.resolution })));`).then(JSON.parse);
 const reqs = async (tag) => (await mm()).seen.filter((x) => textOf(x).includes(tag));
 const settle = (tag, n = 1, ms = 90000) => waitFor(() => cards(tag), (c) => c.length >= n && c.every((x) => x.st === 'succeeded' || x.st === 'failed'), ms, 1000);
@@ -173,19 +176,19 @@ ok('6-1 생성 실패(1027) → 실패 카드 · 코드 mmtask_1027 · 과금 �
 const long = 'MM-LONG ' + '가'.repeat(7100);
 await send(long);
 const l6 = (await settle('MM-LONG'))[0];
-ok('6-2 프롬프트 7000자 넘음 → 보내지 않고 실패 · charged none · MiniMax 에 안 나감', l6?.st === 'failed' && l6.charged === 'none' && /7,000자/.test(l6.err) && (await reqs('MM-LONG')).length === 0, l6 && { st: l6.st, err: l6.err.slice(0, 80) });
+ok('6-2 프롬프트 7000자 넘음 → 보내지 않고 실패 · charged none · MiniMax 에 안 나감', l6?.st === 'failed' && l6.charged === 'none' && /7,000자/.test(l6.err) && (await reqs('MM-LONG')).length === 0, { card: l6 && { st: l6.st, err: l6.err.slice(0, 80) }, warn: lastWarn });
 await fakeSet({ mm400: 1 });
 await send('MM-400 값 틀림');
 const b6 = (await settle('MM-400'))[0];
-ok('6-3 400(2013) → 실패 · charged none · 한 번만', b6?.st === 'failed' && b6.charged === 'none' && /mm_2013/.test(b6.err) && (await reqs('MM-400')).length === 1, b6);
+ok('6-3 400(2013) → 실패 · charged none · 한 번만', b6?.st === 'failed' && b6.charged === 'none' && /mm_2013/.test(b6.err) && (await reqs('MM-400')).length === 1, { card: b6, warn: lastWarn });
 await fakeSet({ mm429: 1 });
 await send('MM-429 분당 한도');
 const r6 = (await settle('MM-429'))[0];
-ok('6-4 429(1002) → 대기열 줄 서기 없이 실패 · charged none · 한 번만', r6?.st === 'failed' && r6.charged === 'none' && !r6.fix && (await reqs('MM-429')).length === 1, r6);
+ok('6-4 429(1002) → 대기열 줄 서기 없이 실패 · charged none · 한 번만', r6?.st === 'failed' && r6.charged === 'none' && !r6.fix && (await reqs('MM-429')).length === 1, { card: r6, warn: lastWarn });
 await fakeSet({ mm5xx: 1 });
 await send('MM-500 서버 오류');
 const s6 = (await settle('MM-500'))[0];
-ok('6-5 500(1000) → 실패 · charged unknown(작업이 생겼는지 모름) · 한 번만', s6?.st === 'failed' && s6.charged === 'unknown' && (await reqs('MM-500')).length === 1, s6);
+ok('6-5 500(1000) → 실패 · charged unknown(작업이 생겼는지 모름) · 한 번만', s6?.st === 'failed' && s6.charged === 'unknown' && (await reqs('MM-500')).length === 1, { card: s6, warn: lastWarn });
 
 const tr = (err) => S(`const T = await import('/src/lib/translate-error.ts'); return T.translateError(${JSON.stringify(err || '')}, { model: 'MiniMax-H3' });`);
 const [t3, t4, t5] = [await tr(b6?.err), await tr(r6?.err), await tr(s6?.err)];

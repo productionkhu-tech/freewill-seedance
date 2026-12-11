@@ -11,7 +11,7 @@ const COMPANY_LABEL: Record<string, string> = {
 };
 
 /** 묶음 순서. 여기 없는 provider 는 맨 뒤(처음 나온 순서). 묶음 안은 들어온 목록 순서 그대로. */
-const COMPANY_ORDER = ['minimax', 'alibaba', 'byteplus', 'gemini', 'sandai'];
+const COMPANY_ORDER = ['byteplus', 'alibaba', 'minimax', 'gemini', 'sandai'];   // 사용자 26.12.12 — ByteDance → Alibaba → MiniMax → Google (Sand AI 는 개인판 Atlas 길에서만)
 
 // ★ SOTA — 회사마다 지금 가장 좋은 모델(대표) 하나. 대표가 바뀌면 이 줄만 고친다.
 export const SOTA_MODEL_IDS: ReadonlySet<string> = new Set(['dreamina-seedance-2-5-260628', 'happywan', 'MiniMax-H3', 'gemini-omni-1.2-flash', 'magi-2']);
