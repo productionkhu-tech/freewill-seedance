@@ -10,6 +10,8 @@ import { sameVersion, subscribeSame } from '../lib/same-pixels';
 import { normalizeAssetRef } from '../lib/byteplus-asset';
 import { PersonalKeysCard } from './PersonalKeys';
 import { MiniToggle } from './MiniToggle';
+import { Crown } from 'lucide-react';
+import { groupModelsByCompany, isSotaModel, companyLabel, providerOf } from '../lib/model-groups';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
 import { copyImageToClipboard, validateImageFile, validateImageDimensions, validateVideoFile, validateAudioFile, getMediaDurationSec, totalDurationError, createThumbnail, createVideoThumbnail, getFilePath, cacheFile } from '../lib/utils';
 import { HoverZoom } from './HoverZoom';
@@ -280,6 +282,108 @@ function CustomSelect({ value, options, onChange, placeholder }: { value: string
                   {opt.name}
                 </button>
               ))}
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// SOTA 배지 — 회사마다 지금 가장 좋은 모델(lib/model-groups SOTA_MODEL_IDS).
+function SotaBadge() {
+  return (
+    <span data-sota title="SOTA — 이 회사에서 지금 가장 좋은 모델"
+      className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-[3px] rounded-full text-[9.5px] font-semibold leading-none tracking-[0.04em] bg-[#0071e3]/10 text-[#0071e3] dark:bg-[#4da3ff]/15 dark:text-[#4da3ff]">
+      <Crown size={9} strokeWidth={2.5} />SOTA
+    </span>
+  );
+}
+
+// Model 칸 드롭다운(26.12.12~) — CustomSelect 모양 · 움직임 그대로에 회사 묶음 · SOTA 배지를 더했다(묶음 · 순서 · SOTA 는 lib/model-groups).
+// 모델이 열 개를 넘어 목록이 길다 — 열 때 버튼 아래(모자라면 위)에 남은 높이만큼만 펴고 안에서 굴린다. 고른 모델이 가운데 오게.
+// 회사가 하나만 보여도 머리줄은 그린다(목록 모양이 늘 같게).
+function ModelSelect({ value, options, onChange, placeholder }: { value: string, options: { id: string, name: string, provider?: string }[], onChange: (val: string) => void, placeholder?: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [drop, setDrop] = useState({ up: false, max: 360 });
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const selected = options.find(o => o.id === value) || (placeholder ? null : options[0]);
+  const groups = groupModelsByCompany(options);
+  const open = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (r) {
+      const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
+      const up = below < 240 && above > below;
+      setDrop({ up, max: Math.max(160, Math.min(420, up ? above : below)) });
+    }
+    setIsOpen(true);
+  };
+  // 열자마자 고른 모델을 목록 가운데로(그리기 전에 — 굴러가는 게 보이지 않게. 전역 smooth 스크롤은 이 목록만 끈다)
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!isOpen || !list) return;
+    const el = [...list.querySelectorAll<HTMLElement>('[data-model-option]')].find(e => e.dataset.modelOption === value);
+    if (el) list.scrollTop = Math.max(0, el.offsetTop - (list.clientHeight - el.offsetHeight) / 2);
+  }, [isOpen]);
+
+  return (
+    <div className="relative">
+      <button
+        ref={btnRef}
+        type="button"
+        data-model-select
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        onClick={() => (isOpen ? setIsOpen(false) : open())}
+        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left bg-[#fafafc] dark:bg-[#242426] border-[3px] border-black/5 dark:border-white/10 rounded-[11px] text-[14px] focus:outline-none focus:border-[#0071e3] transition-colors"
+      >
+        {selected ? (
+          <span className="flex-1 min-w-0 flex items-center gap-1.5">
+            <span className="truncate">{selected.name}</span>
+            {isSotaModel(selected.id) && <SotaBadge />}
+            {/* 회사 이름 — 남는 자리에 다 들어갈 때만. 모자라면 둘째 줄로 넘어가 통째로 가려진다(반쯤 잘린 'Goo…' 대신) */}
+            <span className="flex-1 min-w-0 h-[18px] flex flex-wrap overflow-hidden">
+              <span className="flex-1 h-[18px]" />
+              <span className="pl-1 whitespace-nowrap text-[11px] leading-[18px] text-gray-400">{companyLabel(providerOf(selected))}</span>
+            </span>
+          </span>
+        ) : <span className="truncate text-gray-400">{placeholder}</span>}
+        <ChevronDown size={16} className={`shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+      </button>
+      <AnimatePresence>
+        {isOpen && (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setIsOpen(false)} />
+            <motion.div
+              initial={{ opacity: 0, y: drop.up ? 10 : -10, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: drop.up ? 10 : -10, scale: 0.95 }}
+              transition={{ duration: 0.15, ease: "easeOut" }}
+              style={{ transformOrigin: drop.up ? 'bottom' : 'top' }}
+              className={`absolute z-50 w-full ${drop.up ? 'bottom-full mb-1' : 'mt-1'} bg-white dark:bg-[#1c1c1e] border border-gray-200 rounded-[11px] shadow-xl overflow-hidden`}
+            >
+              <div ref={listRef} role="listbox" className="relative overflow-y-auto overscroll-contain py-1" style={{ maxHeight: drop.max, scrollBehavior: 'auto' }}>
+                {groups.map((g, i) => (
+                  <div key={g.provider} role="group" aria-label={g.label} data-model-group={g.provider} className={i ? 'mt-1 border-t border-black/5 dark:border-white/10' : ''}>
+                    <div aria-hidden className="px-3 pt-2 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-500 select-none">{g.label}</div>
+                    {g.options.map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="option"
+                        aria-selected={value === opt.id}
+                        data-model-option={opt.id}
+                        onClick={() => { onChange(opt.id); setIsOpen(false); }}
+                        className={`w-full flex items-center gap-1.5 text-left pl-5 pr-3 py-1.5 text-[14px] hover:bg-[#f5f5f7] dark:hover:bg-[#2e2e31] transition-colors ${value === opt.id ? 'bg-[#f0f0f2] dark:bg-[#2e2e31] font-medium text-[#0071e3] dark:text-[#4da3ff]' : 'text-gray-700'}`}
+                      >
+                        <span className="truncate">{opt.name}</span>
+                        {isSotaModel(opt.id) && <SotaBadge />}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </motion.div>
           </>
         )}
@@ -947,7 +1051,7 @@ export function SettingsPanel() {
 
           <div className="space-y-2">
             <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">Model</label>
-            <CustomSelect
+            <ModelSelect
               value={settings.model}
               onChange={(val) => {
                 // Switching model may drop the current resolution (Fast/Mini have no
