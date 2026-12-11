@@ -1,4 +1,4 @@
-// MiniMax(26.12.12~) API 키 → 게이트웨이 비밀값. ★ 2026-12-12 에 만들기만 했다 — 아직 한 번도 돌리지 않았다(진짜 키가 없었다).
+// MiniMax(26.12.12~) API 키 → 게이트웨이 비밀값. 2026-12-12 에 --teams 로 15팀을 넣었다(AFX · T10 은 키 없음 — 그 팀엔 MiniMax 가 안 보임).
 //
 //   cd worker
 //   node setup-minimax-keys.mjs --all "<키 파일>"                ← 모든 팀이 같은 키: 비밀값 PC_SEEDANCE_MINIMAX_KEY (키 파일 첫 줄 끝 단어)
@@ -32,7 +32,15 @@ function secretNames() {
   if (!names.length) { console.log('게이트웨이 비밀값 목록을 못 읽음 — worker 폴더에서 wrangler 로그인 상태로 돌려 주세요'); process.exit(1); }
   return new Set(names);
 }
-const putSecret = (name, value) => { const r = wrangler(['secret', 'put', name], value); return r.status === 0 && /Success|Uploaded/i.test(String((r.stdout || '') + (r.stderr || ''))); };
+// 12/12 실제로 넣을 때 15팀 중 한 번(T6) 일시 실패 → 다시 넣으니 됐다. 세 번까지 5초 쉬고 다시.
+const putSecret = (name, value) => {
+  for (let n = 1; n <= 3; n++) {
+    const r = wrangler(['secret', 'put', name], value);
+    if (r.status === 0 && /Success|Uploaded/i.test(String((r.stdout || '') + (r.stderr || '')))) return true;
+    if (n < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+  }
+  return false;
+};
 const delSecret = (name) => { const r = wrangler(['secret', 'delete', name, '--force']); return r.status === 0; };
 
 // 없는 작업 조회(돈 안 듦) — 'ok' · 'invalid'(틀린 키) · 그 밖(확인 못 함).

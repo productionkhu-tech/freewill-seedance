@@ -1059,6 +1059,12 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 
 ### 5-11. MiniMax H3 (네 번째 제공처 · 회사판 · 개인판, 26.12.12~ — 아직 배포 안 함 · 진짜 키로 한 편도 안 만듦)
 
+- **12/12 실측 · 키** — 팀 키 15개(AFX_1 · AFX_2 · AFX_3 · AIP · Special · TA · T1~T9)를 게이트웨이 비밀값 `PC_SEEDANCE_MINIMAX_KEY__<팀>` 으로 넣음(`worker/setup-minimax-keys.mjs --teams`,
+  키 파일은 관리자 기록 `G:\내 드라이브\앱개발\시댄스\minimax\` — 값은 저장소 · 화면에 두지 않는다). **AFX · T10 은 키 없음**(MiniMax 가 안 보임). 키 파일 1번 줄의 팀 없는 40글자 값은 무엇인지 몰라 건너뜀.
+  넣기 전 없는 작업 조회로 15개 모두 통과 — 진짜 MiniMax 의 '없는 작업' 답은 **HTTP 400 · 2013 · `invalid params, This task_id does not exist (2013)`**(문서 예시 `invalid task_id` 와 다름 → `mmNotFound` 가 둘 다 받게 고침).
+  지금 회사판(26.12.801)은 이 키를 받아도 쓰지 않는다 — MiniMax 는 새 판 배포 뒤에 보인다. **배포 전 남은 것: 시트 기록 방식(usage_sec 에 섞이면 HappyWan 숫자가 부푼다 — 지금 GAS 는 provider 를 버리고 그 탭 전부를 HW 로 센다) · 진짜 한 편 시험(real-smoke).**
+
+
 HappyWan(§5-9)과 같은 짜임이다 — 화면은 시댄스 보내기 길을 그대로 타고(요청 몸통만 다름), 서버가 MiniMax 응답을 BytePlus 모양으로 바꿔 준다.
 요청 · 응답 · 오류 코드는 `src/lib/minimax.ts` 한 곳(머리 주석이 문서 요약 · 미확인 목록의 원본). 문서는 platform.minimax.io(2026-12-12 읽음).
 
