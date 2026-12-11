@@ -170,5 +170,6 @@ export function mmNormalize(j: any, fallbackModel: string): any {
   }
   return out;
 }
-/** 조회 오류가 '그런 작업 없음(7일 지남 · 다른 계정)' 인가 — 문서: 'invalid task_id'. */
-export const mmNotFound = (e: { code: string; message: string } | null): boolean => !!e && /invalid task[_ ]?id|task not found/i.test(e.message || '');
+/** 조회 오류가 '그런 작업 없음(7일 지남 · 다른 계정)' 인가. 실측(12/12, 진짜 키 · 없는 번호): HTTP 400 · 2013 · 'invalid params, This task_id does not exist (2013)'.
+ *  문서 글('invalid task_id')도 받는다. 같은 2013 이라도 다른 값 오류('invalid params' 만)는 아니다. */
+export const mmNotFound = (e: { code: string; message: string } | null): boolean => !!e && /invalid task[_ ]?id|task[_ ]?id does not exist|task not found/i.test(e.message || '');

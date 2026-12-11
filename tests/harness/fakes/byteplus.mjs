@@ -188,7 +188,7 @@ const server = http.createServer(async (req, res) => {
     const stOf = () => { if (t.canceled) return 'cancelled'; const age = Date.now() - t.at; if (age < t.pend) return 'queued'; if (age < t.pend + t.run) return 'running'; return t.fail ? 'failed' : 'succeeded'; };
     if (qm && req.method === 'GET') {
       state.mmQueries = (state.mmQueries || 0) + 1;
-      if (!t || !t.mm || t.deleted) return mmErr(2013, 400, 'invalid task_id');
+      if (!t || !t.mm || t.deleted) return mmErr(2013, 400, 'invalid params, This task_id does not exist');
       const st = stOf(), dur = t.p.duration || 5;
       const task = { id, model: t.p.model, status: st, created_at: Math.floor(t.at / 1000), updated_at: Math.floor((t.at + Math.min(Date.now() - t.at, t.pend + t.run)) / 1000),
         resolution: t.p.resolution, duration: dur, ratio: t.p.ratio || 'adaptive' };
@@ -202,7 +202,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, state.mmFlat ? task : { task });
     }
     if (dm && req.method === 'DELETE') {
-      if (!t || !t.mm || t.deleted) return mmErr(2013, 400, 'invalid task_id');
+      if (!t || !t.mm || t.deleted) return mmErr(2013, 400, 'invalid params, This task_id does not exist');
       const st = stOf();
       (state.mmCancels ||= []).push({ id, st });
       if (st === 'queued') { t.canceled = true; res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{}'); }

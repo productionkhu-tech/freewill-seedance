@@ -175,7 +175,7 @@ export function mmErrorText(error: string, personal: boolean = PERSONAL): string
   if (!e) return 'MiniMax 오류(내용 없음) — 과금 여부는 MiniMax 청구 내역으로 확인해 주세요.';
   // 앱이 붙인 코드
   if (/no_minimax_key/.test(e)) return personal ? 'MiniMax 키가 없어요 — 설정 › 내 키 에서 본인 MiniMax 키를 넣어 주세요(보내지 않아 과금 없음).' : '이 팀에는 MiniMax 키가 아직 없어요 — 관리자에게 알려 주세요(보내지 않아 과금 없음).';
-  if (/^TaskNotFound\b/.test(e)) return `MiniMax 에서 이 작업을 더는 찾을 수 없어요 — 작업 기록은 7일만 남아요(또는 키가 다른 계정으로 바뀜). 그 안에 끝났다면 과금됐을 수 있어요(${MM_BILL_ASK}).\n(MiniMax: invalid task_id)`;
+  if (/^TaskNotFound\b/.test(e)) return `MiniMax 에서 이 작업을 더는 찾을 수 없어요 — 작업 기록은 7일만 남아요(또는 키가 다른 계정으로 바뀜). 그 안에 끝났다면 과금됐을 수 있어요(${MM_BILL_ASK}).\n(MiniMax: This task_id does not exist)`;
   if (/^MediaExpired\b/.test(e)) return `${e.replace(/^\w+: /, '')} — 성공한 작업이라 과금됐을 수 있어요(${MM_BILL_ASK}).`;
   if (/^Canceled\b/.test(e)) return '작업이 취소됐어요(대기 중 취소 — 과금 없음).';
   if (/^mm_url_expired\b/.test(e)) return e.replace(/^mm_url_expired: ?/, '') || 'MiniMax 결과 주소가 만료됐고 새 주소를 받지 못했어요.';

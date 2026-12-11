@@ -78,9 +78,10 @@ if (MODE === 'all') {
 }
 // --teams: 줄마다 '<팀> <키>'
 let done = 0;
-for (const line of readLines(opt('--teams'))) {
+for (const [i, line] of readLines(opt('--teams')).entries()) {
   const [team, key] = line.split(/\s+/);
-  if (!teams.includes(team)) { console.log(`${team}: 게이트웨이에 BP_KEY_${team} 가 없는 팀 — 건너뜀`); continue; }
+  // 팀 이름 자리에 키 같은 값이 온 줄(팀 없이 값만 적은 줄)은 그 값을 화면에 찍지 않는다 — 팀 이름 모양일 때만 이름을 보인다.
+  if (!teams.includes(team)) { console.log(/^[A-Za-z][A-Za-z0-9_]{0,15}$/.test(team) && key ? `${team}: 게이트웨이에 BP_KEY_${team} 가 없는 팀 — 건너뜀` : `${i + 1}번째 줄: '<팀> <키>' 모양이 아님 — 건너뜀(값은 찍지 않음)`); continue; }
   if (!looksLikeKey(key)) { console.log(`${team}: 키 모양이 아님 — 건너뜀`); continue; }
   const p = await probe(key);
   if (p !== 'ok') { console.log(`${team}: 키 확인 ${p === 'invalid' ? '실패' : `못 함(${p})`} — 멈춤(그 앞 팀까지만 넣음)`); process.exit(1); }

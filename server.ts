@@ -367,7 +367,7 @@ async function verifyAtlas(key: string): Promise<string> {
   } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
 }
 // MiniMax(26.12.12~) — 없는 작업을 조회해 본다(만들지 않으니 과금 0). 401 · 403 · 코드 1004/2049(키 틀림)면 틀린 키, 그 밖의 답(없는 작업 등)이면 통하는 키.
-// ★ 진짜 MiniMax 가 없는 작업에 무엇으로 답하는지는 미확인(문서: 'invalid task_id') — 키 오류 코드만 '틀림' 으로 본다.
+// 진짜 MiniMax 의 없는 작업 답(12/12 실측, 15개 키): HTTP 400 · 2013 · 'invalid params, This task_id does not exist' — 키는 통과한 것. 키 오류 코드만 '틀림' 으로 본다.
 async function verifyMiniMax(key: string): Promise<string> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 15000);

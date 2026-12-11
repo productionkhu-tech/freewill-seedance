@@ -107,6 +107,8 @@ ok(mmCreateCharged(429, '1002') === 'none' && mmCreateCharged(400, '2013') === '
 ok(mmCreateCharged(500, '1000') === 'unknown' && mmCreateCharged(200, '2064') === 'unknown' && mmCreateCharged(500, '') === 'unknown' && mmCreateCharged(408, '') === 'unknown' && mmCreateCharged(200, '') === 'unknown', '서버 오류 · 5xx · 408 · 200 번호 없음 → unknown');
 ok(mmCreateCharged(404, '') === 'none' && mmCreateCharged(401, '1004') === 'none', '4xx → none');
 ok(mmNotFound(mmErrorOf({ type: 'error', error: { message: 'invalid task_id (2013)' } }, 400)) && !mmNotFound(mmErrorOf({ type: 'error', error: { message: 'invalid params (2013)' } }, 400)), "'invalid task_id' 만 '없는 작업'");
+// 실측(12/12, 진짜 키로 없는 번호 조회) — 진짜 MiniMax 의 '없는 작업' 글
+ok(mmNotFound(mmErrorOf({ type: 'error', error: { type: 'bad_request_error', message: 'invalid params, This task_id does not exist (2013)', http_code: '400' }, request_id: 'x' }, 400)), "실측 'This task_id does not exist (2013)' → '없는 작업'");
 
 // ⑤ 오류 글 — 표로(26.12.12 코디네이터 요구): 코드마다 '어느 갈래 글이 나와야 하나' 를 시험이 따로 적는다(구현의 표를 읽지 않는다 — 구현에서 코드가 빠지면 '모르는 코드' 글이 나와 여기서 걸린다).
 //   두 길: 만들기 거절(새 오류 모양 · 옛 base_resp → 서버 mm_<코드> → 화면 byteplusErrorText) · 생성 실패(조회 task.error → mmNormalize mmtask_<코드> → 화면 pollTask 글).
@@ -169,7 +171,7 @@ ok(asCard('MiniMax-H3', byteplusErrorText({ error: netKo })) === netKo, '서버�
 // 앱 코드
 const ap = (s: string) => asCard('MiniMax-H3', s);
 ok(/MiniMax 키가 아직 없어요/.test(ap('no_minimax_key: 이 팀에는 MiniMax 키가 아직 없어요 — 관리자에게 알려 주세요.')) && /내 키/.test(mmErrorText('no_minimax_key: x', true)), '키 없음(회사 · 개인)');
-ok(/7일/.test(ap('TaskNotFound: MiniMax 에서 이 작업을 더는 찾을 수 없어요(작업 기록 7일 · 다른 계정 키).')) && /청구 내역/.test(ap('TaskNotFound: x')) && /invalid task_id/.test(ap('TaskNotFound: x')), "7일 지남('invalid task_id') → 한국어 · 과금 확인 · 원문");
+ok(/7일/.test(ap('TaskNotFound: MiniMax 에서 이 작업을 더는 찾을 수 없어요(작업 기록 7일 · 다른 계정 키).')) && /청구 내역/.test(ap('TaskNotFound: x')) && /task_id does not exist/.test(ap('TaskNotFound: x')), "7일 지남('This task_id does not exist') → 한국어 · 과금 확인 · 원문");
 ok(/결과 주소를 주지 않아요/.test(ap('MediaExpired: MiniMax 가 성공이라고 했지만 결과 주소를 주지 않아요(작업 기록 7일이 지남).')) && /청구 내역/.test(ap('MediaExpired: x')), '결과 주소 없음(7일) → 한국어 · 과금 확인');
 ok(/새 주소도 받지 못했어요/.test(ap('mm_url_expired: MiniMax 결과 주소가 만료됐고 새 주소도 받지 못했어요.')), '주소 만료 · 새로 받기 실패 → 한국어');
 ok(/과금 없음/.test(ap('Canceled: 작업이 취소됐어요(대기 중 취소 — 과금 없음).')), '대기 중 취소 → 과금 없음(확실)');
