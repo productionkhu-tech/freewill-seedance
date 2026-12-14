@@ -2,7 +2,7 @@
 // 취소(대기 중 · 생성 중 · 끝난 것) · 오류와 과금 표시 · 같은 순간 Enter 두 번 · 키 없음 → 목록에서 빠짐 · 에이전트 설정 검사.
 // 시험 앱 · 가짜 MiniMax(가짜 서버의 /v2/* — 문서 규칙을 어기면 400 · fakes/minimax-rules.mjs) · 가짜 시트. 과금 없음.
 import P from '../lib/ports.mjs';
-import path from 'node:path'; import fs from 'node:fs';
+import path from 'node:path'; import fs from 'node:fs'; import crypto from 'node:crypto';
 import { connect } from '../lib/cdp.mjs';
 import { ok, done } from '../lib/t.mjs';
 import { FIX } from '../lib/fixtures.mjs';
@@ -218,6 +218,27 @@ const w9 = await send('MM-NOKEY 키 없음');
 await S(`S.getState().setMinimaxOn(true); return 1;`);
 ok('9 키 없음 → 두 줄 다 막힘(HappyWan 은 그대로) · 설명서에서 빠짐', off.a === false && off.b === false && off.hw === true && off.inManual === false, off);
 ok('9 키 없음 → 보내지 않고 "MiniMax 키가 없거나" · MiniMax 에 안 나감', w9.some((m) => /MiniMax 키가 없거나/.test(m)) && (await reqs('MM-NOKEY')).length === 0, w9);
+
+// ── 9-1. 패널 사진 + @에셋(라이브러리) 섞기 — 번호 · 순서가 꼬이지 않고, BytePlus 에셋(asset://)이 MiniMax 로 새지 않는다(12/14 사용자 "어셋 안 꼬이게") ──
+//   패널 [Image 1] → content 1번 · @에셋 [Image 2] → content 2번. 에셋은 BytePlus 에서 '인증 완료'(Active)여도 MiniMax 엔 원본을 R2 로 올려 보낸다.
+const sPng = fs.readFileSync(R('S.png')).toString('base64');
+const libId = JSON.parse(await main.ev(`(async () => { const U = await import('/src/lib/utils.ts'); const b = await (await fetch('data:image/png;base64,${sPng}')).blob(); return JSON.stringify({ id: await U.storeLibraryImage(new File([b], 'S.png', { type: 'image/png' }), 'S.png') }); })()`)).id;
+const elId = await S(`const st = S.getState(); const col = st.createCollection('MMW'); const act = { id: 'asset-mmw', status: 'active', at: Date.now() };
+  st.addElementAsset({ collectionId: col, category: 'character', name: 'MMW', description: '', images: [{ id: 'mmw1', libId: ${JSON.stringify(libId)}, thumbnailUrl: '', file_name: 'S.png', bpAssets: { '2DT': act, 'EVK': act, 'TA': act } }] });
+  return S.getState().elementAssets.find(e => e.name === 'MMW').id;`);
+await panelClear(); await setS({ mode: 'multimodal_reference', ratio: '16:9', resolution: '768p', duration: 4 });
+await add('image_url', 'reference_image', cImg1, 'mm_a.png');
+await send(`MM-EL [Image 1] 의 거리에 <span class="element-pill" data-element-id="${elId}" contenteditable="false">@MMW</span> 가 서 있다`);
+Q.el = (await waitFor(() => reqs('MM-EL'), (r) => r.length >= 1, 30000))[0];
+const elText = textOf(Q.el), elUrls = (Q.el?.content || []).slice(1).map((c) => c?.image_url?.url || '');
+ok('9-1 패널 사진 + @에셋: content [text, reference_image ×2] · 둘 다 http(asset:// 아님) · 두 주소 다름 · 글 reference image 1 … reference image 2',
+  Q.el && JSON.stringify(Q.el.content.slice(1).map((c) => c.role)) === '["reference_image","reference_image"]' && elUrls.every((u) => /^https?:/.test(u)) && elUrls[0] !== elUrls[1]
+  && /reference image 1 의 거리에 reference image 2 가 서 있다/.test(elText) && !/@MMW|asset:\/\//.test(elText), { roles: Q.el?.content?.map((c) => c.role), urls: elUrls.map((u) => u.slice(0, 40)), text: elText });
+// R2 이름 = 파일이름-내용md5앞8-시각 — 내용으로 어느 사진인지 가린다(패널 = A.png, @에셋 = S.png).
+const md5of = (f) => crypto.createHash('md5').update(fs.readFileSync(R(f))).digest('hex').slice(0, 8);
+const keyOf = (u) => decodeURIComponent(String(u)).split('?')[0].split('/').pop();
+ok('9-1 넣은 순서 그대로: 1번 = 패널 사진(A.png) · 2번 = @에셋 사진(S.png)', keyOf(elUrls[0]).includes(md5of('A.png')) && keyOf(elUrls[1]).includes(md5of('S.png')), elUrls.map(keyOf));
+await settle('MM-EL');
 
 // ── 10. 화면 오류 0 ──
 const er = await main.ev(`JSON.stringify(window.__errs)`).then(JSON.parse);
