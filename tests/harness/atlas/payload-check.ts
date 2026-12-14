@@ -1,13 +1,14 @@
 // Atlas 요청 · 응답 확인 — 앱을 띄우지 않는다(돈 안 듦).
 //   ① src/lib/atlas.ts 가 만드는 요청을 Atlas 모델 페이지의 원본 Input 스키마(schemas.json, 2026-12-09 받음)에 하나하나 대 본다:
 //      필수 칸 · 모르는 칸(보내면 안 됨) · 값 목록(enum) · 범위 · 배열 개수 · 글 길이.
-//   ② 프롬프트 태그 바꾸기(MAGI-2 @Image1 · HappyWan Image 1 · 시댄스 그대로).
+//   ② 프롬프트 태그 바꾸기(MAGI-2 @Image1 · HappyWan Image 1 · MiniMax reference image 1 · 시댄스 그대로).
+//   MiniMax H3 · H3 Fast(26.12.14~ — Highspeed 자리): 앱 한도는 src/lib/atlas.ts ATLAS_MM 를 그대로 읽는다(store 의 atlasCaps 도 거기서 온다).
 //   ③ 응답 바꾸기(data 로 감쌈 · 맨 위 · 상태 7가지 · 결과 주소 고르기).
 // 실행: node_modules/.bin/tsx tests/harness/atlas/payload-check.ts  (verify.mjs 의 units 가 부른다)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { atlasPayload, atlasPromptText, atlasNormalize, atlasEndpoint, atlasModelAllowed, appModelOfAtlas, atlasDraftCompletePayload, ATLAS_DRAFT_COMPLETE, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE } from '../../../src/lib/atlas';
+import { ATLAS_MM, atlasPayload, atlasPromptText, atlasNormalize, atlasEndpoint, atlasModelAllowed, appModelOfAtlas, atlasDraftCompletePayload, ATLAS_DRAFT_COMPLETE, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE } from '../../../src/lib/atlas';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMAS: Record<string, any> = JSON.parse(fs.readFileSync(path.join(here, 'schemas.json'), 'utf8')).schemas;
@@ -27,11 +28,23 @@ function validate(body: Record<string, any>): string[] {
     if (t === 'string' && typeof v !== 'string') errs.push(`${k} 글자가 아님`);
     if (t === 'integer' && !Number.isInteger(v)) errs.push(`${k} 정수가 아님(${v})`);
     if (t === 'boolean' && typeof v !== 'boolean') errs.push(`${k} 참거짓이 아님`);
+    if (t === 'number' && typeof v !== 'number') errs.push(`${k} 숫자가 아님(${v})`);
     if (t === 'array') {
       if (!Array.isArray(v)) { errs.push(`${k} 배열이 아님`); continue; }
       if (p.maxItems !== undefined && v.length > p.maxItems) errs.push(`${k} ${v.length}개 > ${p.maxItems}`);
       if (p.minItems !== undefined && v.length < p.minItems) errs.push(`${k} ${v.length}개 < ${p.minItems}`);
-      if (v.some((x: any) => typeof x !== 'string' || !x)) errs.push(`${k} 빈 주소`);
+      if (p.items?.type === 'object') {
+        // MiniMax refers — [{ url, type }]: 필수 url · 모르는 칸 · type 목록
+        for (const x of v as any[]) {
+          if (!x || typeof x !== 'object') { errs.push(`${k} 항목이 객체가 아님`); continue; }
+          for (const r of p.items.required || []) if (!x[r]) errs.push(`${k}.${r} 없음`);
+          for (const [ik, iv] of Object.entries(x)) {
+            const ip = p.items.properties?.[ik];
+            if (!ip) errs.push(`${k} 모르는 칸 ${ik}`);
+            else if (ip.enum && !ip.enum.includes(iv)) errs.push(`${k}.${ik}=${JSON.stringify(iv)} 목록 밖`);
+          }
+        }
+      } else if (v.some((x: any) => typeof x !== 'string' || !x)) errs.push(`${k} 빈 주소`);
     }
     if (p.enum && !p.enum.includes(v)) errs.push(`${k}=${JSON.stringify(v)} 목록 밖 ${JSON.stringify(p.enum)}`);
     if (typeof v === 'number') {
@@ -45,14 +58,18 @@ function validate(body: Record<string, any>): string[] {
 }
 
 // 앱 모델 표(src/store.ts MODELS)에서 이 시험에 필요한 것만 — 해상도 · 길이 · 레퍼런스 한도 · 모드 제약(applyTaskConstraints 가 먼저 적용한 값).
-type M = { res: string[]; dur: [number, number]; auto: boolean; img: number; vid: number; aud: number; outFmts: string[]; adaptiveOnly: string[]; autoDur: string[]; ratios: string[]; refTask?: boolean; draft?: boolean; modes: string[]; editVid?: number; extImg?: number; extAud?: number };
+type M = { res: string[]; dur: [number, number]; auto: boolean; img: number; vid: number; aud: number; outFmts: string[]; adaptiveOnly: string[]; autoDur: string[]; ratios: string[]; refTask?: boolean; draft?: boolean; modes: string[]; editVid?: number; extImg?: number; extAud?: number; noAdaptive?: string[]; total?: number };
 const ALL_MODES = ['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference', 'edit_video', 'extend_video'];
 const SD_RATIOS = ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
 const S25: M = { res: ['480p', '720p', '1080p', '4k'], dur: [4, 30], auto: true, img: 30, vid: 10, aud: 10, outFmts: ['mov', 'mp4'], adaptiveOnly: ['edit_video', 'extend_video', 'image_to_video_first', 'image_to_video_first_last'], autoDur: ['edit_video'], ratios: SD_RATIOS, refTask: true, draft: true, modes: ALL_MODES, editVid: 10, extImg: 30, extAud: 10 };
 const S20: M = { res: ['480p', '720p', '1080p', '4k'], dur: [4, 15], auto: true, img: 9, vid: 3, aud: 3, outFmts: [], adaptiveOnly: [], autoDur: [], ratios: SD_RATIOS, modes: ALL_MODES, editVid: 1, extImg: 0, extAud: 0 };
 const HW: M = { res: ['480p', '720p', '1080p'], dur: [2, 45], auto: true, img: 50, vid: 10, aud: 10, outFmts: ['mp4', 'mov'], adaptiveOnly: ['edit_video', 'extend_video'], autoDur: ['edit_video'], ratios: SD_RATIOS, modes: ALL_MODES, editVid: 1, extImg: 0, extAud: 0 };
 const MAGI: M = { res: ['1080p'], dur: [5, 30], auto: false, img: 10, vid: 5, aud: 5, outFmts: [], adaptiveOnly: ['image_to_video_first', 'image_to_video_first_last'], autoDur: [], ratios: ['16:9', '9:16', '21:9', '4:3', '3:4', '1:1'], modes: ['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference'] };
+const MM_MODES = ['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference'];
+const mmM = (id: string): M => ({ res: Object.keys(ATLAS_MM[id].res), dur: ATLAS_MM[id].dur, auto: false, img: 9, vid: 3, aud: 3, total: 12, outFmts: [],
+  adaptiveOnly: ['image_to_video_first', 'image_to_video_first_last'], autoDur: [], ratios: SD_RATIOS, noAdaptive: ATLAS_MM[id].noAdaptive, modes: MM_MODES });
 const MODELS: Record<string, M> = {
+  'MiniMax-H3': mmM('MiniMax-H3'), 'MiniMax-H3-Highspeed': mmM('MiniMax-H3-Highspeed'),
   'dreamina-seedance-2-5-260628': S25,
   'dreamina-seedance-2-5-flash-261115': { ...S25, res: ['480p', '720p'], img: 10, vid: 5, aud: 5, draft: false, editVid: 5, extImg: 10, extAud: 5 },
   'dreamina-seedance-2-0-260128': S20,
@@ -84,7 +101,7 @@ for (const [model, m] of Object.entries(MODELS)) {
     if (!m.modes.includes(mode)) { ok(ep === null, `${model} ${mode}: Atlas 엔드포인트가 없어야 함`, String(ep)); continue; }
     ok(!!ep && !!SCHEMAS[ep], `${model} ${mode}: 엔드포인트 ${ep} 스키마 있음`);
     // 레퍼런스 개수 조합 — 최소 · 최대
-    const refSets = mode === 'multimodal_reference' ? [{ i: 1, v: 0, a: 0 }, { i: m.img, v: m.vid, a: m.aud }, { i: 0, v: 1, a: 0 }, { i: 1, v: 0, a: 1 }]
+    const refSets = mode === 'multimodal_reference' ? [{ i: 1, v: 0, a: 0 }, m.total ? { i: m.total - m.vid - m.aud, v: m.vid, a: m.aud } : { i: m.img, v: m.vid, a: m.aud }, { i: 0, v: 1, a: 0 }, { i: 1, v: 0, a: 1 }, ...(m.total ? [{ i: m.img, v: 0, a: m.aud }] : [])]
       : mode === 'edit_video' ? [{ i: 0, v: 1, a: 0 }, { i: Math.min(2, m.img), v: 1, a: Math.min(1, m.aud) }]
       : mode === 'extend_video' ? [{ i: 0, v: 1, a: 0 }, { i: m.extImg || 0, v: 1, a: m.extAud || 0 }]
       : [{ i: 0, v: 0, a: 0 }];
@@ -92,7 +109,7 @@ for (const [model, m] of Object.entries(MODELS)) {
       for (const audio of [true, false]) for (const lf of [false, true]) for (const draft of m.draft && mode !== 'edit_video' ? [false, true] : [false]) {
         const outFmt = m.outFmts[(refs.i + res.length) % Math.max(1, m.outFmts.length)];
         // applyTaskConstraints 와 같은 순서: 모드 제약 → 초안이면 480p
-        const ratio = m.adaptiveOnly.includes(mode) ? 'adaptive' : ratio0;
+        const ratio = m.adaptiveOnly.includes(mode) ? 'adaptive' : m.noAdaptive?.includes(mode) && ratio0 === 'adaptive' ? '16:9' : ratio0;
         const duration = m.autoDur.includes(mode) ? -1 : dur0;
         const resolution = draft ? '480p' : res;
         const refTaskType = m.refTask ? ({ multimodal_reference: 'reference', edit_video: 'edit', extend_video: 'extend' } as any)[mode] : undefined;
@@ -137,6 +154,37 @@ ok(atlasEndpoint('magi-2', 'edit_video') === null && atlasEndpoint('magi-2', 'ex
   ok(b.draft_id === 'abc123' && validate(b as any).length === 0, 'draft-complete 몸통', validate(b as any).join(' · '));
   const k = atlasDraftCompletePayload('atlas-abc123', '4k');
   ok(validate(k as any).length === 0, 'draft-complete 4k');
+}
+
+// ── MiniMax(Atlas) — 막는 조합 · 칸 모양 ──
+{
+  const t = (text: string) => ({ type: 'text', text });
+  const st = { resolution: '768p', ratio: '16:9', duration: 5, generate_audio: false };
+  const b: any = atlasPayload('MiniMax-H3', 'multimodal_reference', st, [t('[Image 1] walks like [Video 1] to [Audio 1]'), img(1, 'reference_image'), vid(1), aud(1)]).body;
+  ok(b && b.model === 'minimax/h3/reference-to-video' && b.prompt === 'reference image 1 walks like reference video 1 to reference audio 1', 'MiniMax 레퍼런스 태그 → reference image 1(원천과 같음)', JSON.stringify(b));
+  ok(b && JSON.stringify(b.refers.map((r: any) => r.type)) === '["image","video","audio"]' && b.refers.every((r: any) => /^https:/.test(r.url)), 'refers 순서 · type 늘 적음');
+  ok(b && b.generate_audio === undefined && b.watermark === undefined && b.prompt_expansion === false && b.ratio === '16:9' && b.resolution === '768P', '소리 · 워터마크 칸 없음 · 프롬프트 확장 끔', JSON.stringify(b));
+  ok(!!atlasPayload('MiniMax-H3', 'multimodal_reference', st, [t('x'), aud(1)]).error, 'MiniMax 오디오만 → 막음');
+  ok(!!atlasPayload('MiniMax-H3', 'multimodal_reference', st, [t('x')]).error, 'MiniMax 레퍼런스 0개 → 막음');
+  ok(!!atlasPayload('MiniMax-H3', 'multimodal_reference', st, [t('x'), ...[1,2,3,4,5,6,7,8,9].map(n => img(n, 'reference_image')), vid(1), vid(2), vid(3), aud(1)]).error, 'MiniMax 13개 → 막음');
+  ok(!!atlasPayload('MiniMax-H3', 'text_to_video', { ...st, ratio: 'adaptive' }, [t('x')]).error, 'MiniMax 글→영상 adaptive → 막음');
+  ok(!!atlasPayload('MiniMax-H3-Highspeed', 'multimodal_reference', { ...st, resolution: '480p', ratio: 'adaptive' }, [t('x'), img(1, 'reference_image')]).error
+    && (atlasPayload('MiniMax-H3', 'multimodal_reference', { ...st, ratio: 'adaptive' }, [t('x'), img(1, 'reference_image')]).body as any)?.ratio === 'adaptive', 'Fast 레퍼런스 adaptive 막음 · H3 레퍼런스 adaptive 됨(스키마 그대로)');
+  ok(!!atlasPayload('MiniMax-H3', 'text_to_video', st, [t('x'), img(1)]).error, 'MiniMax 글→영상에 레퍼런스 → 막음');
+  ok(!!atlasPayload('MiniMax-H3', 'text_to_video', st, [t('가'.repeat(7001))]).error && !!atlasPayload('MiniMax-H3', 'multimodal_reference', st, [t('[Image 1]' + 'a'.repeat(6990)), img(1, 'reference_image')]).error, 'MiniMax 7000자 넘음 → 막음(모든 모드 · 바꾼 뒤 길이)');
+  ok(!!atlasPayload('MiniMax-H3', 'text_to_video', { ...st, resolution: '480p' }, [t('x')]).error, 'Atlas H3 480p → 막음(원천과 같게 안 보냄)');
+  ok(!!atlasPayload('MiniMax-H3-Highspeed', 'text_to_video', { ...st, resolution: '768p' }, [t('x')]).error, 'Atlas H3 Fast 768p → 막음(480p 만)');
+  ok(!!atlasPayload('MiniMax-H3-Highspeed', 'text_to_video', { ...st, resolution: '480p', duration: 4 }, [t('x')]).error, 'Atlas H3 Fast 4초 → 막음(5~15초)');
+  ok(!!atlasPayload('MiniMax-H3', 'text_to_video', { ...st, duration: -1 }, [t('x')]).error, 'MiniMax 자동 길이 → 막음');
+  ok(atlasEndpoint('MiniMax-H3', 'edit_video') === null && atlasEndpoint('MiniMax-H3-Highspeed', 'extend_video') === null, 'MiniMax 편집 · 연장 없음');
+  const fl: any = atlasPayload('MiniMax-H3-Highspeed', 'image_to_video_first_last', { ...st, resolution: '480p', ratio: '9:16' }, [t('From [Start Frame] to [End Frame]'), img(1, 'first_frame'), img(2, 'last_frame')]).body;
+  ok(fl && fl.model === 'minimax/h3-fast/image-to-video' && fl.image.endsWith('i1.png') && fl.end_image.endsWith('i2.png') && fl.ratio === 'adaptive' && fl.resolution === '480P'
+    && fl.prompt === 'From the first frame to the last frame', 'Fast 첫+끝 → image · end_image · adaptive · 480P', JSON.stringify(fl));
+  const f1: any = atlasPayload('MiniMax-H3', 'image_to_video_first', { ...st, resolution: '2k' }, [t('x'), img(1)]).body;
+  ok(f1 && f1.end_image === undefined && f1.resolution === '2K' && validate(f1).length === 0, 'H3 첫 프레임 2K — 끝 프레임 없음');
+  ok(!!atlasPayload('MiniMax-H3', 'image_to_video_first_last', st, [t('x'), img(1, 'first_frame')]).error, '첫+끝인데 한 장 → 막음');
+  ok(appModelOfAtlas('minimax/h3-fast/text-to-video') === 'MiniMax-H3-Highspeed' && appModelOfAtlas('minimax/h3/reference-to-video') === 'MiniMax-H3', 'Fast 를 H3 로 잘못 읽지 않음');
+  ok(atlasModelAllowed('minimax/h3/image-to-video') && !atlasModelAllowed('minimax/h3-max/text-to-video') && !atlasModelAllowed('minimax/h3-developer/text-to-video'), 'H3 Max · Developer 는 허용 밖');
 }
 
 // ── 프롬프트 ──

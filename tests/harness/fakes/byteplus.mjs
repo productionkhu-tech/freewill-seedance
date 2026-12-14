@@ -54,7 +54,22 @@ function atlasInvalid(p) {
     if (s.type === 'string' && typeof v !== 'string') return `${k} must be string`;
     if (s.type === 'integer' && !Number.isInteger(v)) return `${k} must be integer`;
     if (s.type === 'boolean' && typeof v !== 'boolean') return `${k} must be boolean`;
-    if (s.type === 'array' && (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || !/^https?:\/\//.test(x)))) return `${k} must be url list`;
+    // 배열 — 주소 목록(시댄스 · HappyWan · MAGI-2) 또는 { url, type } 목록(MiniMax refers, 26.12.14~)
+    if (s.type === 'array' && s.items?.type === 'object') {
+      if (!Array.isArray(v)) return `${k} must be array`;
+      for (const x of v) {
+        if (!x || typeof x !== 'object' || Array.isArray(x)) return `${k} item must be object`;
+        for (const r of s.items.required || []) if (x[r] === undefined || x[r] === '') return `${k}.${r} is required`;
+        for (const [ik, iv] of Object.entries(x)) {
+          const is = s.items.properties?.[ik];
+          if (!is) return `unknown field ${k}.${ik}`;
+          if (is.type === 'string' && typeof iv !== 'string') return `${k}.${ik} must be string`;
+          if (is.enum && !is.enum.includes(iv)) return `${k}.${ik}=${JSON.stringify(iv)} not in ${JSON.stringify(is.enum)}`;
+        }
+        if (!/^https?:\/\//.test(String(x.url))) return `${k}.url must be url`;
+      }
+    } else if (s.type === 'array' && (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || !/^https?:\/\//.test(x)))) return `${k} must be url list`;
+    if (s.type === 'number' && typeof v !== 'number') return `${k} must be number`;
     if (s.enum && !s.enum.includes(v)) return `${k}=${JSON.stringify(v)} not in ${JSON.stringify(s.enum)}`;
     if (typeof v === 'number' && s.minimum !== undefined && v < s.minimum && !(s.default === -1 && v === -1)) return `${k} < ${s.minimum}`;
     if (typeof v === 'number' && s.maximum !== undefined && v > s.maximum) return `${k} > ${s.maximum}`;
@@ -62,13 +77,20 @@ function atlasInvalid(p) {
     if (Array.isArray(v) && s.minItems !== undefined && v.length < s.minItems) return `${k} too few`;
     if (typeof v === 'string' && s.maxLength && v.length > s.maxLength) return `${k} too long`;
     if (typeof v === 'string' && s.minLength && v.length < s.minLength) return `${k} too short`;
-    if (['image', 'last_image', 'video'].includes(k) && !/^https?:\/\//.test(v)) return `${k} must be url`;
+    if (['image', 'last_image', 'end_image', 'video'].includes(k) && !/^https?:\/\//.test(v)) return `${k} must be url`;
   }
   const m = String(p.model);
   if (m === 'sand-ai/magi-2/reference-to-video' && !p.reference_images && !p.reference_videos && !p.reference_audios) return 'Provide at least one reference asset';
   if (/seedance-2\.5/.test(m) && p.omni_reference_task_type === 'edit' && p.duration !== -1) return 'edit: duration must be -1';
   if (/seedance-2\.5/.test(m) && ['edit', 'extend'].includes(p.omni_reference_task_type) && (p.reference_videos || []).length < 1) return `${p.omni_reference_task_type} needs reference_videos`;
   if (/seedance-2\.0/.test(m) && p.reference_audios && !p.reference_images && !p.reference_videos) return 'audio needs image or video';
+  // MiniMax(26.12.14~ 모델 페이지): 레퍼런스는 이미지나 영상이 하나는 있어야 하고 이미지 9 · 영상 3 · 오디오 3(모두 12 — maxItems 가 본다)
+  if (/^minimax\//.test(m) && Array.isArray(p.refers)) {
+    const n = { image: 0, video: 0, audio: 0 };
+    for (const x of p.refers) n[x.type || (/\.(mp4|mov)(\?|$)/i.test(x.url) ? 'video' : /\.(mp3|wav)(\?|$)/i.test(x.url) ? 'audio' : 'image')]++;
+    if (!n.image && !n.video) return 'At least one image or video is required (audio alone is not allowed)';
+    if (n.image > 9 || n.video > 3 || n.audio > 3) return 'Up to 9 images, 3 videos and 3 audio clips';
+  }
   return '';
 }
 const hwTime = (ms) => new Date(ms + 8 * 3600000).toISOString().replace('T', ' ').replace('Z', '');   // 알리바바 시각 = UTC+8 문자열

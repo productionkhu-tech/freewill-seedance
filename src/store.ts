@@ -7,7 +7,7 @@ import { showNotification, setCachedBlob, getCachedBlob, downloadViaProxy, build
 import type { MediaShape } from './lib/utils';
 import { MODEL_GRANTS, FOUR_K_GRANTS, resolveModelId , brandOf } from './lib/model-access';
 import { PERSONAL, PERSONAL_BILLING, BACKUP_FOLDER } from './lib/edition';
-import { atlasHasModel, isAtlasTaskId, ATLAS_DRAFT_DAYS } from './lib/atlas';
+import { atlasHasModel, isAtlasTaskId, ATLAS_DRAFT_DAYS, ATLAS_MM } from './lib/atlas';
 import { createBackupClock } from './lib/backup-clock';
 import { buildSettingsPayload, type SettingsPayload } from './lib/settings-box';
 import { pointAt, openAt, focusSlot, swapSides, closeSlot, afterRemoval, sanitizeSplit, repairSplit, splitValid, visibleProjectIds, type SplitLayout, type PaneSide, type PaneSlot, type PaneState } from './lib/split';
@@ -1664,7 +1664,7 @@ const MAGI2 = {
   defaults: { resolution: '1080p', ratio: '16:9', duration: 5 },
 };
 
-// ── MiniMax H3 · H3 Highspeed (26.12.12~) — 네 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────────────
+// ── MiniMax H3 · H3 Highspeed (26.12.12~) — 네 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키) · 개인판 Atlas 길(26.12.14~) ─────────────────
 // 문서(platform.minimax.io, 2026-12-12) — 요청 · 응답 · 미확인은 src/lib/minimax.ts 머리 주석이 원본. 진짜 키로 한 편도 안 만들었다.
 //   모드: 글→영상(비율 꼭 · adaptive 안 됨 — noAdaptive) · 첫 프레임 · 첫+끝(둘 다 비율 adaptive 고정) · 레퍼런스(이미지 9 · 영상 3 · 오디오 3, 모두 12개).
 //         프레임과 레퍼런스는 못 섞는다. 편집 · 연장 · 초안 · 같은 시드 · 마지막 프레임 반환 없음.
@@ -1674,6 +1674,9 @@ const MAGI2 = {
 //   파일: 이미지 jpg/png/webp/heic 30MB · 변 256~5760px · 가로÷세로 0.4~2.5 / 영상 mp4/mov 50MB · 각 2~15초 · 합계 15초 · 같은 변 · 비율 / 오디오 wav/mp3 15MB · 합계 15초.
 //   값(출력 1초): H3 768P $0.08 · 2K $0.13 / Highspeed 480P $0.04 · 768P $0.06 · 입력 이미지 5장 넘으면 장당 $0.04(Highspeed $0.03) · 입력 영상 초는 출력 값과 같다. 실패 과금은 문서에 없다(모름).
 //   한도: 분당 300 · 동시 30(계정). 작업 기록 7일.
+//   개인판 Atlas 길(26.12.14~, src/lib/atlas.ts ATLAS_MM): 소리 끄는 칸이 없다(늘 소리) · Highspeed 자리는 Atlas 'H3 Fast' 라 480p 만 · 5~15초.
+//     H3 는 768p · 2k · 4~15초 그대로. 한도는 atlasCaps 로 그 길에서만 바뀐다(원천 길 · 회사판은 그대로).
+const mmAtlasCaps = (id: string) => ({ res: Object.keys(ATLAS_MM[id].res), dur: ATLAS_MM[id].dur, audioAlways: true, noAdaptive: ATLAS_MM[id].noAdaptive as GenerationMode[] });
 const MINIMAX = {
   provider: 'minimax' as const,
   modes: ['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference'] as GenerationMode[],
@@ -1696,10 +1699,11 @@ export const MODELS: {
   //   modes        고를 수 있는 모드. 없으면 GENERATION_MODES 6개 전부.
   //   ratios       고를 수 있는 비율. 없으면 SEEDANCE_RATIOS(adaptive 포함).
   //   audioAlways  소리가 늘 들어간다(끄는 칸이 API 에 없다) · noLastFrame 마지막 프레임 반환 없음 · noAutoDuration 길이 자동(-1) 없음.
-  //   atlasCaps    Atlas 길에서만 다른 한도(HappyWan 편집 · 연장 영상 1개 — Atlas 는 video 칸 하나).
+  //   atlasCaps    Atlas 길에서만 다른 한도(HappyWan 편집 · 연장 영상 1개 — Atlas 는 video 칸 하나 · MiniMax 해상도 · 길이 · 늘 소리, 26.12.14~).
+  //                읽는 곳은 modeRefCaps · modelResolutions · modelDurationRange · modelAudioAlways · modelNoAdaptive 다섯.
   atlasOnly?: boolean; modes?: GenerationMode[]; ratios?: string[];
   audioAlways?: boolean; noLastFrame?: boolean; noAutoDuration?: boolean;
-  atlasCaps?: { editVidMax?: number; extendVidMax?: number };
+  atlasCaps?: { editVidMax?: number; extendVidMax?: number; res?: string[]; dur?: [number, number]; audioAlways?: boolean; noAdaptive?: GenerationMode[] };
   res?: string[]; dur?: [number, number]; imgMax?: number; vidMax?: number; audMax?: number;
   refVideoSec?: number; refAudioSec?: number; refVideoMaxPx?: number;
   // 레퍼런스 파일 모양(변 · 비율)이 BytePlus 와 다른 모델만(26.12.08~ HappyWan). 없으면 utils API_LIMITS.
@@ -1761,14 +1765,14 @@ export const MODELS: {
     notes: ['HappyWan 의 빠른 판 — 기능은 같고 생성 값이 약 1.4배(넣은 영상 값은 더 싸다). 급할 때만.',
       '팀에 HappyWan 키가 있을 때만 보인다. 회사 전체 동시 한도를 같이 쓴다(넘치면 대기열).'] },
   // ── MiniMax (26.12.12~) — 위 MINIMAX 주석. H3 는 2K 까지, Highspeed 는 768P 까지(더 싸고 빠른 판). ──
-  { id: 'MiniMax-H3', name: 'MiniMax H3', ...MINIMAX, res: ['768p', '2k'],
+  { id: 'MiniMax-H3', name: 'MiniMax H3', ...MINIMAX, res: ['768p', '2k'], atlasCaps: mmAtlasCaps('MiniMax-H3'),
     defaults: { resolution: '768p', ratio: '16:9', duration: 5 },
-    notes: ['MiniMax 모델 — 팀에 MiniMax 키가 있을 때만 보인다(개인판은 내 키 · 원천 길에서만). 길이 4~15초(자동 없음), 768p · 2k(480p 는 Highspeed). 소리 켬/끔.',
+    notes: ['MiniMax 모델 — 팀에 MiniMax 키가 있을 때만 보인다(개인판은 내 키, 또는 Atlas Cloud 길). 길이 4~15초(자동 없음), 768p · 2k(480p 는 Highspeed). 소리 켬/끔.',
       '글→영상은 비율을 꼭 고른다(adaptive 안 됨). 첫 프레임 · 첫+끝 프레임은 비율이 사진을 따른다(adaptive 고정).',
       '레퍼런스는 이미지 9 · 영상 3 · 오디오 3, 모두 합쳐 12개까지 · 영상 · 오디오는 각 2~15초 · 합계 15초. 프레임과 레퍼런스는 한 요청에 못 섞는다. 편집 · 연장 · 초안 · 마지막 프레임 반환은 없다.',
       '프롬프트에서 레퍼런스는 [Image 1] · [Video 1] · [Audio 1] 처럼 쓰면 보낼 때 reference image 1 · reference video 1 · reference audio 1 로 바뀐다.',
       'BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다. 생성 중(running)인 작업은 취소할 수 없다(대기 중만).'] },
-  { id: 'MiniMax-H3-Highspeed', name: 'MiniMax H3 Highspeed', ...MINIMAX, res: ['480p', '768p'],
+  { id: 'MiniMax-H3-Highspeed', name: 'MiniMax H3 Highspeed', ...MINIMAX, res: ['480p', '768p'], atlasCaps: mmAtlasCaps('MiniMax-H3-Highspeed'),
     defaults: { resolution: '768p', ratio: '16:9', duration: 5 },
     notes: ['MiniMax H3 의 빠른 판 — 기능은 같고 해상도는 480p · 768p 까지(2k 없음). 같은 해상도면 H3 보다 싸다(768p 기준 약 3/4).',
       '팀에 MiniMax 키가 있을 때만 보인다. 동시 30개 한도(계정)를 H3 와 같이 쓴다.'] },
@@ -1901,8 +1905,12 @@ export const PICKABLE_MODELS = MODELS.filter(m => !m.retired && (!m.atlasOnly ||
 
 // Capability lookups. Each returns the model's override when present, otherwise the
 // exact rule that was in force before per-model overrides existed.
+// Atlas 길인가 — 한도 조회가 쓴다. 앱이 뜨기 전(스토어를 만드는 중)에 불려도 던지지 않게 '원천' 으로 본다.
+function onAtlasRoute(): boolean { try { return sendRoute() === 'atlas'; } catch { return false; } }
 export function modelDurationRange(model: string): [number, number] {
-  const o = MODELS.find(m => m.id === model)?.dur;
+  const m = MODELS.find(x => x.id === model);
+  if (m?.atlasCaps?.dur && onAtlasRoute()) return m.atlasCaps.dur;
+  const o = m?.dur;
   if (o) return o;
   return modelProvider(model) === 'gemini' ? [3, 10] : [4, 15];
 }
@@ -2015,6 +2023,17 @@ export function videoExtFor(url: string | undefined, model: string): string {
   const m = (url || '').split('?')[0].match(/\.(mp4|mov|m4v|webm)$/i);
   if (m) return '.' + m[1].toLowerCase();
   return modelOutputFormat(model) === 'mov' ? '.mov' : '.mp4';
+}
+// 소리가 늘 들어가나(끄는 칸이 API 에 없다) — MAGI-2 는 늘, MiniMax 는 Atlas 길에서만(26.12.14~). 패널 · 보내기 · 카드 기록이 같이 본다.
+export function modelAudioAlways(model: string): boolean {
+  const m = MODELS.find(x => x.id === model);
+  return m?.audioAlways === true || (m?.atlasCaps?.audioAlways === true && onAtlasRoute());
+}
+// 이 모드에서 비율 adaptive 를 안 받나 — Atlas 길이면 그 길의 목록(MiniMax H3 Fast 레퍼런스도 안 받음, 26.12.14~), 아니면 모델 표 그대로.
+export function modelNoAdaptive(model: string, mode: GenerationMode): boolean {
+  const m = MODELS.find(x => x.id === model);
+  const list = m?.atlasCaps?.noAdaptive && onAtlasRoute() ? m.atlasCaps.noAdaptive : m?.noAdaptive;
+  return !!list?.includes(mode);
 }
 export function modelAllowsAudioOnly(model: string): boolean {
   return MODELS.find(m => m.id === model)?.audioOnly === true;
@@ -2315,10 +2334,15 @@ function applyModeConstraints<T extends { ratio: string; duration: number }>(
   // 비율 목록을 따로 적은 모델(MAGI-2 — adaptive 없음)은 목록 밖 값을 기본 비율로. 안 적은 모델은 예전 그대로.
   else if (m?.ratios && !m.ratios.includes(out.ratio)) out.ratio = m.defaults?.ratio ?? m.ratios[0];
   // 그 모드에서 adaptive 를 안 받는 모델(MiniMax 글→영상, 26.12.12~) — 남은 adaptive 는 기본 비율로(패널도 같은 값을 보인다 — modelRatiosFor).
-  else if (out.ratio === 'adaptive' && m?.noAdaptive?.includes(mode)) out.ratio = m.defaults?.ratio ?? '16:9';
+  else if (out.ratio === 'adaptive' && modelNoAdaptive(model, mode)) out.ratio = m?.defaults?.ratio ?? '16:9';
   if (durationLockedFor(model, mode)) out.duration = -1;
   // 자동 길이가 없는 모델(MAGI-2)은 -1 을 기본 길이로.
   else if (m?.noAutoDuration && out.duration === -1) out.duration = m.defaults?.duration ?? m.dur?.[0] ?? 5;
+  // 자동 길이가 없는 모델은 길이를 그 길의 범위 안으로(26.12.14~ — 원천 4초로 맞춰 둔 Highspeed 를 Atlas(5~15초)로 보낼 때). 범위 안이면 그대로.
+  if (m?.noAutoDuration && out.duration !== -1) {
+    const [lo, hi] = modelDurationRange(model);
+    out.duration = Math.max(lo, Math.min(hi, out.duration));
+  }
   return out;
 }
 // 고를 수 있는 모드 · 비율 · 자동 길이(26.12.9~ MAGI-2). 안 적은 모델은 예전 그대로(6모드 · SEEDANCE_RATIOS · 자동 있음).
@@ -2331,7 +2355,7 @@ export function modelRatios(model: string): string[] {
 // 이 모드에서 고를 수 있는 비율 — adaptive 를 안 받는 모드(noAdaptive, MiniMax 글→영상)면 빼고. 안 적은 모델 · 모드는 modelRatios 그대로.
 export function modelRatiosFor(model: string, mode: GenerationMode): string[] {
   const list = modelRatios(model);
-  return MODELS.find(m => m.id === model)?.noAdaptive?.includes(mode) ? list.filter(r => r !== 'adaptive') : list;
+  return modelNoAdaptive(model, mode) ? list.filter(r => r !== 'adaptive') : list;
 }
 // 레퍼런스 모드의 합계 상한(MiniMax 12). 없으면 undefined — 종류별 한도만 본다.
 export function modelRefTotalMax(model: string): number | undefined {
@@ -2441,7 +2465,10 @@ export function routeBlockReason(model: string): string {
 // setting on restart. Structural validity is the right question for stored data; the
 // live permission gate belongs at render + send time.
 export function modelResolutions(model: string): string[] {
-  const o = MODELS.find(m => m.id === model)?.res;
+  const m = MODELS.find(x => x.id === model);
+  // Atlas 길에서만 다른 해상도(MiniMax Highspeed 자리 = Atlas H3 Fast 480p 만, 26.12.14~). 앱은 원천 길로 뜨므로 되살리기(hydration) 때는 원천 표를 본다.
+  if (m?.atlasCaps?.res && onAtlasRoute()) return m.atlasCaps.res;
+  const o = m?.res;
   if (o) return o;                                        // explicit override wins
   if (modelProvider(model) === 'gemini') return ['720p']; // Omni is 720p only
   if (model.includes('fast') || model.includes('mini')) return ['480p', '720p'];

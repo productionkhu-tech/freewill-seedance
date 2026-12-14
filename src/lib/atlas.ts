@@ -6,12 +6,15 @@
 //   · 모델 페이지 https://www.atlascloud.ai/models/<id> 에 묻힌 OpenAPI Input 스키마 — 요청 칸 · 값 범위의 원본.
 //   · 문서 /docs/en/predictions · /docs/en/errors · /docs/en/data-retention · /docs/billing/refunds.
 //   · MAGI-2 프롬프트: Sand AI 공식 가이드(sand.ai/resource/magi-2-prompt-guide) · 원본 API 예시(sandbase) — @Image1 · @Video1 · @Audio1.
+//   · MiniMax H3(26.12.14 받음): minimax/h3/* · minimax/h3-fast/* 모델 페이지 스키마(같은 schemas.json). 아래 ATLAS_MM 주석.
 //
 // 흐름: POST https://api.atlascloud.ai/api/v1/model/generateVideo { model: '<회사>/<모델>/<작업>', ...칸 }
 //       → { code:200, data:{ id, status } }  (문서 예시는 data 로 감싸고, 모델 페이지 스키마는 맨 위 — 둘 다 읽는다)
 //       GET /api/v1/model/prediction/{id} → status created · queued · processing · completed · failed · timeout · unknown, outputs[] (결과 URL)
 // 실패(시간 초과 포함)는 청구하지 않는다(/docs/billing/refunds). 결과 파일은 기본 14일(/docs/en/data-retention). 취소 API 는 없다.
 //
+import { mmPromptText, MM_TEXT_MAX, MM_CAPS } from './minimax';
+
 // 앱 카드의 작업 번호는 'atlas-<예측 id>' 다 — 이 접두어 하나로 조회 · 본편이 Atlas 로 간다(토글을 나중에 바꿔도 그 카드는 Atlas 에 묻는다).
 
 export const ATLAS_ID_PREFIX = 'atlas-';
@@ -24,7 +27,7 @@ export const atlasTaskIdOf = (pid: string): string => ATLAS_ID_PREFIX + pid.repl
 export const atlasPidOf = (taskId: string): string => taskId.slice(ATLAS_ID_PREFIX.length).replace(/~/g, ':');
 
 /** 앱 모델 id → Atlas 모델 묶음. 여기 없는 모델(옴니)은 Atlas 로 못 보낸다 — Atlas 모드에서 목록에 안 보인다. */
-type Kind = 'seedance' | 'happywan' | 'magi';
+type Kind = 'seedance' | 'happywan' | 'magi' | 'minimax';
 const FAMILY: Record<string, { family: string; kind: Kind; v25?: boolean; draft?: boolean }> = {
   'dreamina-seedance-2-5-260628': { family: 'bytedance/seedance-2.5', kind: 'seedance', v25: true, draft: true },
   'dreamina-seedance-2-5-flash-261115': { family: 'bytedance/seedance-2.5-flash', kind: 'seedance', v25: true },
@@ -34,12 +37,35 @@ const FAMILY: Record<string, { family: string; kind: Kind; v25?: boolean; draft?
   'happywan': { family: 'alibaba/happywan', kind: 'happywan' },
   'happywan-prime': { family: 'alibaba/happywan-prime', kind: 'happywan' },
   'magi-2': { family: 'sand-ai/magi-2', kind: 'magi' },
+  // MiniMax(26.12.14~) — Highspeed 자리는 Atlas 의 'H3 Fast'(같은 H3 의 빠르고 싼 판 · 480P 만 · 값 $0.0437/초 ≈ 원천 Highspeed 480P $0.04).
+  // Atlas 에만 있는 H3 Max($0.38/초 · 즉시) · H3-Developer(자체 호스팅)는 앱 모델이 아니라 넣지 않는다.
+  'MiniMax-H3': { family: 'minimax/h3', kind: 'minimax' },
+  'MiniMax-H3-Highspeed': { family: 'minimax/h3-fast', kind: 'minimax' },
 };
+
+// ── MiniMax 를 Atlas 로(26.12.14~, 모델 페이지 스키마 2026-12-14 — tests/harness/atlas/schemas.json) ───────────────────────────
+//   요청 칸: prompt(필수) · resolution(필수 '480P'|'768P'|'2K'|…-esr) · duration(필수 · 숫자 목록) · ratio · prompt_expansion(기본 false, 켜면 $0.117/회 더).
+//   첫(+끝) 프레임 = image-to-video 의 image · end_image(끝은 선택) · ratio 는 'adaptive' 하나.
+//   레퍼런스 = reference-to-video 의 refers: [{ url, type:'image'|'video'|'audio' }] 1~12개(이미지 9 · 영상 3 · 오디오 3) · 이미지나 영상이 하나는 있어야 함.
+//     type 은 빼면 주소 끝 확장자로 짐작한다 — R2 서명 주소는 확장자를 믿을 수 없어 늘 적는다.
+//   글→영상 ratio 는 6가지(adaptive 없음) · 레퍼런스는 adaptive + 6가지.
+//   generate_audio 칸이 없다 — 소리는 늘 들어간다(페이지: "24fps with audio"). watermark · output_format · return_last_frame 도 없다.
+//   H3: 해상도 480P · 768P · 2K(+ 768P 를 키우는 -esr) 중 앱은 원천과 같게 768P · 2K 만(480P 는 원천에서 RunningHub 라 뺀 것과 같은 뜻) · 길이 4~15초.
+//   H3 Fast(= Highspeed 자리): 480P 만 · 길이 5~15초 · 레퍼런스 ratio 도 6가지뿐(adaptive 없음 — H3 레퍼런스는 adaptive 있음).
+//   프롬프트 글은 원천과 같게(Atlas 가 MiniMax 에 넘긴다) — [Image 1] → reference image 1 · 7000자(MiniMax 문서: 모든 모드).
+//   값: H3 768P $0.08/초(원천과 같음) · Fast 480P $0.0437/초. 2K 값은 페이지에 안 보였다(원천 $0.13). 실측 전(잔액 0 키).
+// 화면 한도(store MODELS 의 atlasCaps)가 이 표를 읽는다 — 한 곳.
+// noAdaptive = 비율 adaptive 를 안 받는 모드(store 의 noAdaptive 와 같은 뜻 — Atlas 길에서는 이 목록이 대신한다).
+export const ATLAS_MM: Record<string, { res: Record<string, string>; dur: [number, number]; noAdaptive: string[] }> = {
+  'MiniMax-H3': { res: { '768p': '768P', '2k': '2K' }, dur: [4, 15], noAdaptive: ['text_to_video'] },
+  'MiniMax-H3-Highspeed': { res: { '480p': '480P' }, dur: [5, 15], noAdaptive: ['text_to_video', 'multimodal_reference'] },
+};
+const MM_T2V_RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
 export const ATLAS_DRAFT_COMPLETE = 'bytedance/seedance-2.5/draft-complete';
 
 export function atlasHasModel(model: string): boolean { return !!FAMILY[model]; }
-/** 프롬프트 태그가 여러 장일 때 띄어 쓰는가(@이름 사진 여러 장) — MAGI-2 는 @Image8 @Image9, HappyWan 은 Image 8 Image 9. 시댄스는 원천과 같게 붙인다. */
-export function atlasSpacedTags(model: string): boolean { const k = FAMILY[model]?.kind; return k === 'magi' || k === 'happywan'; }
+/** 프롬프트 태그가 여러 장일 때 띄어 쓰는가(@이름 사진 여러 장) — MAGI-2 는 @Image8 @Image9, HappyWan 은 Image 8 Image 9, MiniMax 는 원천과 같게 띄운다. 시댄스는 원천과 같게 붙인다. */
+export function atlasSpacedTags(model: string): boolean { const k = FAMILY[model]?.kind; return k === 'magi' || k === 'happywan' || k === 'minimax'; }
 
 /** 모드 → Atlas 작업 이름. 그 모델이 그 모드를 Atlas 에서 못 하면 null. */
 export function atlasEndpoint(model: string, mode: string): string | null {
@@ -80,6 +106,8 @@ export function atlasPromptText(model: string, text: string): string {
     return text.replace(/\[(Image|Video|Audio) (\d+)\]/g, '@$1$2')
       .replace(/\[Start Frame\]/g, 'the first frame').replace(/\[End Frame\]/g, 'the last frame');
   }
+  // MiniMax 는 원천(MiniMax 직통) 길과 같은 글 — reference image 1 · the first frame(src/lib/minimax.ts mmPromptText 그대로).
+  if (k === 'minimax') return mmPromptText(text);
   if (k === 'happywan') {
     // 원천(알리바바 직통) 길과 같은 글 — 같은 모델이 받는다(send-request hwPayload 와 같은 규칙).
     return text.replace(/\[(Image|Video|Audio) (\d+)\]/g, '$1 $2')
@@ -181,6 +209,44 @@ export function atlasPayload(model: string, mode: string, s: AtlasSettings, cont
     body.watermark = false;
     if (s.return_last_frame) body.return_last_frame = true;
     if (opt.outFmt) body.output_format = opt.outFmt;
+    return { body };
+  }
+
+  if (f.kind === 'minimax') {
+    const caps = ATLAS_MM[model];
+    if (!text.trim()) return { error: '프롬프트가 비어 있어요.' };
+    if (text.length > MM_TEXT_MAX) return { error: `MiniMax 프롬프트는 ${MM_TEXT_MAX.toLocaleString()}자까지예요(지금 ${text.length.toLocaleString()}자).` };
+    body.prompt = text;
+    if (frameMode) {
+      if (videos.length || audios.length) return { error: '프레임 모드에는 사진만 보낼 수 있어요.' };
+      if (!first) return { error: '첫 프레임 이미지가 없어요.' };
+      if (mode === 'image_to_video_first_last' && !last) return { error: '첫 · 끝 프레임 사진 두 장이 필요해요.' };
+      body.image = first;
+      if (last && mode === 'image_to_video_first_last') body.end_image = last;
+    } else if (mode === 'multimodal_reference') {
+      // 패널 순서 그대로(종류마다 번호 — [Image N] 과 같은 규칙). type 은 늘 적는다.
+      const refers = items.filter(c => c.type === 'image_url' || c.type === 'video_url' || c.type === 'audio_url')
+        .map(c => ({ url: urlOf(c), type: c.type === 'image_url' ? 'image' : c.type === 'video_url' ? 'video' : 'audio' }));
+      if (!refers.length) return { error: '레퍼런스 모드인데 레퍼런스가 없어요 — 넣거나 글→영상으로 바꿔 주세요.' };
+      if (!refImgs.length && !videos.length) return { error: 'MiniMax 는 오디오만으로는 못 만들어요 — 이미지나 영상을 함께 넣어 주세요.' };
+      if (refImgs.length > MM_CAPS.image || videos.length > MM_CAPS.video || audios.length > MM_CAPS.audio || refers.length > MM_CAPS.total) {
+        return { error: `MiniMax 레퍼런스는 이미지 ${MM_CAPS.image} · 영상 ${MM_CAPS.video} · 오디오 ${MM_CAPS.audio}, 모두 ${MM_CAPS.total}개까지예요(지금 ${refImgs.length} · ${videos.length} · ${audios.length}).` };
+      }
+      if (refers.some(r => !r.url)) return { error: '레퍼런스 주소를 만들지 못했어요(R2).' };
+      body.refers = refers;
+    } else if (items.length) return { error: '글→영상에는 레퍼런스를 보낼 수 없어요 — 레퍼런스 칸을 비우거나 모드를 바꿔 주세요.' };
+    const res = caps.res[String(s.resolution || '').toLowerCase()];
+    if (!res) return { error: `Atlas Cloud 의 ${model === 'MiniMax-H3' ? 'MiniMax H3' : 'MiniMax H3 Fast(Highspeed)'} 에 없는 해상도예요(${s.resolution}) — ${Object.keys(caps.res).join(' · ')} 중에서 골라 주세요.` };
+    if (!Number.isInteger(dur) || dur < caps.dur[0] || dur > caps.dur[1]) return { error: `Atlas Cloud 의 이 MiniMax 모델은 길이 ${caps.dur[0]}~${caps.dur[1]}초(정수)예요 — 자동(-1)은 없어요.` };
+    const ratio = String(s.ratio || '');
+    if (frameMode) body.ratio = 'adaptive';
+    else if (caps.noAdaptive.includes(mode)) {
+      if (!MM_T2V_RATIOS.includes(ratio)) return { error: mode === 'text_to_video' ? '글→영상은 비율을 꼭 골라야 해요(adaptive 안 됨).' : 'Atlas Cloud 의 MiniMax H3 Fast(Highspeed) 레퍼런스는 비율을 꼭 골라야 해요(adaptive 안 됨).' };
+      body.ratio = ratio;
+    } else body.ratio = ratio === 'adaptive' || MM_T2V_RATIOS.includes(ratio) ? ratio : 'adaptive';
+    body.resolution = res;
+    body.duration = dur;
+    body.prompt_expansion = false;   // 켜면 회당 값이 더 붙고 프롬프트가 바뀐다 — 원천 길에도 없는 칸
     return { body };
   }
 

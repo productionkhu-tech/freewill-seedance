@@ -1,5 +1,5 @@
 {
- "source": "https://www.atlascloud.ai/models/<id> 페이지의 OpenAPI Input 스키마 (2026-12-09 받음)",
+ "source": "https://www.atlascloud.ai/models/<id> 페이지의 OpenAPI Input 스키마 (2026-12-09 받음 · minimax/h3 · minimax/h3-fast 는 2026-12-14 받음)",
  "schemas": {
   "alibaba/happywan-prime/image-to-video": {
    "properties": {
@@ -3454,6 +3454,554 @@
     "prompt",
     "duration",
     "aspect_ratio"
+   ]
+  },
+  "minimax/h3/text-to-video": {
+   "properties": {
+    "model": {
+     "type": "string",
+     "description": "model name",
+     "default": "minimax/h3/text-to-video"
+    },
+    "prompt": {
+     "description": "The text prompt describing the video to generate.",
+     "type": "string"
+    },
+    "resolution": {
+     "default": "2K",
+     "description": "The resolution of the generated video.",
+     "enum": [
+      "480P",
+      "768P",
+      "2K"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "duration": {
+     "default": 8,
+     "description": "The duration of the generated video in seconds.",
+     "enum": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+     ],
+     "type": "number",
+     "x-ui-component": "select"
+    },
+    "ratio": {
+     "default": "1:1",
+     "description": "The aspect ratio of the generated video.",
+     "enum": [
+      "21:9",
+      "16:9",
+      "4:3",
+      "1:1",
+      "3:4",
+      "9:16"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "prompt_expansion": {
+     "default": false,
+     "description": "Whether to expand the prompt for better results.",
+     "type": "boolean",
+     "x-ui-component": "switch"
+    }
+   },
+   "required": [
+    "model",
+    "prompt",
+    "resolution",
+    "duration"
+   ],
+   "type": "object",
+   "x-order-properties": [
+    "model",
+    "prompt",
+    "resolution",
+    "duration",
+    "ratio",
+    "prompt_expansion"
+   ]
+  },
+  "minimax/h3/image-to-video": {
+   "properties": {
+    "model": {
+     "type": "string",
+     "description": "model name",
+     "default": "minimax/h3/image-to-video"
+    },
+    "prompt": {
+     "description": "The text prompt describing the motion / action for the video.",
+     "type": "string"
+    },
+    "image": {
+     "description": "First frame of the video. Public URL or Base64. Formats: png, jpeg, jpg, webp.",
+     "type": "string",
+     "x-ui-component": "uploaders"
+    },
+    "end_image": {
+     "description": "Optional last frame of the video. Public URL or Base64. Formats: png, jpeg, jpg, webp.",
+     "type": "string",
+     "x-ui-component": "uploaders"
+    },
+    "resolution": {
+     "default": "2K",
+     "description": "The resolution of the generated video. 480P, 768P and 2K are native MiniMax H3 outputs. Every -esr option first generates a native 768P source and then enhances it: 1080p-esr, 1440p-esr and 4k-esr all upscale from 768P. Native tiers and -esr tiers are different products and are priced differently.",
+     "enum": [
+      "480P",
+      "768P",
+      "2K",
+      "1080p-esr",
+      "1440p-esr",
+      "4k-esr"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "duration": {
+     "default": 8,
+     "description": "The duration of the generated video in seconds.",
+     "enum": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+     ],
+     "type": "number",
+     "x-ui-component": "select"
+    },
+    "ratio": {
+     "default": "adaptive",
+     "description": "The aspect ratio of the generated video. Use 'adaptive' to let the model choose.",
+     "enum": [
+      "adaptive"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "prompt_expansion": {
+     "default": false,
+     "description": "Whether to expand the prompt for better results.",
+     "type": "boolean",
+     "x-ui-component": "switch"
+    }
+   },
+   "required": [
+    "model",
+    "prompt",
+    "resolution",
+    "duration"
+   ],
+   "type": "object",
+   "x-order-properties": [
+    "model",
+    "prompt",
+    "image",
+    "end_image",
+    "resolution",
+    "duration",
+    "ratio",
+    "prompt_expansion"
+   ]
+  },
+  "minimax/h3/reference-to-video": {
+   "properties": {
+    "model": {
+     "type": "string",
+     "description": "model name",
+     "default": "minimax/h3/reference-to-video"
+    },
+    "prompt": {
+     "description": "The text prompt describing the video to generate.",
+     "type": "string"
+    },
+    "refers": {
+     "description": "Reference materials that anchor the generation. Any mix of reference images, videos, and audio, each as a public URL. At least one image OR video is required (audio alone is not allowed). Image formats: png, jpeg, jpg, webp; video: mp4, mov; audio: mp3, wav. 'type' is optional — when omitted it is inferred from the URL extension. Up to 9 images, 3 videos and 3 audio clips, 12 assets in total.",
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string",
+        "description": "Public URL of the reference image / video / audio.",
+        "x-ui-component": "uploaders"
+       },
+       "type": {
+        "type": "string",
+        "description": "Media kind. Optional; inferred from the URL when omitted.",
+        "enum": [
+         "image",
+         "video",
+         "audio"
+        ]
+       }
+      },
+      "required": [
+       "url"
+      ]
+     },
+     "minItems": 1,
+     "maxItems": 12,
+     "x-ui-component": "uploaders"
+    },
+    "resolution": {
+     "default": "2K",
+     "description": "The resolution of the generated video. 480P, 768P and 2K are native MiniMax H3 outputs. Every -esr option first generates a native 768P source and then enhances it: 1080p-esr, 1440p-esr and 4k-esr all upscale from 768P. Native tiers and -esr tiers are different products and are priced differently.",
+     "enum": [
+      "480P",
+      "768P",
+      "2K",
+      "1080p-esr",
+      "1440p-esr",
+      "4k-esr"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "duration": {
+     "default": 8,
+     "description": "The duration of the generated video in seconds.",
+     "enum": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+     ],
+     "type": "number",
+     "x-ui-component": "select"
+    },
+    "ratio": {
+     "default": "adaptive",
+     "description": "The aspect ratio of the generated video. Use 'adaptive' to let the model choose.",
+     "enum": [
+      "adaptive",
+      "21:9",
+      "16:9",
+      "4:3",
+      "1:1",
+      "3:4",
+      "9:16"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "prompt_expansion": {
+     "default": false,
+     "description": "Whether to expand the prompt for better results.",
+     "type": "boolean",
+     "x-ui-component": "switch"
+    }
+   },
+   "required": [
+    "model",
+    "prompt",
+    "resolution",
+    "duration",
+    "refers"
+   ],
+   "type": "object",
+   "x-order-properties": [
+    "model",
+    "prompt",
+    "refers",
+    "resolution",
+    "duration",
+    "ratio",
+    "prompt_expansion"
+   ]
+  },
+  "minimax/h3-fast/text-to-video": {
+   "properties": {
+    "model": {
+     "type": "string",
+     "description": "model name",
+     "default": "minimax/h3-fast/text-to-video"
+    },
+    "prompt": {
+     "description": "The text prompt describing the video to generate.",
+     "type": "string"
+    },
+    "resolution": {
+     "default": "480P",
+     "description": "The resolution of the generated video.",
+     "enum": [
+      "480P"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "duration": {
+     "default": 8,
+     "description": "The duration of the generated video in seconds.",
+     "enum": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+     ],
+     "type": "number",
+     "x-ui-component": "select"
+    },
+    "ratio": {
+     "default": "1:1",
+     "description": "The aspect ratio of the generated video.",
+     "enum": [
+      "21:9",
+      "16:9",
+      "4:3",
+      "1:1",
+      "3:4",
+      "9:16"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "prompt_expansion": {
+     "default": false,
+     "description": "Whether to expand the prompt for better results.",
+     "type": "boolean",
+     "x-ui-component": "switch"
+    }
+   },
+   "required": [
+    "model",
+    "prompt",
+    "resolution",
+    "duration"
+   ],
+   "type": "object",
+   "x-order-properties": [
+    "model",
+    "prompt",
+    "resolution",
+    "duration",
+    "ratio",
+    "prompt_expansion"
+   ]
+  },
+  "minimax/h3-fast/image-to-video": {
+   "properties": {
+    "model": {
+     "type": "string",
+     "description": "model name",
+     "default": "minimax/h3-fast/image-to-video"
+    },
+    "prompt": {
+     "description": "The text prompt describing the motion / action for the video.",
+     "type": "string"
+    },
+    "image": {
+     "description": "First frame of the video. Public URL or Base64. Formats: png, jpeg, jpg, webp.",
+     "type": "string",
+     "x-ui-component": "uploaders"
+    },
+    "end_image": {
+     "description": "Optional last frame of the video. Public URL or Base64. Formats: png, jpeg, jpg, webp.",
+     "type": "string",
+     "x-ui-component": "uploaders"
+    },
+    "resolution": {
+     "default": "480P",
+     "description": "The resolution of the generated video.",
+     "enum": [
+      "480P"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "duration": {
+     "default": 8,
+     "description": "The duration of the generated video in seconds.",
+     "enum": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+     ],
+     "type": "number",
+     "x-ui-component": "select"
+    },
+    "ratio": {
+     "default": "adaptive",
+     "description": "The aspect ratio of the generated video. Use 'adaptive' to let the model choose.",
+     "enum": [
+      "adaptive"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "prompt_expansion": {
+     "default": false,
+     "description": "Whether to expand the prompt for better results.",
+     "type": "boolean",
+     "x-ui-component": "switch"
+    }
+   },
+   "required": [
+    "model",
+    "prompt",
+    "resolution",
+    "duration"
+   ],
+   "type": "object",
+   "x-order-properties": [
+    "model",
+    "prompt",
+    "image",
+    "end_image",
+    "resolution",
+    "duration",
+    "ratio",
+    "prompt_expansion"
+   ]
+  },
+  "minimax/h3-fast/reference-to-video": {
+   "properties": {
+    "model": {
+     "type": "string",
+     "description": "model name",
+     "default": "minimax/h3-fast/reference-to-video"
+    },
+    "prompt": {
+     "description": "The text prompt describing the video to generate.",
+     "type": "string"
+    },
+    "refers": {
+     "description": "Reference materials that anchor the generation. Any mix of reference images, videos, and audio, each as a public URL. At least one image OR video is required (audio alone is not allowed). Image formats: png, jpeg, jpg, webp; video: mp4, mov; audio: mp3, wav. 'type' is optional — when omitted it is inferred from the URL extension. Up to 9 images, 3 videos and 3 audio clips, 12 assets in total.",
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string",
+        "description": "Public URL of the reference image / video / audio.",
+        "x-ui-component": "uploaders"
+       },
+       "type": {
+        "type": "string",
+        "description": "Media kind. Optional; inferred from the URL when omitted.",
+        "enum": [
+         "image",
+         "video",
+         "audio"
+        ]
+       }
+      },
+      "required": [
+       "url"
+      ]
+     },
+     "minItems": 1,
+     "maxItems": 12,
+     "x-ui-component": "uploaders"
+    },
+    "resolution": {
+     "default": "480P",
+     "description": "The resolution of the generated video.",
+     "enum": [
+      "480P"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "duration": {
+     "default": 8,
+     "description": "The duration of the generated video in seconds.",
+     "enum": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+     ],
+     "type": "number",
+     "x-ui-component": "select"
+    },
+    "ratio": {
+     "default": "16:9",
+     "description": "The aspect ratio of the generated video.",
+     "enum": [
+      "21:9",
+      "16:9",
+      "4:3",
+      "1:1",
+      "3:4",
+      "9:16"
+     ],
+     "type": "string",
+     "x-ui-component": "select"
+    },
+    "prompt_expansion": {
+     "default": false,
+     "description": "Whether to expand the prompt for better results.",
+     "type": "boolean",
+     "x-ui-component": "switch"
+    }
+   },
+   "required": [
+    "model",
+    "prompt",
+    "resolution",
+    "duration",
+    "refers"
+   ],
+   "type": "object",
+   "x-order-properties": [
+    "model",
+    "prompt",
+    "refers",
+    "resolution",
+    "duration",
+    "ratio",
+    "prompt_expansion"
    ]
   }
  }

@@ -515,6 +515,63 @@ try {
   const ddFinals = await S(`const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); return pr.messages.filter(m => m.draftOf === ${JSON.stringify(dd?.task || '')}).length;`);
   ok('3-24 본편 버튼 같은 순간 두 번 → draft-complete 1건 · 본편 카드 1장', dd?.st === 'succeeded' && twice === true && (await finCount()) === fin1 + 1 && ddFinals === 1, { dd: dd?.st, twice, finals: (await finCount()) - fin1, ddFinals });
 
+  // 3-25 MiniMax H3 · H3 Highspeed 를 Atlas 로(26.12.14~) — MiniMax 키 없이도 Atlas 길이면 보인다. Highspeed 자리는 Atlas 'H3 Fast'(480p 만 · 5~15초 ·
+  //      레퍼런스 비율 adaptive 없음). 소리 끄는 칸이 없어 늘 소리. 원천 길로 돌아가면 예전 한도(MiniMax 키 없으면 숨김).
+  const usedOf = (tag) => S(`const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); const m = pr.messages.find(x => (x.promptText || '').includes(${JSON.stringify(tag)})); return JSON.stringify(m ? m.usedSettings : null);`).then(JSON.parse);
+  const mmCaps = await S(`return JSON.stringify({ key: S.getState().minimaxOn, on: M.modelOnRoute('MiniMax-H3') && M.modelOnRoute('MiniMax-H3-Highspeed'),
+    allowed: M.isModelAllowed('MiniMax-H3', { billingProjectKey: '', billingProjects: [] }) && M.isModelAllowed('MiniMax-H3-Highspeed', { billingProjectKey: '', billingProjects: [] }),
+    hsRes: M.modelResolutions('MiniMax-H3-Highspeed'), h3Res: M.modelResolutions('MiniMax-H3'), hsDur: M.modelDurationRange('MiniMax-H3-Highspeed'), h3Dur: M.modelDurationRange('MiniMax-H3'),
+    audio: M.modelAudioAlways('MiniMax-H3') && M.modelAudioAlways('MiniMax-H3-Highspeed'),
+    hsRefAdaptive: M.modelRatiosFor('MiniMax-H3-Highspeed', 'multimodal_reference').includes('adaptive'), h3RefAdaptive: M.modelRatiosFor('MiniMax-H3', 'multimodal_reference').includes('adaptive') });`).then(JSON.parse);
+  ok('3-25 Atlas 길: MiniMax 키 없이도 H3 · Highspeed 가 보임 · Highspeed 480p 만 · 5~15초 · H3 768p · 2k · 4~15초 · 늘 소리 · Highspeed 레퍼런스 adaptive 없음',
+    mmCaps.key === false && mmCaps.on && mmCaps.allowed && JSON.stringify(mmCaps.hsRes) === '["480p"]' && JSON.stringify(mmCaps.h3Res) === '["768p","2k"]'
+    && JSON.stringify(mmCaps.hsDur) === '[5,15]' && JSON.stringify(mmCaps.h3Dur) === '[4,15]' && mmCaps.audio && !mmCaps.hsRefAdaptive && mmCaps.h3RefAdaptive, mmCaps);
+  // (가) H3 레퍼런스 — 이미지 · 영상 · 오디오 → refers[{url,type}] · 2K · adaptive · 6초 · 소리 끔으로 둬도 카드는 소리 켬(실제로 나간 대로)
+  await clear(); await setS({ model: 'MiniMax-H3', mode: 'multimodal_reference', resolution: '2k', ratio: 'adaptive', duration: 6, generate_audio: false });
+  const audioNote = await waitFor(() => main.ev(`document.querySelector('[data-audio-always]')?.textContent || ''`), (v) => /Atlas Cloud/.test(v), 10000);
+  ok('3-25 패널: 소리 칸 대신 "Atlas Cloud 로 보내면 소리가 늘" 안내', /Atlas Cloud 로 보내면 소리가 늘/.test(audioNote), audioNote);
+  await add('image_url', 'reference_image', cA, 'a.png'); await add('video_url', 'reference_video', cV, 'v.mp4'); await add('audio_url', 'reference_audio', cAu, 'a.wav');
+  w = await send('AT-MM1 [Image 1] 의 사람이 [Video 1] 처럼 걷고 [Audio 1] 이 깔린다');
+  const mm1 = (await waitFor(() => req('AT-MM1'), (r) => r.length >= 1, 30000))[0];
+  ok('3-25(가) H3 레퍼런스: minimax/h3/reference-to-video · 2K · adaptive · 6초 · refers 이미지 · 영상 · 오디오(type 적음 · http) · 소리 칸 없음 · 확장 끔',
+    mm1 && mm1.model === 'minimax/h3/reference-to-video' && mm1.resolution === '2K' && mm1.ratio === 'adaptive' && mm1.duration === 6
+    && JSON.stringify((mm1.refers || []).map((r) => r.type)) === '["image","video","audio"]' && mm1.refers.every((r) => /^http/.test(r.url))
+    && keysOf(mm1) === 'duration,model,prompt,prompt_expansion,ratio,refers,resolution' && mm1.prompt_expansion === false, { mm1: mm1 && keysOf(mm1), w });
+  ok('3-25(가) 프롬프트 태그 → reference image 1 · reference video 1 · reference audio 1(원천과 같은 글)', mm1 && /reference image 1/.test(mm1.prompt) && /reference video 1/.test(mm1.prompt) && /reference audio 1/.test(mm1.prompt) && !/\[Image/.test(mm1.prompt), mm1?.prompt);
+  const mm1c = (await settle('AT-MM1'))[0];
+  const mm1u = await usedOf('AT-MM1');
+  ok('3-25(가) 카드 성공 · atlas- · 카드 기록은 소리 켬 · 2k', mm1c && mm1c.st === 'succeeded' && mm1c.task.startsWith('atlas-') && mm1c.via === 'atlas' && /reference image 1/.test(mm1c.api) && mm1u?.generate_audio === true && mm1u?.resolution === '2k', { mm1c, mm1u });
+  // (나) Highspeed 첫+끝 — 원천 값(768p · 4초)이 남아 있어도 Atlas H3 Fast 한도(480p · 5초)로 맞춰 나가고 카드도 그 값
+  await clear(); await setS({ model: 'MiniMax-H3-Highspeed', mode: 'image_to_video_first_last', resolution: '768p', ratio: '9:16', duration: 4, generate_audio: true });
+  await add('image_url', 'last_frame', cB, 'b.png'); await add('image_url', 'first_frame', cA, 'a.png');
+  w = await send('AT-MM2 [Start Frame] 에서 [End Frame] 으로 문이 열린다');
+  const mm2 = (await waitFor(() => req('AT-MM2'), (r) => r.length >= 1, 30000))[0];
+  ok('3-25(나) Highspeed 첫+끝: minimax/h3-fast/image-to-video · 480P · 5초 · adaptive · image · end_image(http · 순서)',
+    mm2 && mm2.model === 'minimax/h3-fast/image-to-video' && mm2.resolution === '480P' && mm2.duration === 5 && mm2.ratio === 'adaptive'
+    && /^http/.test(mm2.image) && /^http/.test(mm2.end_image) && mm2.image !== mm2.end_image && /the first frame/.test(mm2.prompt) && /the last frame/.test(mm2.prompt), { mm2, w });
+  const mm2c = (await settle('AT-MM2'))[0];
+  const mm2u = await usedOf('AT-MM2');
+  ok('3-25(나) 카드 성공 · 기록은 실제로 나간 480p · 5초', mm2c?.st === 'succeeded' && mm2u?.resolution === '480p' && mm2u?.duration === 5, { st: mm2c?.st, mm2u });
+  // (다) Highspeed 레퍼런스에 adaptive 가 남아 있으면 → 기본 비율 16:9 로(H3 Fast 레퍼런스는 adaptive 를 안 받는다)
+  await clear(); await setS({ model: 'MiniMax-H3-Highspeed', mode: 'multimodal_reference', resolution: '480p', ratio: 'adaptive', duration: 7 });
+  await add('image_url', 'reference_image', cA, 'a.png');
+  await send('AT-MM3 [Image 1] 이 웃는다');
+  const mm3 = (await waitFor(() => req('AT-MM3'), (r) => r.length >= 1, 30000))[0];
+  ok('3-25(다) Highspeed 레퍼런스 adaptive → 16:9 로 · minimax/h3-fast/reference-to-video', mm3 && mm3.model === 'minimax/h3-fast/reference-to-video' && mm3.ratio === '16:9' && mm3.refers?.length === 1, mm3);
+  await settle('AT-MM3');
+  // (라) 오디오만 → 보내지 않음(이유 · 과금 없음)
+  await clear(); await setS({ model: 'MiniMax-H3', mode: 'multimodal_reference', resolution: '768p', ratio: '16:9', duration: 5 });
+  await add('audio_url', 'reference_audio', cAu, 'a.wav');
+  w = await send('AT-MM4 소리만');
+  const mm4 = await waitFor(() => cards('AT-MM4'), (c) => c.length >= 1 && c[0].st === 'failed', 10000);
+  ok('3-25(라) 오디오만 → Atlas 에 안 나감 · 이유(이미지나 영상) · 과금 없음', (await req('AT-MM4')).length === 0 && ((mm4?.[0]?.charged === 'none' && /이미지나 영상/.test(mm4[0].err)) || w.length > 0), { w, mm4 });
+  // (마) 원천 길로 돌아가면 예전 한도 · MiniMax 키가 없으니 숨김
+  await clickRoute('direct'); await routeIs('direct');
+  const mmDirect = await S(`return JSON.stringify({ allowed: M.isModelAllowed('MiniMax-H3', { billingProjectKey: '', billingProjects: [] }), hsRes: M.modelResolutions('MiniMax-H3-Highspeed'), hsDur: M.modelDurationRange('MiniMax-H3-Highspeed'), audio: M.modelAudioAlways('MiniMax-H3'), hsRefAdaptive: M.modelRatiosFor('MiniMax-H3-Highspeed', 'multimodal_reference').includes('adaptive') });`).then(JSON.parse);
+  ok('3-25(마) 원천 길: MiniMax 키 없음 → 숨김 · Highspeed 480p · 768p · 4~15초 · 소리 켬/끔 · 레퍼런스 adaptive 있음(예전 그대로)',
+    mmDirect.allowed === false && JSON.stringify(mmDirect.hsRes) === '["480p","768p"]' && JSON.stringify(mmDirect.hsDur) === '[4,15]' && mmDirect.audio === false && mmDirect.hsRefAdaptive === true, mmDirect);
+  await clickRoute('atlas'); await routeIs('atlas');
+
   // 3-11 Atlas 키를 지우면 보내지 않는다(이유 · '내 키')
   await post('/api/personal/keys', { clear: ['atlas'] });
   await waitFor(() => S(`await (await import('/src/lib/personal-keys.ts')).refreshPersonalKeyStatus(); return S.getState().atlasOn;`), (v) => v === false, 15000);

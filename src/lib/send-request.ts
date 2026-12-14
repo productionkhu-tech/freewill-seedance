@@ -24,7 +24,7 @@ import {
   taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
   sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute, modelRefTotalMax,
 } from '../store';
-import { modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec } from '../store';
+import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec } from '../store';
 import {
   validateImageFile, validateImageDimensions, validateVideoFile, validateAudioFile, getMediaDurationSec, totalDurationError,
   createThumbnail, createVideoThumbnail, reuploadFromCache, reuploadFromPath, getFilePath, cacheFile, dataUrlToFile,
@@ -695,8 +695,8 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   // back because the permission really did change; this one must not, because nothing
   // about the user's choice changed. usedSettings below still records what was SENT.
   const currentSettings = applyTaskConstraints(settings.model, settings.mode, { ...settings });
-  // 소리가 늘 들어가고 마지막 프레임이 없는 모델(MAGI-2) — 카드 기록(usedSettings · 태그 · 재사용)이 실제로 나간 것과 같게
-  { const mm = MODELS.find(m => m.id === currentSettings.model); if (mm?.audioAlways) currentSettings.generate_audio = true; if (mm?.noLastFrame) currentSettings.return_last_frame = false; }
+  // 소리가 늘 들어가고 마지막 프레임이 없는 모델(MAGI-2 · Atlas 길의 MiniMax) — 카드 기록(usedSettings · 태그 · 재사용)이 실제로 나간 것과 같게
+  { const mm = MODELS.find(m => m.id === currentSettings.model); if (modelAudioAlways(currentSettings.model)) currentSettings.generate_audio = true; if (mm?.noLastFrame) currentSettings.return_last_frame = false; }
   // Clamp resolution up-front so the payload, the stored usedSettings, the card tag,
   // and 재사용 all agree on the value actually sent. Two things are enforced here:
   //   · model capability (Fast/Mini/Flash have no 1080p/4k)

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore } from 'react';
 import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn } from '../store';
-import { fileBaseName } from '../store';
+import { fileBaseName, modelAudioAlways, modelNoAdaptive } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { Settings, Image as ImageIcon, Video, Music, Trash2, Plus, Upload, ChevronDown, GripVertical, RefreshCw, Layers, FolderOpen, PanelLeft, PanelRight, ShieldCheck, ShieldAlert, ShieldOff } from 'lucide-react';
 import { PERSONAL } from '../lib/edition';
@@ -554,7 +554,7 @@ export function SettingsPanel() {
     : '비율을 첨부 영상에서 그대로 따옵니다. 해상도 설정은 픽셀 수만 정합니다.';
   // 그 모드에서 adaptive 를 안 받는 모델(MiniMax 글→영상, 26.12.12~) — 저장된 adaptive 는 그대로 두고(모드를 바꾸면 돌아온다), 보이는 값은 실제로 나갈
   // 기본 비율(store applyModeConstraints 와 같은 규칙). 안 적은 모델은 저장값 그대로.
-  const shownRatio = settings.ratio === 'adaptive' && modelMeta?.noAdaptive?.includes(settings.mode) ? (modelMeta.defaults?.ratio ?? '16:9') : settings.ratio;
+  const shownRatio = settings.ratio === 'adaptive' && modelNoAdaptive(settings.model, settings.mode) ? (modelMeta?.defaults?.ratio ?? '16:9') : settings.ratio;
   const durationLockedToSource = durationLockedFor(settings.model, settings.mode);
   // ★ These are DISPLAY flags. They must never write to the project.
   // A constraint is a function of (model, mode) — it is not a property of the project, so
@@ -1098,7 +1098,7 @@ export function SettingsPanel() {
                   const nm = MODELS.find(m => m.id === val);
                   if (nm?.modes && !nm.modes.includes(settings.mode)) { patch.mode = 'text_to_video'; patch.return_last_frame = false; }
                   // 소리가 늘 들어가고 마지막 프레임이 없는 모델 — 남은 '소리 끔 · 마지막 프레임' 이 카드 태그에 거짓으로 찍히지 않게
-                  if (nm?.audioAlways && !settings.generate_audio) patch.generate_audio = true;
+                  if (modelAudioAlways(val) && !settings.generate_audio) patch.generate_audio = true;
                   if (nm?.noLastFrame && settings.return_last_frame) patch.return_last_frame = false;
                   if (nm?.ratios && !nm.ratios.includes(settings.ratio)) patch.ratio = nm.defaults?.ratio ?? nm.ratios[0];
                   if (nm?.noAutoDuration && settings.duration === -1) patch.duration = nm.defaults?.duration ?? 5;
@@ -1288,8 +1288,10 @@ export function SettingsPanel() {
             </div>
           ) : (
           <div className="space-y-3 pt-2">
-            {modelMeta?.audioAlways ? (
-              <p className="text-[12px] text-gray-500 leading-snug" data-audio-always>소리는 늘 함께 만들어져요 · {(modelMeta.res || ['1080p']).join(' · ')} 고정</p>
+            {modelAudioAlways(settings.model) ? (
+              <p className="text-[12px] text-gray-500 leading-snug" data-audio-always>{modelMeta?.audioAlways
+                ? <>소리는 늘 함께 만들어져요 · {(modelMeta.res || ['1080p']).join(' · ')} 고정</>
+                : <>Atlas Cloud 로 보내면 소리가 늘 함께 만들어져요(끄는 칸이 없어요)</>}</p>
             ) : (
             <div>
               {/* HappyWan 은 마지막 프레임을 받아도 소리를 끄지 않는다(문서 — 두 칸이 따로다). 시댄스만 묶는다. */}

@@ -1,6 +1,7 @@
 // 개인판 MiniMax(26.12.12~) — 진짜 앱(개인판, 개발 실행) + 가짜 MiniMax(문서 규칙을 어기면 400 · fakes/minimax-rules.mjs). 과금 없음.
 //   '내 키' 의 MiniMax 키(틀림 · 맞음) · 키 없으면 두 줄이 숨음 · 원천 길로 보내기 → 끝 → 받기(죽은 주소도 새로 받아서) · 같은 순간 Enter 두 번 = 1건 ·
-//   Atlas 길이면 숨고 서버가 만들기를 409 route_mismatch 로 막음(조회는 됨) · 쉬는 키 · 키를 지우면 숨음.
+//   Atlas 길이면 MiniMax 직통으로는 안 나감 — 서버가 만들기를 409 route_mismatch 로 막음(조회는 됨) · 쉬는 키 · 키를 지우면 숨음.
+//   (26.12.1402~ Atlas 길에서도 두 줄이 보이고 Atlas 키로 나간다 — 그쪽은 tests/harness/atlas/e2e.mjs 3-25. 여기는 Atlas 키가 없어 이유만 말하고 멈춘다.)
 // 실행: node tests/harness/minimax/e2e-personal.mjs   (HARNESS_SLOT 기본 10 — 포트 4200~4203 · CDP 9630). verify.mjs 의 units(mm-personal)가 부른다.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -104,19 +105,19 @@ try {
   await sleep(2500);
   ok('4 같은 순간 Enter 두 번 → 만들기 1건 · 카드 1장', (await reqs('MMP-DBL')).length === 1 && (await cards('MMP-DBL')).length === 1, { reqs: (await reqs('MMP-DBL')).length, cards: (await cards('MMP-DBL')).length });
 
-  // ── 5. Atlas 길 → 숨음 · 서버가 만들기를 막음(409 · 청구 없음) · 조회는 됨 · 쉬는 키 ──
+  // ── 5. Atlas 길 → MiniMax 직통으로는 안 나감 · 서버가 만들기를 막음(409 · 청구 없음) · 조회는 됨 · 쉬는 키 ──
   const r5 = await post('/api/personal/keys', { route: 'atlas' });
   ok('5 길을 Atlas 로', r5.j?.results?.route?.saved === true);
   await S(`await (await import('/src/lib/personal-keys.ts')).refreshPersonalKeyStatus(); return 1;`);
   await waitFor(() => S(`return S.getState().personalRoute;`), (v) => v === 'atlas', 15000);
-  ok('5 Atlas 길: MiniMax 는 Atlas 지도에 없음 → 두 줄 숨음(modelOnRoute false)', (await S(`return M.modelOnRoute('MiniMax-H3');`)) === false && (await allowed()) === false);
+  ok('5 Atlas 길(26.12.1402~): MiniMax 도 Atlas 로 — 두 줄 보임(MiniMax 키가 아니라 Atlas 키로 감)', (await S(`return M.modelOnRoute('MiniMax-H3') && M.modelOnRoute('MiniMax-H3-Highspeed');`)) === true && (await allowed()) === true);
   const n5 = (await mm()).seen.length;
   const g5 = await post('/api/minimax/tasks', { model: 'MiniMax-H3', content: [{ type: 'text', text: 'MMP-GUARD' }], resolution: '768P', duration: 5, ratio: '16:9' });
   ok('5 Atlas 길에서 /api/minimax/tasks 만들기 → 409 route_mismatch · 청구 없음 · MiniMax 에 안 나감', g5.st === 409 && g5.j?.error?.code === 'route_mismatch' && g5.j?.charged === 'none' && (await mm()).seen.length === n5, g5);
   const q5 = await j(`/api/minimax/tasks/${c3?.task}`);
   ok('5 Atlas 길에서도 이미 낸 MiniMax 카드 조회는 됨', q5.st === 200 && q5.j?.status === 'succeeded', { st: q5.st, status: q5.j?.status });
   const w5 = await send('MMP-ATLAS Atlas 길에서 보내기');
-  ok('5 화면 보내기도 이유를 말하고 멈춤(Atlas 로 보낼 수 없어요)', w5.some((m) => /Atlas Cloud 로 보낼 수 없어요/.test(m)) && (await reqs('MMP-ATLAS')).length === 0, w5);
+  ok('5 화면 보내기: MiniMax 직통으로 안 나감 · Atlas 키가 없어 이유를 말하고 멈춤', w5.some((m) => /Atlas Cloud 키가 없어요/.test(m)) && (await reqs('MMP-ATLAS')).length === 0, w5);
   await main.ev(`(async () => { (await import('/src/lib/personal-keys.ts')).openPersonalKeys(); return 1; })()`);
   const rest = await waitFor(() => main.ev(`document.querySelector('[data-personal-keys-dialog] [data-resting-keys]')?.textContent || ''`), (v) => /MiniMax/.test(v), 10000);
   const atlasInputs = await main.ev(`JSON.stringify([...document.querySelectorAll('[data-personal-keys-dialog] [data-key-input]')].map(e => e.getAttribute('data-key-input')))`).then(JSON.parse);

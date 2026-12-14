@@ -1,6 +1,6 @@
 # Freewill Seedance 2.0 — 인수인계
 
-> 최종 정리: **2026-12-14** / 버전 **26.12.1401** (회사판 · 개인판 — **MiniMax H3 · H3 Highspeed** 네 번째 제공처: 회사판은 게이트웨이가 팀 키를 준 팀만 · 개인판은 내 키 · 원천 길만, H3 768p · 2k(480p 는 RunningHub 라 뺌) · Highspeed 480p · 768p · 4~15초 · 글→영상 · 첫 프레임 · 첫+끝 · 레퍼런스(사진 9 · 영상 3 · 오디오 3 · 합 12) · 시트 usage_mm(GAS v72, provider minimax) · NCP minimax/ · 에이전트(MCP) 작업함으로도 보냄, §5-11. 12/14 실측 한 편(H3 768P 4초 $0.32). 직전 판 26.12.1301 — 회사판 · 개인판 — 화면을 못 푸는 원본(HappyWan mov = ProRes 4444)이면 검은 화면 대신 안내 · 재생용 사본이 생기면 바꿈 · 200MB 넘는 원본은 메모리에 안 받음 · HappyWan mov 안내 · 에이전트 HappyWan 은 mp4 · 모델 드롭다운 회사별 묶음 · SOTA · HappyWan 오류 문구 전체, §5-9-1. MiniMax(§5-11 은 atlas 브랜치)는 이 판에 없다. 회사판에는 26.12.901 의 개인판 전용 코드도 같이 들어가지만 회사판에서는 꺼져 있다. 26.12.901 — 개인판만 — Atlas Cloud 길(원천 API | Atlas Cloud 토글 · 키 · 길 저장) · MAGI-2(Atlas 전용) · 고른 키만 쓰기(만들기는 고른 길로만 — 서버가 409 로 막음 · 키 창은 그 길 칸만) · 개인판 두 번 누름 막기(보내기 · 본편), §5-10. 회사판은 26.12.801 그대로(이번 변경으로 회사판 동작은 바뀌지 않음). 26.12.801 — 회사판 · 개인판 — HappyWan(알리바바) 세 번째 제공처 · 회사판 팀 키는 게이트웨이 · 개인판은 내 키 · 시트 usage_sec, §5-9 · 30일 지난 카드 이미지 받기 고침, §4-5. 26.11.2702 — 회사판 — MCP 실패 카드에 기계가 읽을 칸(charged: none · unknown · canceled: waiting · task, features card_flags), §5-8. 26.11.2701 — 회사판 — MCP 에 기다리는 이유(waiting: certifying · queue_full) · card.cancel 이 기다리는 카드도 · 설명서 얼굴 문장(영상도 자동 인증) · 대기열 · 끊김 문구, §5-8. 26.11.2601 — 회사판 — 실사 얼굴로 막히면 사진 · 영상을 BytePlus 에셋으로 자동 인증해 같은 카드로 다시(게이트웨이가 등록, BytePlus Advanced 11/26 확인), 레퍼런스 칸 인증 배지 · 화소가 같은 사진은 인증을 이어받음, §5-8. 회사판 · 개인판 — BytePlus 대기열이 꽉 차면(429) 줄에 서서 저절로 다시 · 연결 전에 끊긴 것만 다시, 2.5 레퍼런스 영상 4096x2160, 오류 카드가 상자 밖으로 나가던 것, §5-1 · §5-2. 시험 하네스 tests/harness. 26.11.1802 — 에이전트 입구 검사: 글자 칸이 글자가 아니면 · 너무 길면 · PowerShell 객체면 거절 + 이유, /api/agent 몸통 1MB, §7-55. 작업 기록을 카드마다 한 칸에 저장(바뀐 카드만 — MCP 로 몰아 보낼 때 랙 고침, 옛 한 덩어리는 처음 켤 때 옮김), §4-1 · §7-56. 26.11.1801 — 2.0 4K 누구나 · 2.5 4K 는 시트 F열 '2.5 4K 허용'(기본 꺼짐) · 초안 → 1080p / 4K 본편(한 초안에 해상도마다 하나), §5-2 · §5-6. 26.11.1702 — 미니 창: 같은 프롬프트 · 같은 설정 병렬은 '×N' 한 줄 · 트레이의 '본창을 숨겼을 때 새 작업이 생기면…' 줄 뺌(동작은 그대로, 미니 창 우클릭에서 끔), §6 미니 창. 26.11.1701 — 미니 창은 본창 대신 뜬다(켜면 본창은 트레이로 · 본창이 보이면 미니 창은 물러남) · '미니 창으로' 단추는 오른쪽 위 Settings 머리줄, §6 미니 창. 26.11.1602 — 미니 창: 본창을 숨기면 화면 구석에 지금 작업만 · 나노바나나 미니 창과 겹치지 않게 쌓기 · 핀(구석 고정 / 자유) · 크기 셋, §6 미니 창. 26.11.1601 — Seedance 2.5 Flash 추가 · 누구나 · 목록에서 2.5 바로 아래, 실측 §5-7. 26.11.1201 — Element 창 드롭 안내가 스크롤과 함께 밀리던 것 고침 §7-53. 26.11.1002 — Gemini Omni 는 1.2 Flash 하나(1.1 · 미리보기 retired, 1002), 실측 한도 §5-4 · 옛 모델 규칙 §7-52. 26.11.601 — 에이전트 요청은 앱 설정을 읽지 않음 · 카드의 과금 코드 · 4K 를 낮추지 않고 거절 · Omni 4K · 끊긴 카드 정리, §6 · 규칙 §7-51. 26.11.502 — 레퍼런스 · 어셋 이미지의 원본 폴더 열기 · 없으면 디스크에서 내용으로 찾기, §6 · 경로 규칙 §7-50. 26.11.401 태스크 찾기 Ctrl+F · 태그 먹통 고침 §7-49)
+> 최종 정리: **2026-12-14** / 버전 **26.12.1402** (개인판만 — **Atlas Cloud 길에도 MiniMax H3 · H3 Highspeed**(Atlas 의 `minimax/h3` · `minimax/h3-fast`): MiniMax 키 없이 Atlas 키로 · H3 768p · 2k · 4~15초 · Highspeed 자리는 H3 Fast 480p 만 · 5~15초 · 소리 늘 켬 · 진짜 Atlas 로는 아직 한 편도 안 만듦, §5-10. 회사판은 26.12.1401 그대로. 직전 판 26.12.1401 — 회사판 · 개인판 — **MiniMax H3 · H3 Highspeed** 네 번째 제공처: 회사판은 게이트웨이가 팀 키를 준 팀만 · 개인판은 내 키 · 원천 길만(1402 부터 Atlas 길도), H3 768p · 2k(480p 는 RunningHub 라 뺌) · Highspeed 480p · 768p · 4~15초 · 글→영상 · 첫 프레임 · 첫+끝 · 레퍼런스(사진 9 · 영상 3 · 오디오 3 · 합 12) · 시트 usage_mm(GAS v72, provider minimax) · NCP minimax/ · 에이전트(MCP) 작업함으로도 보냄, §5-11. 12/14 실측 한 편(H3 768P 4초 $0.32). 직전 판 26.12.1301 — 회사판 · 개인판 — 화면을 못 푸는 원본(HappyWan mov = ProRes 4444)이면 검은 화면 대신 안내 · 재생용 사본이 생기면 바꿈 · 200MB 넘는 원본은 메모리에 안 받음 · HappyWan mov 안내 · 에이전트 HappyWan 은 mp4 · 모델 드롭다운 회사별 묶음 · SOTA · HappyWan 오류 문구 전체, §5-9-1. MiniMax(§5-11 은 atlas 브랜치)는 이 판에 없다. 회사판에는 26.12.901 의 개인판 전용 코드도 같이 들어가지만 회사판에서는 꺼져 있다. 26.12.901 — 개인판만 — Atlas Cloud 길(원천 API | Atlas Cloud 토글 · 키 · 길 저장) · MAGI-2(Atlas 전용) · 고른 키만 쓰기(만들기는 고른 길로만 — 서버가 409 로 막음 · 키 창은 그 길 칸만) · 개인판 두 번 누름 막기(보내기 · 본편), §5-10. 회사판은 26.12.801 그대로(이번 변경으로 회사판 동작은 바뀌지 않음). 26.12.801 — 회사판 · 개인판 — HappyWan(알리바바) 세 번째 제공처 · 회사판 팀 키는 게이트웨이 · 개인판은 내 키 · 시트 usage_sec, §5-9 · 30일 지난 카드 이미지 받기 고침, §4-5. 26.11.2702 — 회사판 — MCP 실패 카드에 기계가 읽을 칸(charged: none · unknown · canceled: waiting · task, features card_flags), §5-8. 26.11.2701 — 회사판 — MCP 에 기다리는 이유(waiting: certifying · queue_full) · card.cancel 이 기다리는 카드도 · 설명서 얼굴 문장(영상도 자동 인증) · 대기열 · 끊김 문구, §5-8. 26.11.2601 — 회사판 — 실사 얼굴로 막히면 사진 · 영상을 BytePlus 에셋으로 자동 인증해 같은 카드로 다시(게이트웨이가 등록, BytePlus Advanced 11/26 확인), 레퍼런스 칸 인증 배지 · 화소가 같은 사진은 인증을 이어받음, §5-8. 회사판 · 개인판 — BytePlus 대기열이 꽉 차면(429) 줄에 서서 저절로 다시 · 연결 전에 끊긴 것만 다시, 2.5 레퍼런스 영상 4096x2160, 오류 카드가 상자 밖으로 나가던 것, §5-1 · §5-2. 시험 하네스 tests/harness. 26.11.1802 — 에이전트 입구 검사: 글자 칸이 글자가 아니면 · 너무 길면 · PowerShell 객체면 거절 + 이유, /api/agent 몸통 1MB, §7-55. 작업 기록을 카드마다 한 칸에 저장(바뀐 카드만 — MCP 로 몰아 보낼 때 랙 고침, 옛 한 덩어리는 처음 켤 때 옮김), §4-1 · §7-56. 26.11.1801 — 2.0 4K 누구나 · 2.5 4K 는 시트 F열 '2.5 4K 허용'(기본 꺼짐) · 초안 → 1080p / 4K 본편(한 초안에 해상도마다 하나), §5-2 · §5-6. 26.11.1702 — 미니 창: 같은 프롬프트 · 같은 설정 병렬은 '×N' 한 줄 · 트레이의 '본창을 숨겼을 때 새 작업이 생기면…' 줄 뺌(동작은 그대로, 미니 창 우클릭에서 끔), §6 미니 창. 26.11.1701 — 미니 창은 본창 대신 뜬다(켜면 본창은 트레이로 · 본창이 보이면 미니 창은 물러남) · '미니 창으로' 단추는 오른쪽 위 Settings 머리줄, §6 미니 창. 26.11.1602 — 미니 창: 본창을 숨기면 화면 구석에 지금 작업만 · 나노바나나 미니 창과 겹치지 않게 쌓기 · 핀(구석 고정 / 자유) · 크기 셋, §6 미니 창. 26.11.1601 — Seedance 2.5 Flash 추가 · 누구나 · 목록에서 2.5 바로 아래, 실측 §5-7. 26.11.1201 — Element 창 드롭 안내가 스크롤과 함께 밀리던 것 고침 §7-53. 26.11.1002 — Gemini Omni 는 1.2 Flash 하나(1.1 · 미리보기 retired, 1002), 실측 한도 §5-4 · 옛 모델 규칙 §7-52. 26.11.601 — 에이전트 요청은 앱 설정을 읽지 않음 · 카드의 과금 코드 · 4K 를 낮추지 않고 거절 · Omni 4K · 끊긴 카드 정리, §6 · 규칙 §7-51. 26.11.502 — 레퍼런스 · 어셋 이미지의 원본 폴더 열기 · 없으면 디스크에서 내용으로 찾기, §6 · 경로 규칙 §7-50. 26.11.401 태스크 찾기 Ctrl+F · 태그 먹통 고침 §7-49)
 > 이 문서 하나로 인수받을 수 있게 쓴다. 시간순 기록이 아니라 **주제별**이다.
 > 여기 적힌 숫자는 전부 실측이다. 확인 못 한 것은 "미확인"이라고 명시한다.
 >
@@ -1021,7 +1021,7 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   회사판에서 개인판 MAGI-2 영상을 끌어다 놓으면 '모르는 모델' 로 둔다(`knownModel` — 그 판에서 고를 수 없는 모델).
 - **카드는 자기 길을 안다**: Atlas 로 보낸 카드의 작업 번호는 `atlas-<예측 id>` — 조회 · 취소가 이 접두어로 Atlas 에 간다(store `taskApiBase(model, taskId)`).
   토글을 원천으로 바꿔도 그 카드는 Atlas 에서 끝난다. 만들기 단계에서 실패한 카드(번호 없음)는 `via:'atlas'` 로 안다(오류 글을 Atlas 문구로).
-- **길마다 모델**: Atlas 길 = 시댄스 2.5 · 2.5 Flash · 2.0 · 2.0 Fast · 2.0 Mini · HappyWan · Prime · **MAGI-2**(옴니 ✗ — 앱의 옴니 길은 따로라 안 붙임).
+- **길마다 모델**: Atlas 길 = 시댄스 2.5 · 2.5 Flash · 2.0 · 2.0 Fast · 2.0 Mini · HappyWan · Prime · **MAGI-2** · **MiniMax H3 · H3 Highspeed**(26.12.1402~, 아래)(옴니 ✗ — 앱의 옴니 길은 따로라 안 붙임).
   원천 길 = 예전 그대로(MAGI-2 ✗). 한 곳에서 가른다 — store `modelOnRoute` → `isModelAllowed`(패널 목록 · 보내기 · 보내기 직전 확인이 따라온다).
   Atlas 길에서는 HappyWan 원천 키를 보지 않는다(Atlas 키 하나).
 - **요청**: 화면이 BytePlus 모양 `content` 에서 Atlas 모양으로 바꾼다 — `src/lib/atlas.ts` `atlasPayload`(같은 목록이라 [Image N] 번호와 배열 순서가 안 어긋남).
@@ -1035,6 +1035,18 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   편집 · 연장 없음 · 1080p 고정(25fps H.264 mp4) · 5~30초(자동 없음 — 소개 글의 '4초' 는 스키마 min 5 와 달라 5) · 비율 6가지(adaptive 없음, 첫 프레임은 그 사진 비율 —
   `aspect_ratio` 를 보내지 않음) · 소리 늘 포함(`generate_audio` 칸 없음) · 마지막 프레임 반환 · 출력 형식 없음 · 프롬프트 필수(15,000자). $0.08/초.
   새 모델 칸 `modes` · `ratios` · `audioAlways` · `noLastFrame` · `noAutoDuration` · `atlasOnly` 는 MAGI-2 만 적는다(안 적은 모델은 예전 그대로).
+- **MiniMax 를 Atlas 로(26.12.1402~ — 사용자 12/14 "스키마 뽑아서 넣어줘 실측은 나중에")**: 앱 `MiniMax-H3` → Atlas `minimax/h3/<작업>`, `MiniMax-H3-Highspeed` → `minimax/h3-fast/<작업>`
+  (Atlas 에 `h3-highspeed` 는 없다 — 그 주소는 빈 페이지). 작업 = text-to-video · image-to-video(첫 · 첫+끝 — `image` · `end_image`, 비율 adaptive 고정) · reference-to-video(`refers:[{url,type}]` —
+  type 은 늘 적는다, 안 적으면 Atlas 가 확장자로 짐작). 편집 · 연장 없음. 키는 Atlas 키 하나(MiniMax 키가 없어도 Atlas 길이면 보인다 — `isModelAllowed` 가 Atlas 길에서 제공처 키를 안 봄).
+  **한도가 원천과 다르다** — `src/lib/atlas.ts ATLAS_MM` 한 곳. store 의 MiniMax 줄 `atlasCaps`(res · dur · audioAlways · noAdaptive)가 거기서 읽고, Atlas 길일 때만
+  `modelResolutions` · `modelDurationRange` · `modelAudioAlways` · `modelNoAdaptive` 가 그 값을 낸다(길 판정 `onAtlasRoute` — 스토어를 만드는 중에 불려도 죽지 않게 try).
+  H3 = 768p · 2k · 4~15초(Atlas 에 480P 가 있지만 원천처럼 안 낸다) · H3 Fast = **480p 만 · 5~15초 · 레퍼런스 비율 adaptive 없음**(H3 레퍼런스는 있음) · 둘 다 글→영상 adaptive 없음.
+  소리 칸이 없다 → Atlas 길이면 늘 소리(패널은 소리 칸 대신 "Atlas Cloud 로 보내면 소리가 늘 함께" — `data-audio-always`, 카드 기록도 소리 켬). `prompt_expansion:false` 를 늘 보낸다(켜면 +$0.117/편).
+  프롬프트 태그는 원천과 같은 `reference image 1` · `the first frame`(`mmPromptText`) · 바꾼 뒤 7000자(모든 모드 — 공식 OpenAPI "maximum of 7000 characters per text").
+  레퍼런스 사진 9 · 영상 3 · 오디오 3 · 합 12 · 사진이나 영상 하나 이상(오디오만이면 보내기 전에 카드를 이유로 닫음 · 과금 없음). 원천에서 고른 값이 Atlas 한도 밖이면(Highspeed 768p · 4초)
+  보낼 때 480p · 5초로 맞추고(`clampResolution` · `applyModeConstraints` 의 noAutoDuration 길이 맞춤) 카드도 그 값. 원천 길로 돌아가면 예전 한도 그대로.
+  단가(Atlas 모델 페이지, 12/14): H3 768P $0.08/초(원천과 같음) · H3 Fast 480P $0.0437/초(원천 Highspeed 480p $0.04) · **2K 는 페이지에 안 보여 미확인** — 앱 견적은 원천 단가 그대로.
+  안 붙인 것: H3 Max($0.38/초) · H3-Developer(자체 호스팅 — 1440p-sr · 4k-sr) · i2v · r2v 의 `-esr` 해상도(1080p · 1440p · 4k 업스케일). **진짜 Atlas 로 한 편도 안 만듦**(사용자 "실측은 나중에").
 - **서버**(`server.ts` Atlas 절): 키는 `SEEDANCE_ATLAS_KEY`(내 키 파일에서만 — 켤 때 지움 목록에도), 주소는 `https://api.atlascloud.ai` 하나(시험만
   `SEEDANCE_ATLAS_BASE=http://127.0.0.1:포트`). 만들기 `POST /api/v1/model/generateVideo`(fetchUnlessSent — 보내던 중 끊기면 다시 안 보냄) → 응답이
   `{code:200,data:{id}}`(문서) 든 맨 위 예측(모델 페이지)이든 읽는다(`atlasPrediction`). 조회 `GET /api/v1/model/prediction/{id}` → `atlasNormalize`:
@@ -1054,7 +1066,7 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **링크 · 초안 기간**: Atlas 결과 파일은 기본 14일(/docs/en/data-retention) → 카드 원본 링크를 13일까지 쓴다(`originMaybeAlive`, 원천은 20시간).
   2.5 초안 → 본편은 Atlas `bytedance/seedance-2.5/draft-complete`(draft_id · 1080p/4k) — 초안 7일(`draftDaysOf`). 서버가 초안 결과에 `draft_id` 가 따로
   있으면 그것으로 바꿔 보낸다(문서: "the draft's prediction id, returned as draft_id").
-- **시험**: `tests/harness/atlas/` — `schemas.json`(모델 페이지 29개의 원본 Input 스키마, 12/9 받음) · `payload-check.ts`(앱이 만들 수 있는 요청 9,384가지를
+- **시험**: `tests/harness/atlas/` — `schemas.json`(모델 페이지의 원본 Input 스키마 — 12/9 29개 + 12/14 MiniMax 6개 = 35개, 페이지 RSC 의 `components.schemas` 에서 뽑음) · `payload-check.ts`(앱이 만들 수 있는 요청 9,960가지를
   원본 스키마에 대 봄 · 응답 바꾸기 · 태그) · `e2e.mjs`(개인판 앱 + 가짜 Atlas(`fakes/byteplus.mjs` — 스키마를 어기면 400) — 키 · 토글 클릭 · 모드별 요청 ·
   초안 → 본편 버튼 · 응답 두 모양 · 1039 · 402 · 취소 없음 · 길을 바꿔도 끝남 · 썸네일). verify.mjs 가 늘 돌린다(`atlas` · `atlas-e2e`). 개인판 시험 실행기 `fakes/app-personal.cjs`.
   12/9 오후 더한 것(3-13~3-17): @이름 어셋(라이브러리 사진도 R2 주소 · MAGI-2 는 `@Image2 @Image3` 띄어 씀) · 'URL / Asset ID로 추가' 칸이 Atlas 길에서 숨고
@@ -1064,6 +1076,9 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   3-18~3-22(고른 키만): 키 창 칸 · 쉬는 키 · 서버 409 route_mismatch(네 곳 · 조회는 됨) · 키 확인 중 토글(가짜 확인 2초 지연 `atlasVerifyDelayMs`) ·
   초안 본편 길 · 막 스위칭(바뀐 뒤 6번 = 매번 1건 · 누르자마자 6번 = 1건 이하 · 끝나면 서버 · 화면 · 파일의 길이 같음).
   3-23 · 3-24(두 번 누름): 같은 순간 Enter 두 번 → 1건 · 본편 버튼 같은 순간 두 번 → draft-complete 1건.
+  3-25(MiniMax, 12/14): MiniMax 키 없이 Atlas 길에 보임 · 한도(Highspeed 480p · 5~15초 · 레퍼런스 adaptive 없음) · 패널 소리 안내 · H3 레퍼런스 사진 · 영상 · 오디오 → `refers` 셋 · 2K ·
+  Highspeed 첫+끝 768p · 4초 저장값 → 480P · 5초 · `end_image` · 레퍼런스 adaptive → 16:9 · 오디오만 막음 · 원천 길로 돌아가면 예전 한도. 가짜 Atlas 는 `refers` 항목(url · type 목록)과
+  MiniMax 규칙(사진이나 영상 하나 이상 · 9/3/3)도 본다.
 - **진짜 Atlas 로 확인한 것(12/9, 사용자가 준 잔액 $0 키 — 현금 · 보너스 · 크레딧 · 외상 한도 모두 0, `GET /public/v1/balance`)**: 키 확인(`/public/v1/tasks`) 200 ·
   틀린 키 401 `{"error":{"type":"authentication_error","code":"invalid_api_key"}}` · 만들기 402 `{"code":402,"msg":"insufficient balance"}` → 카드 '잔액이 부족해요 · 과금 없음' ·
   없는 예측 조회 404 `{"code":404,"msg":"not found"}` · 만들어진 작업 0건. ★ **잔액 확인이 스키마 검사보다 먼저다** — 잔액 0 이면 틀린 요청(3초 · 모르는 칸 · 없는 모델)도 다 402.
@@ -1071,7 +1086,7 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **미확인(아직 한 편도 안 만듦)**: 성공 응답 모양(감쌈/맨 위) · 결과 주소 호스트 · `draft_id` 가 예측 id 와 같은지 · 시댄스 `[Image N]` · HappyWan `Image 1` 이 Atlas 를
   거쳐도 같게 먹는지 · 레퍼런스 R2 서명 주소를 Atlas 가 가져가는지 · 생성 실패 코드 문구. 충전되면 첫 실측은 MAGI-2 글→영상 5초($0.40) → 시댄스 레퍼런스 한 편.
 
-### 5-11. MiniMax H3 (네 번째 제공처 · 회사판 · 개인판, 26.12.12~ — 아직 배포 안 함 · 진짜 키로 한 편도 안 만듦)
+### 5-11. MiniMax H3 (네 번째 제공처 · 회사판 · 개인판, 26.12.12~ — 26.12.1401 로 12/14 공개 · 진짜 한 편 12/14(H3 768P 4초 $0.32) · 개인판 Atlas 길은 26.12.1402 §5-10)
 
 - **12/12 실측 · 키** — 팀 키 15개(AFX_1 · AFX_2 · AFX_3 · AIP · Special · TA · T1~T9)를 게이트웨이 비밀값 `PC_SEEDANCE_MINIMAX_KEY__<팀>` 으로 넣음(`worker/setup-minimax-keys.mjs --teams`,
   키 파일은 관리자 기록 `G:\내 드라이브\앱개발\시댄스\minimax\` — 값은 저장소 · 화면에 두지 않는다). **AFX · T10 은 키 없음**(MiniMax 가 안 보임). 키 파일 1번 줄의 팀 없는 40글자 값은 무엇인지 몰라 건너뜀.
@@ -1137,7 +1152,7 @@ HappyWan(§5-9)과 같은 짜임이다 — 화면은 시댄스 보내기 길을 
 
   시험: `minimax/payload-check.ts` ⑤ — 시험이 코드마다 갈래 · 뜻 · 과금 문구를 **따로 적은 표**로 두 길(새 오류 모양 · 옛 base_resp · 조회 task.error)을 대 본다(구현 표에서 코드가 빠지면 '모르는 코드' 글이 나와 걸린다 — 2062 를 빼 보고 확인).
   BytePlus 얼굴 안내 · 자동 인증은 MiniMax 카드에 안 뜬다. 조회 중 오류(429 · 5xx · 끊김 · 키)는 카드를 실패로 닫지 않고 다음 주기에 다시 묻는다(다른 회사와 같다).
-- **개인판**: 설정 › 내 키 에 MiniMax 칸(원천 길에서만 — Atlas 길에서는 '쉬는 키' 한 줄). 저장할 때 없는 작업을 조회해 확인(401 · 1004 · 2049 면 거절 — **진짜 MiniMax 의 '없는 작업' 답 모양은 미확인**).
+- **개인판**: 설정 › 내 키 에 MiniMax 칸(원천 길에서만 — Atlas 길에서는 '쉬는 키' 한 줄 · Atlas 길의 MiniMax 는 Atlas 키로 나간다, §5-10). 저장할 때 없는 작업을 조회해 확인(401 · 1004 · 2049 면 거절 — **진짜 MiniMax 의 '없는 작업' 답 모양은 미확인**).
   Atlas 지도(`atlas.ts FAMILY`)에 없으므로 Atlas 길이면 두 줄이 숨는다(`modelOnRoute`). BytePlus · HappyWan · MiniMax 키 중 하나만 있어도 원천 길로 생성할 수 있다.
 - **시험**(도장은 아래 결과 줄): `tests/harness/cases/minimax.mjs`(회사판 — 모드별 요청 · 끝 · 시트 · NCP · 받기 · 죽은 주소 셋 · 취소 셋 · 오류 다섯 · 두 번 누름 · 에이전트 · 키 없음),
   `tests/harness/minimax/payload-check.ts`(units `mm-payload` — 요청 1만5천여 조합을 가짜 규칙에 · 응답 · 오류 · 과금 판정), `tests/harness/minimax/e2e-personal.mjs`(units `mm-personal`, 슬롯 10 —
