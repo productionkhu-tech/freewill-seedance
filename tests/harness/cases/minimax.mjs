@@ -210,6 +210,33 @@ ok('8 에이전트: adaptive 글→영상 · 편집 · -1 · Highspeed 2k · 마
 const man = await S(`const A = await import('/src/lib/agent-inbox.ts'); const m = A.buildAgentManual('t'); const x = m.manual.models.find(y => y.id === 'MiniMax-H3'); return JSON.stringify({ ids: m.manual.models.map(y => y.id), modes: x && x.modes.map(y => y.id), noAd: x && x.modes.find(y => y.id === 'text_to_video').noAdaptive, total: x && x.refTotalMax, auto: x && x.duration.auto, notes: x && x.notes.length, rule: m.manual.rules.some(r => r.startsWith('MiniMax')) });`).then(JSON.parse);
 ok('8 설명서: 키가 있으면 두 모델 · 모드 넷 · 글→영상 adaptive 안 됨 · 합계 12 · 자동 없음 · notes · 규칙 줄', man.ids.includes('MiniMax-H3') && man.ids.includes('MiniMax-H3-Highspeed') && man.modes.length === 4 && man.noAd === true && man.total === 12 && man.auto === false && man.notes >= 3 && man.rule === true, man);
 
+// ── 8-1. 에이전트 작업함(/api/agent/jobs — MCP 커넥터가 쓰는 길)으로 MiniMax 보내기 — 화면이 받아 사람이 누른 것과 같은 보내기로 나가나(12/14 사용자 "mcp 랑 연동") ──
+const job = async (id) => (await (await fetch(API + '/api/agent/jobs/' + id)).json());
+const jobEnd = (id, ms = 90000) => waitFor(() => job(id), (s) => s.status === 'done' || s.status === 'failed', ms, 1000);
+const ag1 = await post('/api/agent/jobs', { manual, projectId: pid, prompt: 'MM-AG1 [Image 1] 의 사람이 [Video 1] 처럼 걷는다',
+  refs: [{ path: R('A.png') }, { path: R('asset-video.mp4') }], settings: { model: H3, mode: 'multimodal_reference', resolution: '768p', ratio: '16:9', duration: 4 } });
+const q1 = (await waitFor(() => reqs('MM-AG1 '), (r) => r.length >= 1, 60000))[0];
+const s1 = await jobEnd(ag1.j?.id);
+ok('8-1 에이전트 레퍼런스 작업: 받음 → H3 · 768P · 4초 · 16:9 · [reference_image, reference_video] 둘 다 http',
+  ag1.st === 200 && q1?.model === H3 && q1.resolution === '768P' && q1.duration === 4 && q1.ratio === '16:9'
+  && JSON.stringify(q1.content.slice(1).map((c) => c.role)) === '["reference_image","reference_video"]' && q1.content.slice(1).every((c) => /^https?:/.test((c.image_url || c.video_url || {}).url || '')),
+  { st: ag1.st, err: ag1.j?.error, got: q1 && [q1.model, q1.resolution, q1.duration, q1.ratio, q1.content.slice(1).map((c) => c.role)] });
+ok('8-1 에이전트 프롬프트도 [Image 1] → reference image 1 · [Video 1] → reference video 1', /reference image 1 의 사람이 reference video 1 처럼 걷는다/.test(textOf(q1)) && !/\[(Image|Video) \d\]/.test(textOf(q1)), textOf(q1));
+ok('8-1 작업 끝: done · 카드 succeeded · 카드 하나(두 번 안 나감)', s1?.status === 'done' && s1.messages?.[0]?.status === 'succeeded' && (await reqs('MM-AG1 ')).length === 1, s1 && { status: s1.status, msgs: (s1.messages || []).map((m) => m.status), n: (await reqs('MM-AG1 ')).length });
+const ag2 = await post('/api/agent/jobs', { manual, projectId: pid, prompt: 'MM-AG2 천천히 다가간다', refs: [{ path: R('B.png'), role: 'first_frame' }],
+  settings: { model: HS, mode: 'image_to_video_first', resolution: '480p', duration: 5 } });
+const q2 = (await waitFor(() => reqs('MM-AG2 '), (r) => r.length >= 1, 60000))[0];
+await jobEnd(ag2.j?.id);
+ok('8-1 에이전트 첫 프레임 작업: Highspeed · 480P · 5초 · first_frame(http) · 비율 adaptive',
+  q2?.model === HS && q2.resolution === '480P' && q2.duration === 5 && q2.ratio === 'adaptive' && q2.content[1]?.role === 'first_frame' && /^https?:/.test(q2.content[1]?.image_url?.url || ''),
+  { st: ag2.st, err: ag2.j?.error, got: q2 && [q2.model, q2.resolution, q2.duration, q2.ratio, q2.content.slice(1).map((c) => c.role)] });
+const ag3 = await post('/api/agent/jobs', { manual, projectId: pid, prompt: 'MM-AG3 에셋 ID 는 못 보냄', refs: [{ asset: 'asset-20260410114236-8cdfz', type: 'image' }],
+  settings: { model: H3, mode: 'multimodal_reference', resolution: '768p', ratio: '16:9', duration: 4 } });
+const s3 = await jobEnd(ag3.j?.id, 45000);
+ok('8-1 에이전트 BytePlus 에셋 ID 레퍼런스 → MiniMax 에 안 나감 · 작업 failed · 이유(에셋 ID)', (await reqs('MM-AG3')).length === 0 && s3?.status === 'failed' && /에셋 ID/.test(s3.error || ''),
+  { st: ag3.st, status: s3?.status, err: (s3?.error || ag3.j?.error || '').slice(0, 200) });
+await panelClear(); await setS({});
+
 // ── 9. 키 없음 → 목록 · 허용 · 설명서에서 빠짐 · 보내면 이유 ──
 const off = await S(`S.getState().setMinimaxOn(false); const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects };
   const A = await import('/src/lib/agent-inbox.ts'); const ids = A.buildAgentManual('t2').manual.models.map(y => y.id);
