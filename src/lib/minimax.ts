@@ -1,20 +1,22 @@
 // ─── MiniMax H3(26.12.12~) — 네 번째 제공처. 요청 몸통 · 응답 바꾸기 · 오류 코드 ───────────────────────────────────────────
 // 화면(send-request) · 서버(server.ts) · 시험(tests/harness)이 같이 쓴다 — React · 스토어를 들이지 말 것(atlas.ts 와 같은 까닭).
-// 문서(platform.minimax.io, 2026-12-12 읽음). ★ 진짜 키로 한 편도 안 만들었다 — 아래 '미확인' 은 실측 전까지 문서 그대로다.
+// 문서(platform.minimax.io, 2026-12-12 · 12/14 읽음). 12/14 진짜 한 편(H3 768P 4초 · 사진 1장) — 확인한 것은 '실측' 으로 적었다. 나머지 '미확인' 은 문서 그대로.
 //   주소 https://api.minimax.io · 헤더 Authorization: Bearer <키>(GroupId 없음) · 쓴 만큼 내는 키.
-//   만들기 POST /v2/video_generation { model, content[], resolution '480P'|'768P'|'2K', duration 4~15(정수 · 자동 없음),
+//   만들기 POST /v2/video_generation { model, content[], resolution '480P'|'768P'|'2K'(H3 480P 는 앱이 안 보냄 — RunningHub), duration 4~15(정수 · 자동 없음),
 //          ratio 'adaptive'(기본)|'21:9'|'16:9'|'4:3'|'1:1'|'3:4'|'9:16', generate_audio(기본 true) } → { task_id }
 //          callback_url · response_format 은 보내지 않는다. seed · watermark · return_last_frame · draft · prompt_optimizer · 카메라 칸은 없다.
 //   content: text 하나(7000자까지) · image_url / video_url / audio_url { url } + role. url = 공개 주소 · mm_file://{id} · data URI(앱은 R2 서명 주소).
 //   모드: 글→영상(비율 꼭 · adaptive 안 됨) · 첫 프레임(first_frame — 비율은 늘 adaptive) · 첫+끝(first_frame · last_frame) ·
 //         레퍼런스(reference_image 9 · reference_video 3 · reference_audio 3 · 모두 12개까지 · 비율 기본 adaptive). 프레임과 레퍼런스는 못 섞는다. 편집 · 연장 없음.
 //   조회 GET /v2/query/video_generation/{id} → task { id, model, status queued|running|succeeded|failed|cancelled, error{code,message}, created_at, updated_at,
-//        content.url(시간 제한 — 다시 물으면 새 주소), resolution, duration, ratio, usage{ total_seconds, output_seconds, input_image_count, … } } · 7일 지나면 'invalid task_id'.
+//        content.url(문서는 '시간 제한 · 다시 물으면 새 주소' — 실측은 쿼리 없는 맨 주소 · 다시 물어도 같음), resolution, duration, ratio,
+//        usage{ total_seconds, input_seconds, output_seconds, input_image_count, total_tokens, prompt_tokens, completion_tokens }(실측) } · 7일 지나면 'invalid task_id'.
+//   실측(12/14): 작업 번호 숫자 15자리 · 768P 16:9 = 1344×768 H.264 24fps + AAC 32kHz · 4초를 골라도 4.458초(과금 4초) · 4초 한 편 178초 · R2 서명 주소 받아 감.
 //   취소 DELETE /v2/video_generation/{id} — queued 만(무료). running 은 오류. succeeded · failed 에 부르면 기록을 지운다(부르지 않는다).
 //   오류 모양 { type:'error', error:{ type, message:'… (코드)', http_code }, request_id } — 기본 코드는 메시지 끝 괄호.
-// 미확인: 프롬프트에서 'reference image N' 의 N 을 종류마다 세는지 · 전체 순서로 세는지(종류마다로 둔다 — 앱의 [Image N] 과 같은 규칙) ·
-//   조회 응답이 { task:{…} } 로 감싸 오는지 맨 위인지(둘 다 읽는다) · 시각 모양(초 · 밀리초 · ISO 모두 읽는다) · 결과 주소 호스트 · 주소가 언제 죽는지 ·
-//   실패 · 검수에 걸린 작업이 과금되는지(문서에 없다 — '과금 없음' 이라고 말하지 않는다) · R2 서명 주소(쿼리 붙은 주소)를 가져가는지.
+// 미확인: 프롬프트에서 'reference image N' 의 N 을 종류마다 세는지 · 전체 순서로 세는지(종류마다로 둔다 — 앱의 [Image N] 과 같은 규칙. 사진 1장은 실측으로 먹음) ·
+//   조회 응답이 { task:{…} } 로 감싸 오는지 맨 위인지(둘 다 읽는다) · 시각 모양(초 · 밀리초 · ISO 모두 읽는다) · 주소가 언제 죽는지 ·
+//   실패 · 검수에 걸린 작업이 과금되는지(문서에 없다 — '과금 없음' 이라고 말하지 않는다) · 2K 의 화소 · 코덱.
 
 export const MM_MODELS = ['MiniMax-H3', 'MiniMax-H3-Highspeed'] as const;
 export const MM_MODEL_RE = /^MiniMax-H3(-Highspeed)?$/;
@@ -22,14 +24,15 @@ export const MM_MODEL_RE = /^MiniMax-H3(-Highspeed)?$/;
 export const MM_TASK_RE = /^[A-Za-z0-9_.-]{4,96}$/;
 // 앱 해상도(소문자) → API 값. 모델마다 받는 것(서버 · 가짜 서버가 같이 본다).
 export const MM_RES: Record<string, string> = { '480p': '480P', '768p': '768P', '2k': '2K' };
-export const MM_RES_OF: Record<string, string[]> = { 'MiniMax-H3': ['480P', '768P', '2K'], 'MiniMax-H3-Highspeed': ['480P', '768P'] };
+// H3 480P 는 API 가 받지만 RunningHub(다른 회사)가 돌린다 — 앱은 보내지 않는다(사용자 26.12.14). 가짜 서버 규칙(fakes/minimax-rules.mjs)은 API 그대로 둔다.
+export const MM_RES_OF: Record<string, string[]> = { 'MiniMax-H3': ['768P', '2K'], 'MiniMax-H3-Highspeed': ['480P', '768P'] };
 export const MM_RATIOS = ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
 export const MM_DUR: [number, number] = [4, 15];
 export const MM_TEXT_MAX = 7000;
 export const MM_CAPS = { image: 9, video: 3, audio: 3, total: 12 };
 // 작업 기록은 7일 — 그 뒤엔 결과 주소를 새로 받을 수 없다.
 export const MM_KEEP_MS = 7 * 24 * 3600_000;
-// 결과 주소 호스트 — 문서 예시에서 본 것뿐(미확인). 받기(다운로드) 허용은 이 둘만 점 경계 없이 정확히.
+// 결과 주소 호스트 — 실측(12/14)은 video-product.cdn.minimax.io. hailuoai 는 문서 예시. 받기(다운로드) 허용은 이 둘만 점 경계 없이 정확히.
 export const MM_RESULT_HOSTS = ['cdn.hailuoai.com', 'video-product.cdn.minimax.io'];
 export const mmResultHostOk = (h: string) => MM_RESULT_HOSTS.includes(String(h || '').toLowerCase());
 
@@ -165,7 +168,8 @@ export function mmNormalize(j: any, fallbackModel: string): any {
   // 0초 줄이 시트에 영구히 남지 않게 — 나온 초가 있어야 싣는다(없으면 다음 조회가 다시 본다).
   const outSec = Number(u.output_seconds) || Number(t.duration) || 0;
   if (out.status === 'succeeded' && outSec > 0) {
-    out.hw = { model, resolution: res, ratio: String(t.ratio || ''), inSec: Number(u.input_video_seconds) || 0, outSec, endAt: updated || 0,
+    // 넣은 레퍼런스 영상 초 — 문서 칸은 input_seconds(12/14 확인 · 출력 값으로 과금된다). 예전에 읽던 input_video_seconds 는 문서에 없는 이름이라 늘 0 이었다.
+    out.hw = { model, resolution: res, ratio: String(t.ratio || ''), inSec: Number(u.input_seconds ?? u.input_video_seconds) || 0, outSec, endAt: updated || 0,
       ...(Number.isFinite(Number(u.input_image_count)) && u.input_image_count !== undefined ? { images: Number(u.input_image_count) } : {}) } as MmUsage;
   }
   return out;

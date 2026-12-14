@@ -114,6 +114,19 @@ const s2 = T({ id: '9', status: 'succeeded', content: { url: 'https://video-prod
 ok(s2.status === 'succeeded' && s2.content?.video_url && s2.hw?.outSec === 4, '성공(맨 위) · 사용량이 없으면 duration');
 const s3 = T({ id: '9', status: 'succeeded', usage: { output_seconds: 5 } });
 ok(s3.status === 'running' && s3.no_url === true && !s3.content && !s3.hw, '성공인데 주소 없음 → running · no_url · hw 없음');
+// 넣은 영상 초 — 문서 칸 input_seconds(12/14). 예전 이름 input_video_seconds 도 받는다. 시트의 in_sec 로 간다(출력 값으로 과금되는 초).
+{
+  const r1 = mmNormalize({ task: { id: '9', status: 'succeeded', content: { url: 'https://cdn.hailuoai.com/r.mp4' }, resolution: '2K', usage: { total_seconds: 9, input_seconds: 4, output_seconds: 5, input_image_count: 1 } } }, 'MiniMax-H3');
+  ok(r1.hw?.inSec === 4 && r1.hw?.outSec === 5 && r1.hw?.resolution === '2k', '넣은 영상 초 = usage.input_seconds · 2K → 2k', JSON.stringify(r1.hw));
+  const r2 = mmNormalize({ task: { id: '9', status: 'succeeded', content: { url: 'https://cdn.hailuoai.com/r.mp4' }, usage: { input_video_seconds: 3, output_seconds: 5 } } }, 'MiniMax-H3');
+  ok(r2.hw?.inSec === 3, '옛 이름 input_video_seconds 도 받음');
+}
+// H3 480P 는 앱이 보내지 않는다(사용자 12/14 — RunningHub 가 돌림). Highspeed 480P 는 보낸다.
+{
+  const a = mmPayload({ model: 'MiniMax-H3', mode: 'text_to_video', resolution: '480p', ratio: '16:9', duration: 4 }, [{ type: 'text', text: 'x' }]);
+  const b = mmPayload({ model: 'MiniMax-H3-Highspeed', mode: 'text_to_video', resolution: '480p', ratio: '16:9', duration: 4 }, [{ type: 'text', text: 'x' }]);
+  ok(!a.body && /해상도/.test(a.error || '') && (b.body as any)?.resolution === '480P', 'H3 480P 막음 · Highspeed 480P 보냄', `${a.error} / ${JSON.stringify(b.body)}`);
+}
 const s4 = T({ id: '9', status: 'succeeded', content: { url: 'https://cdn.hailuoai.com/z.mp4' }, usage: {} });
 ok(s4.status === 'succeeded' && !s4.hw, '성공인데 나온 초 없음 → hw 없음(0초 줄을 시트에 안 남김)');
 const c1 = T({ id: '9', status: 'cancelled' });

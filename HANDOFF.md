@@ -1151,7 +1151,8 @@ HappyWan(§5-9)과 같은 짜임이다 — 화면은 시댄스 보내기 길을 
   - 요청 · 응답 · 취소 · 오류 규칙은 12/12 구현 그대로 맞다. 공식 기계 스키마(`v2-video-generation.json`)를 `tests/harness/minimax/openapi-v2.json` 으로 받아
     `payload-check` 가 만든 요청 전부를 대 본다(필수 · 모르는 칸 · 목록 값 — MiniMax 가 스펙을 바꾸면 JSON 만 다시 받으면 잡힌다). 모델 목록에 Lite · Max · Max-Turbo · MG · NC 가 더 생겼다(안 붙임).
   - ★ **H3 480P 는 RunningHub(다른 회사)가 돌린다** — 문서: "480P output is served by RunningHub and billed … under H3 Series Extended Models"(초당 $0.038 · 사진 5장 넘으면 장당 $0.04).
-    가이드 표의 H3 출력은 768P · 2K 뿐. Highspeed 480P($0.04)는 MiniMax 자체. 지금 앱은 H3 에 480p 를 둔다 — 빼느냐는 사용자 결정 대기(레퍼런스가 제3자 서버로 간다).
+    가이드 표의 H3 출력은 768P · 2K 뿐. Highspeed 480P($0.04)는 MiniMax 자체. **12/14 사용자 결정: H3 에서 480p 를 뺐다**(레퍼런스가 제3자 서버로 가지 않게) — H3 = 768p · 2k,
+    480p 가 필요하면 Highspeed. `MM_RES_OF` · store 줄 두 곳(가짜 서버 규칙은 API 그대로 480P 를 받게 둠). 저장된 H3 480p · 720p 는 `clampResolution` 이 바닥인 768p 로 올린다.
   - **2K 의 짜임**: 플랫폼은 Context-IR(사용자 글 → 구조화 글, 자동) → H3-Base 768P → Regenerate-2K. 바로 2K($0.13/초) = 768P($0.08) + 재생성($0.05)과 값이 같다.
     768P 를 먼저 보고 고른 것만 2K 로(시댄스 초안 → 본편 같은 길) 하려면 `POST /v2/video_regeneration` — 작업 번호로 하는 길은 **MiniMax 화이트리스트가 필요**, 원본 영상으로 하는
     길은 생성 때 모델이 받은 '최종 글(Context-IR 뒤)'을 그대로 다시 넣어야 하는데 일반 생성은 그 글을 돌려주지 않는다 → 화이트리스트를 받기 전엔 만들지 않는다.
@@ -1160,9 +1161,17 @@ HappyWan(§5-9)과 같은 짜임이다 — 화면은 시댄스 보내기 길을 
     맡는 일(인물 · 장소 · 움직임 · 목소리)을 적는다 · 글→영상 카메라는 장면 뒤에 `[pan]` · `[zoom]` · `[static]`(가이드) — 앱은 `[Image N]` · `[Video N]` · `[Audio N]` · `[Start Frame]` · `[End Frame]` 만 바꾸므로 부딪히지 않는다.
   - 화질: H3-Base 는 짧은 변 768 · 16:9 = 1344×768 · 24fps H.264 + AAC 32kHz 스테레오(자가 설치 문서). 플랫폼 2K 의 화소 · 코덱은 미확인 — HEVC 라도 26.12.1301 의 '화면을 못 푸는 원본' 안내가 받친다.
   - 병합: 충돌은 HANDOFF 머리줄과 시험 도구 둘(`lib/units.mjs` · `verify.mjs` — atlas 쪽이 main 의 hw-errors 를 다 갖고 있어 atlas 쪽). 앱 코드는 저절로 합쳐졌고 main 과의 차이는 MiniMax 추가분뿐.
-- **미확인(진짜 키 전까지 문서 그대로)**: 프롬프트 `reference image N` 번호가 종류마다인지 전체 순서인지 · 조회 응답이 `{ task }` 로 감싸 오는지 · 시각 모양 · 결과 주소 호스트와
-  수명 · 다시 물으면 주소가 바뀌는지 · usage 칸 이름(`output_seconds` · `input_image_count`) · 실패 · 검수 작업 과금 · R2 서명 주소(쿼리 붙음)를 가져가는지 · 'invalid task_id' 의 HTTP ·
-  없는 작업 조회의 답(키 확인) · 작업 번호 모양 · 이미지 heic 외 형식(앱은 bmp · gif · tiff 도 받는다 — MiniMax 가 거절하면 400 · 과금 없음) · fps 23.976~60 검사(앱은 안 본다).
+- **12/14 실측 한 편(💰 $0.32 · 사용자 승인)** — 시험 앱(atlas 가지 · TA팀 게이트웨이 키 · 과금 프로젝트 TA Test) · 레퍼런스 모드 · 사진 1장(빨간 상자) · H3 768P 4초 16:9 · 소리 켬.
+  준비물은 저장소 밖 `시댄스 api\mm시험_20261214\`(`launch.mjs` 켜기/끄기 · `live-send.mjs` 한 편 보내기 — 키는 게이트웨이 출입증 사본, 화면 · 로그에 안 찍힘).
+  - 작업 번호 `473805123486026`(숫자 15자리) · 대기 없이 바로 running · **178초**에 성공. 결과는 레퍼런스를 따랐다(상자가 오른쪽으로 미끄러짐) — R2 서명 주소(쿼리 붙음)를 받아 간다 · `reference image 1` 표기가 먹는다.
+  - 결과 파일: **1344×768 · H.264 High · 24fps · AAC LC 32kHz 스테레오 · 4.458초**(4초를 골라도 107프레임 — 과금 · 사용량은 4초). 0.2MB(단순한 그림이라 비트레이트 낮음). NCP 보관 `minimax/PJ-TA/` · 프록시 필요 없음.
+  - 결과 주소 호스트 `video-product.cdn.minimax.io`(`MM_RESULT_HOSTS` 에 있음) · **쿼리 없는 맨 주소이고 다시 물어도 같은 주소**(문서의 '시간 제한 · 다시 물으면 새 주소'와 다름 — 죽은 주소 처리는 그대로 둠, 수명은 미확인).
+  - 사용량 칸(실제): `total_seconds 4 · input_seconds 0 · output_seconds 4 · input_image_count 1 · total_tokens · prompt_tokens · completion_tokens`. **넣은 영상 초 칸은 `input_seconds`** —
+    12/12 구현은 문서에 없는 `input_video_seconds` 를 읽어 레퍼런스 영상을 넣어도 시트 in_sec 이 늘 0 이었을 것 → `mmNormalize` 가 `input_seconds` 를 읽게 고침(옛 이름도 받음).
+  - 시트: 트래커 GAS v72 의 `usage_mm` 탭(같은 주소 · `provider:'minimax'` — `트래커_보고_규격.md`, 저장소 밖)에 `ok:true`. 보고함 표시를 지워 서버 확인이 한 번 더 보내게 했더니 `{ok:true, duplicate:true}` —
+    앱 로그에 `[Tracker] 이미 있음(겹침이라 안 적음)` 이 남게 했다. 처음 성공을 볼 때 `[MiniMax] 끝 <번호> · 해상도 · 초 · 사용량 {…} · 주소 <호스트>` 한 줄(주소 전체 · 키는 안 적음).
+- **아직 미확인**: `reference image N` 번호가 종류마다인지 전체 순서인지(사진 한 장만 넣어 봄) · 결과 주소 수명 · 실패 · 검수 작업 과금 · 2K 의 화소 · 코덱 · 이미지 heic 외 형식
+  (앱은 bmp · gif · tiff 도 받는다 — MiniMax 가 거절하면 400 · 과금 없음) · fps 23.976~60 검사(앱은 안 본다). 없는 작업 조회 = HTTP 400 · 코드 2013(12/12 실측).
 - **관리자가 할 일(배포 전)**: ① MiniMax 콘솔에서 키 발급(쓴 만큼 내는 키) → `cd worker` `node setup-minimax-keys.mjs --all "<키 파일>"`(모든 팀) 또는 `--teams`(팀마다) — 비밀값
   `PC_SEEDANCE_MINIMAX_KEY[__<팀>]`, 게이트웨이 코드 · 배포는 필요 없음(`bundleFor`). ② 시트: GAS `usage_sec` 가지가 `provider: 'minimax'` 줄을 받는지(task_id 겹침 거름 그대로) ·
   단가 탭에 MiniMax-H3 · Highspeed 해상도별 초당 값 + 입력 사진 5장 넘으면 장당 값. ③ NCP 버킷에 `minimax/` 폴더를 만들고 Lifecycle 을 다른 폴더와 같게. ④ `real-smoke.mjs` 로 한 편

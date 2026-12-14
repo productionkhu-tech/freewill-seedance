@@ -533,6 +533,7 @@ type MmQ = { ok: boolean; data?: any; status?: number; error?: { code: string; m
 let mmRefreshAt = 0;
 const mmUrlTask = new Map<string, string>();   // 결과 주소(쿼리 뺌) → 작업 번호. 자동 다운로드(/api/download?url=)가 죽은 주소를 받을 때 쓴다(이 실행 안)
 const urlKeyOf = (u: string) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return ''; } };
+const mmEndLogged = new Set<string>();   // '[MiniMax] 끝' 로그를 한 번만(이 실행 안)
 const isMmTask = (id: string, hint?: unknown) => MM_TASK_RE.test(id) && (taskToProject.get(id)?.provider === 'minimax' || hint === 'minimax');
 async function mmQuery(taskId: string, timeoutMs: number): Promise<MmQ> {
   const ac = new AbortController();
@@ -555,6 +556,13 @@ async function mmQuery(taskId: string, timeoutMs: number): Promise<MmQ> {
       return { ok: false, status: r.ok ? 502 : (r.status || 502), error: { code: e?.code ? `mm_${e.code}` : `http_${r.status}`, message: e?.message || '' } };
     }
     const data = mmNormalize(j, taskToProject.get(taskId)?.model || '');
+    // 처음 성공을 본 때 한 줄 — 회사가 준 해상도 · 길이 · 사용량 칸 이름 · 결과 주소 호스트(주소 전체 · 키는 안 적음). 시트 숫자 · 단가 대조에 쓴다.
+    if (data.status === 'succeeded' && !mmEndLogged.has(taskId)) {
+      mmEndLogged.add(taskId);
+      const t = j?.task || j || {};
+      let host = ''; try { host = new URL(String(data.content?.video_url || '')).host; } catch { /* 주소 없음 */ }
+      console.log(`[MiniMax] 끝 ${taskId} · ${String(t.resolution || '')} · ${String(t.duration || '')}초 · 사용량 ${JSON.stringify(t.usage || {})} · 주소 ${host || '없음'}`);
+    }
     // 성공인데 결과 주소가 없다 — 7일 안은 진행 중(다음 조회가 다시 본다), 넘으면 만료(받을 길이 없다).
     if (data.no_url) {
       const madeAt = taskProjectAt.get(taskId) || 0;
@@ -3493,7 +3501,12 @@ async function startServer() {
     }).then(async r => {
       const text = await r.text().catch(() => '');
       let body: any = null; try { body = JSON.parse(text); } catch { /* GAS 오류 쪽은 HTML 이다 */ }
-      if (r.ok && body?.ok === true) { try { opt.onOk?.(); } catch { /* 표시 실패는 보고와 무관 */ } return; }
+      if (r.ok && body?.ok === true) {
+        // 시트가 이미 받은 줄(task_id 겹침 — usage_sec · usage_mm 만)이라 적지 않았다고 답함. 다시 보내기가 겹침에 걸린 것이라 정상 — 한 줄만 남긴다.
+        if (body.duplicate === true) console.log(`[Tracker] 이미 있음(겹침이라 안 적음) ${taskId}`);
+        try { opt.onOk?.(); } catch { /* 표시 실패는 보고와 무관 */ }
+        return;
+      }
       if (!r.ok) return retryLater(`HTTP ${r.status}`);
       if (body?.ok === false) return retryLater(`ok:false ${String(body.error || '').slice(0, 120)}`);
       if (opt.retryUncertain) return retryLater(`응답을 읽지 못함(HTTP ${r.status}) — 받는 쪽이 겹침을 거르므로 다시`);

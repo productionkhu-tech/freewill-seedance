@@ -1668,9 +1668,11 @@ const MAGI2 = {
 // 문서(platform.minimax.io, 2026-12-12) — 요청 · 응답 · 미확인은 src/lib/minimax.ts 머리 주석이 원본. 진짜 키로 한 편도 안 만들었다.
 //   모드: 글→영상(비율 꼭 · adaptive 안 됨 — noAdaptive) · 첫 프레임 · 첫+끝(둘 다 비율 adaptive 고정) · 레퍼런스(이미지 9 · 영상 3 · 오디오 3, 모두 12개).
 //         프레임과 레퍼런스는 못 섞는다. 편집 · 연장 · 초안 · 같은 시드 · 마지막 프레임 반환 없음.
-//   해상도 H3 480P · 768P · 2K / Highspeed 480P · 768P(앱 값은 소문자 768p · 2k) · 길이 4~15초 정수(자동 없음) · 소리 켬/끔.
+//   해상도 H3 768P · 2K / Highspeed 480P · 768P(앱 값은 소문자 768p · 2k) · 길이 4~15초 정수(자동 없음) · 소리 켬/끔.
+//   ★ H3 480P 는 빼 둔다(사용자 26.12.14) — API 는 받지만 MiniMax 가 아니라 RunningHub(다른 회사)가 돌린다(레퍼런스가 그 서버로 간다 · 확장 모델 값).
+//     공식 가이드의 H3 출력도 768P · 2K 뿐. 480p 가 필요하면 Highspeed 480P(MiniMax 자체).
 //   파일: 이미지 jpg/png/webp/heic 30MB · 변 256~5760px · 가로÷세로 0.4~2.5 / 영상 mp4/mov 50MB · 각 2~15초 · 합계 15초 · 같은 변 · 비율 / 오디오 wav/mp3 15MB · 합계 15초.
-//   값(출력 1초): H3 480P ≈$0.038 · 768P $0.08 · 2K $0.13 / Highspeed 480P $0.04 · 768P $0.06 · 입력 이미지 5장 넘으면 장당 $0.04. 실패 과금은 문서에 없다(모름).
+//   값(출력 1초): H3 768P $0.08 · 2K $0.13 / Highspeed 480P $0.04 · 768P $0.06 · 입력 이미지 5장 넘으면 장당 $0.04(Highspeed $0.03) · 입력 영상 초는 출력 값과 같다. 실패 과금은 문서에 없다(모름).
 //   한도: 분당 300 · 동시 30(계정). 작업 기록 7일.
 const MINIMAX = {
   provider: 'minimax' as const,
@@ -1759,9 +1761,9 @@ export const MODELS: {
     notes: ['HappyWan 의 빠른 판 — 기능은 같고 생성 값이 약 1.4배(넣은 영상 값은 더 싸다). 급할 때만.',
       '팀에 HappyWan 키가 있을 때만 보인다. 회사 전체 동시 한도를 같이 쓴다(넘치면 대기열).'] },
   // ── MiniMax (26.12.12~) — 위 MINIMAX 주석. H3 는 2K 까지, Highspeed 는 768P 까지(더 싸고 빠른 판). ──
-  { id: 'MiniMax-H3', name: 'MiniMax H3', ...MINIMAX, res: ['480p', '768p', '2k'],
+  { id: 'MiniMax-H3', name: 'MiniMax H3', ...MINIMAX, res: ['768p', '2k'],
     defaults: { resolution: '768p', ratio: '16:9', duration: 5 },
-    notes: ['MiniMax 모델 — 팀에 MiniMax 키가 있을 때만 보인다(개인판은 내 키 · 원천 길에서만). 길이 4~15초(자동 없음), 480p · 768p · 2k. 소리 켬/끔.',
+    notes: ['MiniMax 모델 — 팀에 MiniMax 키가 있을 때만 보인다(개인판은 내 키 · 원천 길에서만). 길이 4~15초(자동 없음), 768p · 2k(480p 는 Highspeed). 소리 켬/끔.',
       '글→영상은 비율을 꼭 고른다(adaptive 안 됨). 첫 프레임 · 첫+끝 프레임은 비율이 사진을 따른다(adaptive 고정).',
       '레퍼런스는 이미지 9 · 영상 3 · 오디오 3, 모두 합쳐 12개까지 · 영상 · 오디오는 각 2~15초 · 합계 15초. 프레임과 레퍼런스는 한 요청에 못 섞는다. 편집 · 연장 · 초안 · 마지막 프레임 반환은 없다.',
       '프롬프트에서 레퍼런스는 [Image 1] · [Video 1] · [Audio 1] 처럼 쓰면 보낼 때 reference image 1 · reference video 1 · reference audio 1 로 바뀐다.',
