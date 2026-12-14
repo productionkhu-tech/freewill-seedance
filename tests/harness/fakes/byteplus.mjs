@@ -235,7 +235,8 @@ const server = http.createServer(async (req, res) => {
       const id = crypto.randomUUID();
       const prompt = String((p.input && p.input.prompt) || '');
       const list = clips();
-      state.tasks[id] = { clip: list[(++state.n - 1) % list.length], at: Date.now(), delay: 0, hw: true, p,
+      // HWPRORES — 편집용 원본(ProRes 4444, HappyWan mov 와 같은 코덱)으로 끝난다(12/12 — 앱 플레이어가 화면을 못 푸는 경우).
+      state.tasks[id] = { clip: prompt.includes('HWPRORES') ? '../prores.mov' : list[(++state.n - 1) % list.length], at: Date.now(), delay: 0, hw: true, p,
         pend: prompt.includes('HWPEND') ? 120000 : (state.hwPendMs ?? 1500), run: state.hwRunMs ?? 2500,
         fail: prompt.includes('HWFAIL'), unk: prompt.includes('HWUNK'), canceled: false };
       return send(res, 200, { output: { task_id: id, task_status: 'PENDING' }, request_id: 'fake' });
@@ -333,7 +334,23 @@ const server = http.createServer(async (req, res) => {
     return send(res, 404, { error: 'no clip' });
   }
   if (req.method === 'POST') return send(res, 200, { ok: true });
+  // 보관함이 담아 둔 재생용 사본(.preview.mp4)을 내준다(12/12 — 플레이어가 사본으로 바꾸는지 보려고). 사본만 담는다(메모리).
+  if (req.method === 'GET' && state.store && state.store[u.pathname]) {
+    const buf = state.store[u.pathname], size = buf.length, m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    if (m) { const s = m[1] ? +m[1] : 0, e = m[2] ? Math.min(+m[2], size - 1) : size - 1; res.writeHead(206, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': e - s + 1, 'Content-Range': `bytes ${s}-${e}/${size}` }); return res.end(buf.subarray(s, e + 1)); }
+    res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': size }); return res.end(buf);
+  }
+  // ProRes 시험 작업(HWPRORES)의 보관만 끝까지 되게 한다 — 이 가짜 보관함은 HEAD 에 늘 404 라 앱의 보관(올린 뒤 HEAD 로 크기 확인)이
+  // 늘 실패하고 재생용 사본도 안 생긴다(다른 시험은 그 상태로 짜여 있어 그대로 둔다). 그 작업 번호가 든 경로만 크기를 기억해 HEAD 에 답한다.
+  const proresKey = (p) => Object.entries(state.tasks || {}).some(([id, t]) => t && t.clip === '../prores.mov' && p.includes(id));
+  if (req.method === 'HEAD' && state.sizes && state.sizes[u.pathname] !== undefined) { res.writeHead(200, { 'Content-Length': state.sizes[u.pathname], ETag: '"fake"', 'Content-Type': 'application/octet-stream' }); return res.end(); }
   if (req.method === 'PUT') {   // 시험용 보관함(NCP · R2) 올리기 — 받은 바이트 크기 · 끝 상자를 적어 둔다(11/23)
+    if (proresKey(u.pathname)) (state.sizes ||= {})[u.pathname] = raw.length;
+    if (u.pathname.endsWith('.preview.mp4')) {
+      // state.previewPutDelayMs — 사본 올리기를 늦춘다(그동안 화면은 '사본 만드는 중' 이어야 한다)
+      if (state.previewPutDelayMs) await new Promise((r) => setTimeout(r, state.previewPutDelayMs));
+      (state.store ||= {})[u.pathname] = raw;
+    }
     (state.puts ||= []).push({ path: u.pathname, size: raw.length, fwsd: raw.subarray(Math.max(0, raw.length - 400)).includes('FWSD'), md5: (await import('node:crypto')).createHash('md5').update(raw).digest('hex'), at: Date.now() });
     res.writeHead(200, { ETag: '"fake"' }); return res.end();
   }   // 시험용 보관함(NCP · R2) 올리기

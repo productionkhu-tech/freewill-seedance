@@ -174,6 +174,25 @@ ok('7 24개 모두 성공', bulk.every((c) => c.st === 'succeeded'), bulk.filter
 const us7 = await waitFor(() => hw(), (h) => bulkTasks.every((id) => h.usage.some((u) => u.task_id === id)), 90000, 1500);
 ok('7 시트 24줄 · 같은 작업 두 줄 없음', bulkTasks.every((id) => us7.usage.filter((u) => u.task_id === id).length === 1), { rows: us7.usage.filter((u) => bulkTasks.includes(u.task_id)).length });
 
+// ── 7-2. 편집용 원본(ProRes 4444 — HappyWan mov, 12/12 사용자 캡처: 소리만 나고 화면이 검었다) ──
+//   설정 패널에 mov 안내 · 카드는 검은 화면 대신 썸네일 + '사본 만드는 중' · 사본이 올라오면(일부러 20초 늦춤) 플레이어가 사본으로 바뀌어 화면이 나온다.
+await fakeSet({ previewPutDelayMs: 20000 });
+await panelClear(); await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '1080p', duration: 5, output_format: 'mov' });
+await S(`S.getState().setCurrentProjectId(${JSON.stringify(pid)}); return 1;`);
+const movNote = await waitFor(() => main.ev(`(document.querySelector('[data-hw-mov-note]') || {}).textContent || ''`), (t) => /ProRes 4444/.test(t), 10000);
+ok('7-2 설정 패널: HappyWan + mov 면 ProRes 4444 · 약 1GB 안내', /ProRes 4444/.test(movNote) && /1GB/.test(movNote), movNote);
+await send('HWPRORES 편집용 원본');
+const pr = (await settle('HWPRORES'))[0];
+ok('7-2 ProRes 원본 카드 성공', pr?.st === 'succeeded', pr);
+const inCard = (sel) => main.ev(`(() => { const c = document.getElementById('msg-' + ${JSON.stringify(pr?.id || '')}); return c ? ${sel} : null; })()`);
+await inCard(`(c.scrollIntoView({ block: 'center' }), 1)`);
+const np = await waitFor(() => inCard(`({ note: (c.querySelector('[data-no-picture]') || {}).textContent || '', video: !!c.querySelector('video') })`), (v) => v && v.note, 30000, 500);
+ok('7-2 화면을 못 푸는 원본 → 검은 화면 대신 안내(사본 만드는 중) · 그 카드에 <video> 없음', !!np?.note && /재생용 사본을 만드는 중/.test(np.note) && np.video === false, np);
+const sw = await waitFor(() => inCard(`(() => { const v = c.querySelector('video'); return { note: !!c.querySelector('[data-no-picture]'), w: v ? v.videoWidth : -1 }; })()`), (v) => v && !v.note && v.w > 0, 70000, 1000);
+const swWhy = sw && !sw.note && sw.w > 0 ? null : { previewPuts: (await puts()).filter((p) => /\.preview\.mp4$/.test(p.path)).map((p) => p.path), previewRoute: await fetch(API + '/api/media/' + encodeURIComponent(pr?.task || '') + '/preview', { headers: { Range: 'bytes=0-0' } }).then((r) => r.status).catch((e) => String(e)), allPuts: (await puts()).slice(-6).map((p) => p.path) };
+ok('7-2 사본이 올라오면(20초 늦춤) 15초 안쪽 확인으로 사본으로 바뀌어 화면이 나온다(videoWidth > 0)', sw && !sw.note && sw.w > 0, { sw, why: swWhy });
+await fakeSet({ previewPutDelayMs: 0 });
+
 // ── 8. 화면 오류 0 ──
 const er = await main.ev(`JSON.stringify(window.__errs)`).then(JSON.parse);
 ok('8 시험 내내 화면의 잡히지 않은 오류 0', er.length === 0, er);

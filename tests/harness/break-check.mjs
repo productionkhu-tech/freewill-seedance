@@ -43,6 +43,8 @@ const BREAKS = [
   ['HappyWan 프롬프트에 [Image N] 을 그대로 보냄', 'happywan', S, "    .replace(/\\[(Image|Video|Audio) (\\d+)\\]/g, '$1 $2')", ''],
   ['HappyWan 5xx 를 과금 없음으로 판정(두 번 과금 길)', 'happywan', 'server.ts', "const charged = response.ok || response.status >= 500 || response.status === 408 ? 'unknown' : 'none';", "const charged = response.ok ? 'unknown' : 'none';"],
   ['HappyWan 젊은 UNKNOWN 을 만료로 닫음', 'happywan', 'server.ts', "if (data.raw_status === 'UNKNOWN' && madeAt && Date.now() - madeAt < 23 * 3600_000) {", 'if (false as boolean) {'],
+  ['화면을 못 푸는 원본(ProRes)을 검은 화면으로 둠(12/12)', 'happywan', 'src/components/ChatArea.tsx', "if (v.videoWidth === 0 && !isProxySrc(activeSrc)) { autoPause(v); setNoPicture(true); }", 'if (false as boolean) { autoPause(v); setNoPicture(true); }'],
+  ['사본이 생겨도 다시 안 물음(12/12)', 'happywan', 'src/components/ChatArea.tsx', "if (!noPicture || !proxySrc || PERSONAL) return;", 'return;'],
   ['정리 뒤 옛 번호를 돌려줌(옛 버그)', 'evict', 'worker/seedance-gateway.js', 'try { await env.SD_TOKENS.delete(`ast:lock:${project}:${x.Name}`); } catch {}', ''],
   // MiniMax(26.12.12~)
   ['MiniMax 프롬프트에 [Image N] 을 그대로 보냄', 'minimax', 'src/lib/minimax.ts', "    .replace(/\\[(Image|Video|Audio) (\\d+)\\]/g, (_m, k: string, n: string) => `reference ${k.toLowerCase()} ${n}`)", ''],

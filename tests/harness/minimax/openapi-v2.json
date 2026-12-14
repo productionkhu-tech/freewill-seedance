@@ -1,0 +1,195 @@
+{
+ "source": "https://platform.minimax.io/docs/api-reference/video/generation/api/v2-video-generation.json (2026-12-14 받음) — 만들기 요청 스키마만",
+ "schemas": {
+  "VideoGenerationV2Req": {
+   "type": "object",
+   "required": [
+    "model",
+    "content",
+    "resolution",
+    "duration"
+   ],
+   "properties": {
+    "model": {
+     "type": "string",
+     "description": "Model name. Currently available: `MiniMax-H3`, `MiniMax-H3-Highspeed`, `MiniMax-H3-Lite`, `MiniMax-H3-Max`, `MiniMax-H3-Max-Turbo`, `MiniMax-H3-MG`, `MiniMax-H3-NC`.\n\n- **`MiniMax-H3`**: **the variant for high-quality video creation.** Supports text-to-video, image-to-video (first / last frame), and reference-to-video; `480P` / `768P` / `2K` resolution, 4–15s duration. `480P` output is served by R",
+     "enum": [
+      "MiniMax-H3",
+      "MiniMax-H3-Highspeed",
+      "MiniMax-H3-Lite",
+      "MiniMax-H3-Max",
+      "MiniMax-H3-Max-Turbo",
+      "MiniMax-H3-MG",
+      "MiniMax-H3-NC"
+     ]
+    },
+    "content": {
+     "type": "array",
+     "description": "Array of multimodal input describing the information used to generate the video. Each element is distinguished by `type` (`text` / `image_url` / `video_url` / `audio_url`) and can be labeled with a `role`.\n\n**Every request must include one non-empty `text` item (the prompt is required)**; otherwise a parameter error is returned.\n\nSupported input combinations (corresponding to different generation ",
+     "items": {
+      "$ref": "#/components/schemas/ContentItem"
+     }
+    },
+    "resolution": {
+     "type": "string",
+     "description": "Video resolution. Availability differs by model:\n\n- **`MiniMax-H3`**: `480P`, `768P`, `2K` (`480P` is served by RunningHub; keep `model` as `MiniMax-H3` and set `resolution` to `480P`)\n- **`MiniMax-H3-Highspeed`**: `480P`, `768P` (`2K` is not supported)\n- **`MiniMax-H3-Lite`**: `480P`, `768P` (`2K` is not supported)\n- **`MiniMax-H3-Max`**: `480P`, `768P` (`2K` is not supported)\n- **`MiniMax-H3-Max",
+     "enum": [
+      "480P",
+      "768P",
+      "2K"
+     ]
+    },
+    "duration": {
+     "type": "integer",
+     "description": "Duration of the generated video in seconds. Required, integer. Available values differ by model:\n\n- **`MiniMax-H3`**: `4`–`15`\n- **`MiniMax-H3-Highspeed`**: `4`–`15`\n- **`MiniMax-H3-Lite`**: `4`–`15`\n- **`MiniMax-H3-Max`**: `5`–`15` (4 seconds is not supported)\n- **`MiniMax-H3-Max-Turbo`**: `5`–`15` (4 seconds is not supported)\n- **`MiniMax-H3-MG`**: `4`–`15`\n- **`MiniMax-H3-NC`**: `4`–`15`",
+     "enum": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+     ]
+    },
+    "ratio": {
+     "type": "string",
+     "description": "Aspect ratio of the generated video. Defaults to `adaptive` (the most suitable ratio is chosen automatically based on the input; the actual ratio can be read from the `ratio` field of the query endpoint). Available values: `adaptive`, `21:9`, `16:9`, `4:3`, `1:1`, `3:4`, `9:16`.\n\n**Text-to-video (t2va, content contains only `text`)**: `ratio` is required and cannot be `adaptive`; available values ",
+     "enum": [
+      "adaptive",
+      "21:9",
+      "16:9",
+      "4:3",
+      "1:1",
+      "3:4",
+      "9:16"
+     ]
+    },
+    "extra": {
+     "type": "object",
+     "description": "Additional generation options for `MiniMax-H3-Max` and `MiniMax-H3-Max-Turbo`. Currently only `prompt_expansion_mode` is supported. If `extra` or this property is omitted, `balanced` is used. Do not pass `balance`, an empty string, a Boolean value, or other undeclared fields.",
+     "properties": {
+      "prompt_expansion_mode": {
+       "type": "string",
+       "description": "Prompt expansion mode. `disabled` disables prompt expansion; `balanced` uses balanced expansion and is the default; `quality` prioritizes expansion quality.",
+       "enum": [
+        "disabled",
+        "balanced",
+        "quality"
+       ],
+       "default": "balanced"
+      }
+     },
+     "additionalProperties": false
+    },
+    "generate_audio": {
+     "type": "boolean",
+     "description": "Controls whether the generated video includes audio. Optional; defaults to `true`.\n\n- `true`: output a video with audio.\n- `false`: output a silent video.",
+     "default": true
+    },
+    "callback_url": {
+     "type": "string",
+     "description": "Callback URL for task status changes. Once configured, the MiniMax server first sends a verification request containing a `challenge` field (you must return the `challenge` unchanged within 3 seconds to complete verification); after verification succeeds, it POSTs an update to this URL whenever the task status changes. The push body has the same structure as the response of the [Query Task](/api-r"
+    },
+    "response_format": {
+     "type": "string",
+     "enum": [
+      "task",
+      "flat"
+     ],
+     "default": "task",
+     "description": "Response format.\n\n- `task` (default): returns `{\"task\": {...}}`, with task fields nested under the `task` object.\n- `flat`: task fields are flattened at the top level of the response (including `usage`), matching the shape of `items[]` in the task list response."
+    }
+   },
+   "example": {
+    "model": "MiniMax-H3",
+    "content": [
+     {
+      "type": "text",
+      "text": "A boy playing basketball by the sea"
+     }
+    ],
+    "resolution": "2K",
+    "duration": 5,
+    "ratio": "16:9"
+   }
+  },
+  "ContentItem": {
+   "type": "object",
+   "required": [
+    "type"
+   ],
+   "properties": {
+    "type": {
+     "type": "string",
+     "description": "Type of the input content.",
+     "enum": [
+      "text",
+      "image_url",
+      "video_url",
+      "audio_url"
+     ]
+    },
+    "text": {
+     "type": "string",
+     "description": "Text prompt, **required**: every scenario must include one non-empty `text` describing the desired video. Length is counted by characters, with a maximum of 7000 characters per `text`."
+    },
+    "image_url": {
+     "type": "object",
+     "description": "Image object when `type=image_url` (see the content description above for format / size / dimension / count limits).",
+     "required": [
+      "url"
+     ],
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "Image location. Supported: a public URL; `mm_file://{file_id}` (reference an existing platform file, e.g. an uploaded file or a previous output's file_id); a `data:image/<format>;base64,<Base64>` data URI (`<format>` lowercase)."
+      }
+     }
+    },
+    "video_url": {
+     "type": "object",
+     "description": "Video object when `type=video_url` (reference video, reference scenario only; see the content description above for format / size / duration limits).",
+     "required": [
+      "url"
+     ],
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "Video location. Supported: a public URL; `mm_file://{file_id}` (reference an existing platform file's file_id); a `data:video/mp4;base64,<Base64>` data URI. Note the total request body must be ≤ 64 MB and Base64 inflates size by about 33%, so use a public URL or mm_file:// for large videos."
+      }
+     }
+    },
+    "audio_url": {
+     "type": "object",
+     "description": "Audio object when `type=audio_url` (reference audio, reference scenario only; see the content description above for format / size / duration limits).",
+     "required": [
+      "url"
+     ],
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "Audio location. Supported: a public URL; `mm_file://{file_id}` (reference an existing platform file's file_id); a `data:audio/<format>;base64,<Base64>` data URI (`<format>` lowercase)."
+      }
+     }
+    },
+    "role": {
+     "type": "string",
+     "description": "Position or purpose of the content, conditionally required:\n- `first_frame`: first-frame image (image-to-video; when there is a single image and no role is set, it defaults to first_frame).\n- `last_frame`: last-frame image (image-to-video first & last frame, must be paired with first_frame).\n- `reference_image`: reference image (reference-to-video).\n- `reference_video`: reference video (reference-",
+     "enum": [
+      "first_frame",
+      "last_frame",
+      "reference_image",
+      "reference_video",
+      "reference_audio"
+     ]
+    }
+   }
+  }
+ }
+}

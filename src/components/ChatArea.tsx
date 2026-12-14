@@ -23,7 +23,7 @@ import { translateError, byteplusErrorText, faceBlock } from '../lib/translate-e
 import { isLineFull, joinLine } from '../lib/busy-line';
 import { CATEGORY_META, fileToElementImage, MAX_ELEMENT_IMAGES } from './ElementLibrary';
 import { motion, AnimatePresence } from 'motion/react';
-import { libraryPreviewSrc, libraryOriginalSrc, formatStamp, formatStampFull, copyImageToClipboard, downloadViaProxy, buildDownloadFilename, validateImageFile, validateImageDimensions, validateVideoFile, validateAudioFile, getMediaDurationSec, totalDurationError, createThumbnail, createVideoThumbnail, reuploadFromCache, reuploadFromPath, getFilePath, getCachedBlob, setCachedBlob, cacheFile, cacheFromPath, dataUrlToFile, readCacheAsDataUrl, SourceChangedError } from '../lib/utils';
+import { libraryPreviewSrc, libraryOriginalSrc, formatStamp, formatStampFull, copyImageToClipboard, downloadViaProxy, buildDownloadFilename, validateImageFile, validateImageDimensions, validateVideoFile, validateAudioFile, getMediaDurationSec, totalDurationError, createThumbnail, createVideoThumbnail, reuploadFromCache, reuploadFromPath, getFilePath, getCachedBlob, setCachedBlob, MAX_CACHE_BYTES, cacheFile, cacheFromPath, dataUrlToFile, readCacheAsDataUrl, SourceChangedError } from '../lib/utils';
 
 
 // BytePlus 에셋(asset://) 레퍼런스 자리 — 내려받을 수 없어 그림 대신 표시만(26.11.2301~, lib/byteplus-asset.ts).
@@ -209,7 +209,14 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
   const [srcIdx, setSrcIdx] = useState(0);
   const idxRef = useRef(0);
   const activeSrc = chain[srcIdx] || '';
-  useEffect(() => { idxRef.current = 0; setSrcIdx(0); setFailed(false); }, [chain]);
+  // 화면을 못 푸는 원본(26.12.12~). HappyWan mov 는 ProRes 4444 편집용 원본(30초 1080p ≈ 1GB)이라 크롬이 소리만 내고 화면은
+  // 검다(실측: loadedmetadata 에서 videoWidth 0 · H.264 는 정상). 그런 원본이 걸리면 검은 화면 대신 썸네일 + 안내를 두고,
+  // 회사판은 재생용 사본(H.264 프록시 — 보관할 때 만든다)이 생길 때까지 15초마다 묻다가 생기면 그걸로 튼다.
+  // 개인판은 사본을 만들지 않으므로 묻지 않고 '받아서 편집 프로그램으로' 만 말한다. 모델을 보지 않는다 — 어느 회사 · 어느 코덱이든 같다.
+  const proxySrc = chain.find(isProxySrc) || '';
+  const [noPicture, setNoPicture] = useState(false);
+  const [noPictureGaveUp, setNoPictureGaveUp] = useState(false);
+  useEffect(() => { idxRef.current = 0; setSrcIdx(0); setFailed(false); setNoPicture(false); setNoPictureGaveUp(false); }, [chain]);
   // 다음 단으로. ref 로 세는 이유는 onError 와 fetch 의 catch 가 같은 렌더의 낡은
   // srcIdx 를 함께 보면 한 단을 건너뛰거나 같은 단을 두 번 쓰기 때문이다.
   const goFallback = () => {
@@ -226,7 +233,21 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
   const retry = () => {
     idxRef.current = 0; setSrcIdx(0); setFailed(false); setRetryTick(t => t + 1);
     setFailPosterGone(false); setFailPosterOk(false); setMasterGone(false);
+    setNoPicture(false); setNoPictureGaveUp(false);
   };
+  // 사본이 생겼나 — 첫 1바이트만 묻는다(Range). HEAD 로 물으면 서버가 사본 전체를 NCP 에서 끌어온다. 40분까지만(1GB 받기 · 올리기 · 바꾸기).
+  useEffect(() => {
+    if (!noPicture || !proxySrc || PERSONAL) return;
+    let n = 0, stop = false;
+    const t = window.setInterval(() => {
+      if (++n > 160) { window.clearInterval(t); setNoPictureGaveUp(true); return; }
+      fetch(proxySrc, { headers: { Range: 'bytes=0-0' } })
+        .then(r => { r.body?.cancel().catch(() => {}); if (!stop && (r.ok || r.status === 206)) { window.clearInterval(t); retry(); } })
+        .catch(() => { /* 다음 차례에 */ });
+    }, 15000);
+    return () => { stop = true; window.clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noPicture, proxySrc]);
 
   useEffect(() => {
     if (eager) return; // eager mode: skip observer, mount immediately
@@ -433,10 +454,19 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
     let cancelled = false;
     setLoading(true);
     setFailed(false);
-    fetch(src)
-      .then(r => { if (!r.ok) throw Object.assign(new Error(`status ${r.status}`), { status: r.status }); return r.blob(); })
+    const ac = new AbortController();
+    fetch(src, { signal: ac.signal })
+      .then(r => {
+        if (!r.ok) throw Object.assign(new Error(`status ${r.status}`), { status: r.status });
+        // 큰 원본(편집용 mov 1GB 등, 26.12.12~)은 메모리에 통째로 받지 않는다 — 받기 전에 끊고 주소를 그대로 물려 흘려 튼다
+        // (store 의 미리 받기와 같은 한도). 예전엔 1GB 를 다 받은 뒤에야 재생을 시도했다.
+        const len = Number(r.headers.get('content-length')) || 0;
+        if (len > MAX_CACHE_BYTES) { ac.abort(); return null; }
+        return r.blob();
+      })
       .then(b => {
         if (cancelled) return;
+        if (!b) { setBlobSrc(src); setLoading(false); return; }
         setCachedBlob(src, b); // share with download flow
         const url = URL.createObjectURL(b);
         blobUrlRef.current = url;
@@ -455,6 +485,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
       });
     return () => {
       cancelled = true;
+      ac.abort();
       if (blobUrlRef.current) {
         URL.revokeObjectURL(blobUrlRef.current);
         blobUrlRef.current = null;
@@ -509,6 +540,28 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
             (Microsoft Store의 무료 &ldquo;HEVC Video Extensions&rdquo; 설치 시 재생 가능)
           </p>
         </div>
+      ) : mounted && noPicture ? (
+        // 화면을 못 푸는 원본 — 썸네일을 깔고 아래 띠로 까닭과 할 일을 말한다(실패 화면과 같은 모양).
+        <>
+          {!failPosterGone && failBg && (
+            <img src={failBg} alt="" onError={() => setFailPosterGone(true)} className="absolute inset-0 w-full h-full object-contain" />
+          )}
+          <div className="absolute inset-x-0 bottom-0 px-3 pt-6 pb-2 flex items-end gap-2 bg-gradient-to-t from-black/90 via-black/55 to-transparent">
+            <span data-no-picture className="text-[11px] text-white/90 leading-snug flex-1 text-left">
+              {PERSONAL || !proxySrc
+                ? '편집용 원본(ProRes 등)이라 앱에서는 화면이 나오지 않아요. 영상 다운로드로 받아 편집 프로그램(프리미어 · 다빈치 등)에서 여세요.'
+                : noPictureGaveUp
+                ? '편집용 원본(ProRes 등)이라 앱에서는 화면이 나오지 않아요. 재생용 사본이 아직 없어요 — 다시 확인하거나, 영상 다운로드로 원본을 받으세요.'
+                : '편집용 원본(ProRes 등)이라 앱에서는 화면이 나오지 않아요. 재생용 사본을 만드는 중이에요(큰 파일은 몇 분) — 생기면 바로 바뀌어요. 원본은 영상 다운로드로.'}
+            </span>
+            {!PERSONAL && proxySrc && (
+              <button onClick={retry}
+                className="shrink-0 text-[11px] text-white/85 hover:text-white bg-white/15 hover:bg-white/25 border border-white/25 rounded-md px-2.5 py-1 transition-colors">
+                다시 확인
+              </button>
+            )}
+          </div>
+        </>
       ) : mounted && failed ? (
         // 목록의 마지막 단까지 죽었다. 죽은 src 를 <video> 에 물려 검은 상자를 남기는
         // 대신, 왜 못 보는지 말해준다.
@@ -576,6 +629,8 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
           // 4k 는 blob 을 거치지 않고 직접 스트리밍하므로, 보관 전 404 는 여기서 잡힌다.
           // 더 내려갈 단이 없으면 failed 를 세운다 — 안 그러면 검은 상자로 남는다.
           onError={() => { if (!goFallback()) setFailed(true); }}
+          // 화면을 못 풀었다(소리만 — ProRes 등 편집용 코덱, 26.12.12~). 사본(프록시)을 튼 게 아니면 검은 화면 대신 안내로.
+          onLoadedMetadata={(e) => { const v = e.currentTarget; if (v.videoWidth === 0 && !isProxySrc(activeSrc)) { autoPause(v); setNoPicture(true); } }}
           // 포스터가 없어서 영상을 띄운 경우, 첫 프레임을 떠서 올려둔다. 다음부터는
           // 이 카드도 16~34KB 이미지로 뜬다. 코덱이 없어 디코딩이 안 되면 여기까지
           // 오지 않으므로(onError 로 빠진다) 아무 기록도 남기지 않고, 다음 기회에 다시 한다.
@@ -621,7 +676,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
         />
       )}
       {/* 장면 캡처 — 오른쪽 위, 커서를 올렸을 때. 갤러리는 채택 별 왼쪽. 누르는 순간 하얗게 한 번 번쩍인다. */}
-      {clip && !showPoster && mounted && (blobSrc || is4k) && !failed && !(is4k && !CAN_PLAY_HEVC) && (
+      {clip && !showPoster && mounted && (blobSrc || is4k) && !failed && !noPicture && !(is4k && !CAN_PLAY_HEVC) && (
         <>
           {flash > 0 && (
             <motion.div key={flash} initial={{ opacity: 0.5 }} animate={{ opacity: 0 }} transition={{ duration: 0.35, ease: 'easeOut' }}

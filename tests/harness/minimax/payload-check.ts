@@ -11,6 +11,32 @@ let pass = 0, fail = 0;
 const fails: string[] = [];
 const ok = (cond: boolean, name: string, detail = '') => { if (cond) pass++; else { fail++; fails.push(`${name}${detail ? ' — ' + detail : ''}`); } };
 
+// ── 공식 기계 스키마(openapi-v2.json — MiniMax 가 내는 OpenAPI JSON, 12/14 받음)에도 대 본다(26.12.14~) ──
+// 위 규칙(minimax-rules.mjs)은 사람이 문서를 옮긴 것이라, MiniMax 가 스펙을 바꾸면 JSON 을 다시 받아 이 검사로 바로 잡는다.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const OAS = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'openapi-v2.json'), 'utf8')).schemas;
+function officialInvalid(b: any): string {
+  const R = OAS.VideoGenerationV2Req, C = OAS.ContentItem;
+  for (const k of R.required) if (b[k] === undefined) return `필수 칸 없음 ${k}`;
+  for (const [k, v] of Object.entries(b)) {
+    const p = R.properties[k];
+    if (!p) return `모르는 칸 ${k}`;
+    if (p.enum && !p.enum.includes(v)) return `${k}=${JSON.stringify(v)} 목록 밖`;
+    if (p.type === 'integer' && !Number.isInteger(v)) return `${k} 정수 아님`;
+    if (p.type === 'boolean' && typeof v !== 'boolean') return `${k} 참거짓 아님`;
+    if (p.type === 'array' && !Array.isArray(v)) return `${k} 배열 아님`;
+  }
+  for (const it of b.content) {
+    for (const k of Object.keys(it)) if (!C.properties[k]) return `content 모르는 칸 ${k}`;
+    if (!C.properties.type.enum.includes(it.type)) return `content.type ${it.type}`;
+    if (it.role !== undefined && !C.properties.role.enum.includes(it.role)) return `content.role ${it.role}`;
+    if (it.type !== 'text' && (typeof it[it.type]?.url !== 'string' || Object.keys(it[it.type]).some((k) => k !== 'url'))) return `${it.type}.url 모양`;
+  }
+  return '';
+}
+
 // 앱이 보내기 전에 하는 일(store applyModeConstraints) — 프레임 모드는 adaptive 로, 글→영상의 adaptive 는 기본 16:9 로.
 const constrain = (mode: string, ratio: string) => (mode.startsWith('image_to_video') ? 'adaptive' : mode === 'text_to_video' && ratio === 'adaptive' ? '16:9' : ratio);
 const img = (role?: string) => ({ type: 'image_url', image_url: { url: 'https://r2.example/a.png?X-Amz-Signature=x' }, ...(role ? { role } : {}) });
@@ -37,6 +63,8 @@ for (const model of Object.keys(MM_RES_OF)) for (const [mode, sets] of Object.en
     made++;
     const why = mmInvalid(r.body, JSON.stringify(r.body).length);
     ok(!why, `만든 요청이 규칙을 지킴: ${name}`, why);
+    const off = officialInvalid(r.body);
+    ok(!off, `만든 요청이 공식 스키마(OpenAPI)를 지킴: ${name}`, off);
     ok(okRes && okDur, `해상도 · 길이가 맞을 때만 만듦: ${name}`);
     ok((r.body as any).generate_audio === audio, `소리 값 그대로: ${name}`);
   } else {
