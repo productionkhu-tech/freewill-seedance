@@ -9,7 +9,7 @@ import { certifyPhoto, certifyVideo, subscribeVideoBp, videoBpState } from '../l
 import { sameVersion, subscribeSame } from '../lib/same-pixels';
 import { normalizeAssetRef } from '../lib/byteplus-asset';
 import { PersonalKeysCard } from './PersonalKeys';
-import { klHasOf, klAudioChoices, klAudioFor, klMultiShot, klMultiShotFor, klHdrModel, klHdrOk, type KlAudio } from '../lib/kling';
+import { klHasOf, klAudioChoices, klAudioFor, klMultiShot, klMultiShotFor, type KlAudio } from '../lib/kling';
 import { MiniToggle } from './MiniToggle';
 import { Crown } from 'lucide-react';
 import { groupModelsByCompany, isSotaModel, companyLabel, providerOf } from '../lib/model-groups';
@@ -470,11 +470,11 @@ export function SettingsPanel() {
   const isHw = modelProvider(settings.model) === 'alibaba';
   // MiniMax(26.12.12~)도 BytePlus 것을 감춘다 — 편집 · 연장 · 마지막 프레임이 없어 그 칸들은 저절로 안 보인다.
   const isMm = modelProvider(settings.model) === 'minimax';
-  // Kling(26.12.15~)도 BytePlus 것을 감춘다. 소리 · HDR · 멀티샷은 아래 klOptions 한 덩어리(규칙은 src/lib/kling.ts 한 곳 — 보내기도 같은 함수로 거절한다).
+  // Kling(26.12.15~)도 BytePlus 것을 감춘다. 소리 · 멀티샷은 아래 klOptions 한 덩어리(규칙은 src/lib/kling.ts 한 곳 — 보내기도 같은 함수로 거절한다).
   const isKl = modelProvider(settings.model) === 'kling';
   // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · MiniMax · Kling · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
   const offBp = isHw || isMm || isKl || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
-  // ── Kling 소리 · HDR · 멀티샷(26.12.15~) ──
+  // ── Kling 소리 · 멀티샷(26.12.15~) ──
   // 고를 수 있는 값이 모델 × 모드 × 넣은 영상(참고 · 편집)에 따라 달라진다 — 패널은 지금 넣은 것으로 계산해 보이고, 안 되는 칸은 잠가 실제로 나갈 값을 보인다
   // (화면에서 보내면 그 값으로 나간다 — klPayload 와 같은 함수). 저장값은 고치지 않는다(모드를 바꾸면 돌아온다 — 위 'DISPLAY flags' 규칙).
   const klOptions = isKl ? (() => {
@@ -492,16 +492,11 @@ export function SettingsPanel() {
     const otherThan = (not: KlAudio): KlAudio => choices.find(c => c !== not) ?? klAudioFor(settings.model, settings.mode, has, undefined);
     // 칸마다 [체크박스 | 이름 + 그 아래 설명] 한 모양(12/15 사용자 "설명 열도 별로고 깔끔하지도 않고") — 설명은 이름 아래 같은 줄에 맞춘다
     //   (예전엔 ml-6 으로 밀어 체크박스 폭과 어긋났고, 이름 옆 · 칸 밖 글이 섞여 있었다). 못 바꾸는 칸은 잠근 체크박스 + 까닭 한 줄, 어긋난 값은 주황 한 줄.
-    const genNote = !genOpen ? (!choices.includes('native') ? (choices.includes('original') ? '편집에서는 소리를 새로 만들 수 없어요' : '참고 영상을 넣으면 소리를 만들 수 없어요')
-      : shownAudio === 'original' ? '원본 소리를 쓰는 동안은 꺼져요' : '4.0 은 소리를 늘 같이 만들어요') : undefined;
+    const genNote = genOpen ? undefined : showOrig ? '편집에서는 소리를 새로 만들 수 없어요' : '참고 영상을 넣으면 소리를 만들 수 없어요';
     const ms = klMultiShot(settings.model, settings.mode, has);
     const msShown = klMultiShotFor(settings.model, settings.mode, has, settings.multi_shot) ?? true;
-    const hdrModel = klHdrModel(settings.model), hdrOk = klHdrOk(settings.model, settings.resolution);
-    const family4 = /^kling-4\.0/.test(settings.model);
     const code = (t: string) => <span className="font-mono text-[10.5px] text-gray-500">{t}</span>;
-    const shotHint = family4
-      ? <>4.0 이 알아서 컷을 나눠요<br />직접 나누려면 {code('Shot 1 (5s): …')}</>
-      : <>컷을 나누려면 프롬프트에 {code('shot 1, 3, 장면;')}<br />최대 6컷 · 컷당 1초 이상 · 합 = 영상 길이</>;
+    const shotHint = <>컷을 나누려면 프롬프트에 {code('shot 1, 3, 장면;')}<br />최대 6컷 · 컷당 1초 이상 · 합 = 영상 길이</>;
     const row = (o: { on: boolean; locked?: boolean; title: string; note?: ReactNode; tag: string; onChange?: (v: boolean) => void }) => (
       <label className={`flex items-start gap-2 ${o.locked ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
         <input type="checkbox" checked={o.on} disabled={o.locked} onChange={(e) => o.onChange?.(e.target.checked)} className="rounded text-[#0071e3] dark:text-[#4da3ff] focus:ring-[#0071e3] shrink-0 mt-[3px]" {...{ [o.tag]: '' }} />
@@ -513,15 +508,11 @@ export function SettingsPanel() {
     );
     return (
       <div className="space-y-3" data-kling-options>
-        <div {...(choices.length === 1 && choices[0] === 'native' ? { 'data-kl-audio-always': '' } : {})}>
-          {row({ on: shownAudio === 'native', locked: !genOpen, title: 'Generate Audio', note: genNote, tag: 'data-kl-audio-gen', onChange: (v) => setAudio(v ? 'native' : otherThan('native')) })}
-        </div>
+        {row({ on: shownAudio === 'native', locked: !genOpen, title: 'Generate Audio', note: genNote, tag: 'data-kl-audio-gen', onChange: (v) => setAudio(v ? 'native' : otherThan('native')) })}
         {showOrig && row({ on: shownAudio === 'original', title: 'Keep Original Audio', note: '넣은 영상의 소리를 그대로 써요', tag: 'data-kl-audio-orig', onChange: (v) => setAudio(v ? 'original' : otherThan('original')) })}
-        {hdrModel && row({ on: !!settings.hdr && hdrOk, locked: !hdrOk, title: 'HDR', note: hdrOk ? '1080p · 4K 에서 켤 수 있어요' : '720p 는 안 돼요 — 1080p · 4K 로 올리면 켜져요', tag: 'data-kl-hdr', onChange: (v) => updateProjectSettings(project.id, { hdr: v }) })}
         {ms.shown ? row({ on: msShown, locked: ms.fixed !== undefined, title: 'Multi-shot', tag: 'data-kl-multishot',
             note: ms.fixed === false ? '편집에서는 쓸 수 없어요' : !msShown ? '한 컷으로 만들어요' : ms.fixed ? <>참고 영상을 넣으면 늘 켜져요<br />{shotHint}</> : shotHint,
-            onChange: (v) => updateProjectSettings(project.id, { multi_shot: v }) })
-          : family4 ? <div data-kl-multishot-auto>{row({ on: true, locked: true, title: 'Multi-shot', note: shotHint, tag: 'data-kl-multishot' })}</div> : null}
+            onChange: (v) => updateProjectSettings(project.id, { multi_shot: v }) }) : null}
       </div>
     );
   })() : null;

@@ -502,8 +502,8 @@ function signedTrackerUrl(base: string): string {
 // hw: HappyWan 이 성공했을 때의 사용량(초 · 해상도). 알리바바는 작업 기록을 24시간만 두므로 보고에 필요한 값을 처음 본 순간
 //   디스크에 남긴다 — 시트 보고가 늦어져도(GAS 가 아직 안 나감 · 연결 끊김) 알리바바에 다시 묻지 않고 이 값으로 보낸다.
 // provider: 'minimax'(26.12.12~)도 같은 모양 — hw 에 MiniMax 사용량(나온 초 · 해상도 · 넣은 사진 수 images)을 남겨 같은 시트 탭(usage_sec)으로 보낸다.
-// provider: 'kling'(26.12.15~)도 같은 모양 — hw 에 소리(sound) · HDR(dr)을 더 남겨 시트 탭 usage_kl 로 보낸다. kl = 보낼 때 고른 값(3.0 계열 길이 · 소리 · HDR — 조회 답에 없다).
-type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number; sound?: string; dr?: string };
+// provider: 'kling'(26.12.15~)도 같은 모양 — hw 에 소리(sound)를 더 남겨 시트 탭 usage_kl 로 보낸다. kl = 보낼 때 고른 값(길이 · 소리 — 조회 답에 없다).
+type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number; sound?: string };
 type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax' | 'kling'; model?: string; hw?: HwUsage; kl?: KlReq };
 const taskToProject = new Map<string, TaskProject>();
 // Same directory CACHE_DIR resolves to further down (userData/media-cache in the packaged
@@ -529,9 +529,9 @@ function loadTaskProjects() {
         model: String(v.hw.model || ''), resolution: String(v.hw.resolution || ''), ratio: String(v.hw.ratio || ''),
         inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0,
         ...(Number.isFinite(Number(v.hw.images)) && v.hw.images !== undefined ? { images: Number(v.hw.images) } : {}),
-        ...(typeof v.hw.sound === 'string' && v.hw.sound ? { sound: v.hw.sound } : {}), ...(typeof v.hw.dr === 'string' && v.hw.dr ? { dr: v.hw.dr } : {}) } : undefined;
+        ...(typeof v.hw.sound === 'string' && v.hw.sound ? { sound: v.hw.sound } : {}) } : undefined;
       const kl = v.kl && typeof v.kl === 'object' ? { res: String(v.kl.res || ''), dur: Number(v.kl.dur) || 0, audio: String(v.kl.audio || ''),
-        ...(typeof v.kl.dr === 'string' && v.kl.dr ? { dr: v.kl.dr } : {}), inSec: Number(v.kl.inSec) || 0, ...(typeof v.kl.ratio === 'string' && v.kl.ratio ? { ratio: v.kl.ratio } : {}) } : undefined;
+        inSec: Number(v.kl.inSec) || 0, ...(typeof v.kl.ratio === 'string' && v.kl.ratio ? { ratio: v.kl.ratio } : {}) } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
         ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}),
@@ -3644,7 +3644,7 @@ async function startServer() {
       project_id: t.projectId || '',
       task_id: taskId,
       // MiniMax(26.12.12~)도 같은 탭 · 같은 칸 — provider 로 가른다. 넣은 사진 수(input_image_count)는 MiniMax 만(5장 넘으면 장당 값이 붙는다).
-      // Kling(26.12.15~)은 시트 탭 usage_kl — 소리(sound) · HDR(dynamic_range, 4.0 계열만) 칸이 더 있다(트래커_보고_규격.md 3-2-1).
+      // Kling(26.12.15~)은 시트 탭 usage_kl — 소리(sound) 칸이 더 있다(트래커_보고_규격.md 3-2-1). HDR(dynamic_range)은 4.0 계열만이라 12/16 4.0 을 빼며 안 보낸다.
       provider: t.provider === 'minimax' ? 'minimax' : t.provider === 'kling' ? 'kling' : 'alibaba',
       model: t.hw.model,
       resolution: t.hw.resolution,
@@ -3652,7 +3652,7 @@ async function startServer() {
       input_video_sec: t.hw.inSec,
       output_video_sec: t.hw.outSec,
       ...(t.provider === 'minimax' && t.hw.images !== undefined ? { input_image_count: t.hw.images } : {}),
-      ...(t.provider === 'kling' ? { sound: t.hw.sound || 'off', ...(t.hw.dr ? { dynamic_range: t.hw.dr } : {}) } : {}),
+      ...(t.provider === 'kling' ? { sound: t.hw.sound || 'off' } : {}),
       source: 'app',
       // 끝난 시각으로 적는다(알리바바 end_time) — 늦게 보내도 그날 · 그 주에 들어가게. 모르면 지금.
       timestamp: t.hw.endAt > 0 ? t.hw.endAt : Date.now(),
@@ -4062,12 +4062,11 @@ async function startServer() {
   // 만들기는 fetchUnlessSent 로 한 번만 — 보내던 중 끊기면 다시 보내지 않는다(두 번 과금). 대신 우리가 붙인 external_task_id 로 한 번 물어 작업 번호를 되찾는다.
   // 조회는 위 klQuery(진행 중 15초 기억). 취소 API 는 없다(아래 DELETE 가 409 로 답한다). 개인판은 원천 길에서만(personalRouteRefusal).
   const klSeen = new Map<string, { at: number; data: any }>();
-  // 보낼 때 고른 값(시트 usage_kl 의 3.0 길이 · 소리 · HDR · 넣은 영상 초) — 조회 답에 없는 것만.
+  // 보낼 때 고른 값(시트 usage_kl 의 길이 · 소리 · 넣은 영상 초) — 조회 답에 없는 것만.
   const klReqOf = (kind: string, model: string, settings: Record<string, unknown>, inSec: number): KlReq => ({
     res: String(settings.resolution || ''), dur: Number(settings.duration) || 0,
-    // 소리 칸을 안 보낸 자리(4.0 계열 t2v · i2v)는 늘 native, 3.0 계열 기본은 off(문서) — '요청에서 뺐으면 기본값을 적어 보낸다'(트래커 규격).
-    audio: typeof settings.audio === 'string' ? settings.audio : (/^kling-4\.0/.test(model) ? 'native' : 'off'),
-    ...(/^kling-4\.0/.test(model) ? { dr: settings.dynamic_range === 'hdr' ? 'hdr' : 'sdr' } : {}),
+    // 소리 칸을 안 보냈으면 문서 기본 off — '요청에서 뺐으면 기본값을 적어 보낸다'(트래커 규격).
+    audio: typeof settings.audio === 'string' ? settings.audio : 'off',
     inSec: Number.isFinite(inSec) && inSec > 0 ? Math.round(inSec * 100) / 100 : 0,
     ...(typeof settings.aspect_ratio === 'string' ? { ratio: settings.aspect_ratio } : kind === 'text-to-video' ? {} : { ratio: 'adaptive' }),
   });
@@ -4098,7 +4097,7 @@ async function startServer() {
     if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
     // 보내는 칸은 문서에 있는 것만(모르는 칸은 거절될 수 있다) — 화면이 만든 값 그대로(검사는 화면 klPayload · Kling 이 한다).
     const settings: Record<string, unknown> = {};
-    for (const k of ['resolution', 'dynamic_range', 'aspect_ratio', 'duration', 'audio', 'multi_shot']) if (st[k] !== undefined) settings[k] = st[k];
+    for (const k of ['resolution', 'aspect_ratio', 'duration', 'audio', 'multi_shot']) if (st[k] !== undefined) settings[k] = st[k];
     const contents = Array.isArray(body.contents) ? body.contents : [];
     const send: Record<string, unknown> = kind === 'text-to-video' ? { prompt: String(body.prompt || '') } : { contents };
     send.settings = settings;
@@ -4118,7 +4117,7 @@ async function startServer() {
       taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'kling', model, kl: klReqOf(kind, model, settings, inSec) });
       taskProjectAt.set(taskId, Date.now());
       saveTaskProjects();
-      console.log(`[Kling] 만듦${recovered ? '(끊긴 답에서 되찾음)' : ''} ${taskId} (${model} · ${kind} · ${String(settings.resolution || '')}${settings.dynamic_range === 'hdr' ? ' HDR' : ''} · ${settings.duration === undefined ? '자동' : `${String(settings.duration)}초`} · 소리 ${String(settings.audio ?? '-')} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
+      console.log(`[Kling] 만듦${recovered ? '(끊긴 답에서 되찾음)' : ''} ${taskId} (${model} · ${kind} · ${String(settings.resolution || '')} · ${settings.duration === undefined ? '자동' : `${String(settings.duration)}초`} · 소리 ${String(settings.audio ?? '-')} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
       res.json({ id: taskId, status: 'queued', provider: 'kling', request_id: requestId });
     };
     try {

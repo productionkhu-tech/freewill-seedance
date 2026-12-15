@@ -1016,10 +1016,8 @@ export interface GenerationSettings {
   draft?: boolean;
   // Kling(26.12.15~, src/lib/kling.ts) 만 읽는다 — 다른 모델은 이 셋이 있어도 보내지 않는다(요청이 바이트 그대로).
   //   audio_mode  소리: native(새로 만듦) · off(없음) · original(넣은 영상의 소리 유지). 없으면 그 모델 · 모드의 기본(klAudioChoices 첫 값).
-  //   hdr         4.0 의 1080p · 4k 에서만 나간다(settings.dynamic_range).
-  //   multi_shot  3.0 · 3.0 Omni 의 멀티샷(한 편 안에서 컷 나눔). 없으면 켜짐(문서 기본 true). 4.0 계열은 늘 켜짐이라 칸이 없다.
+  //   multi_shot  3.0 · 3.0 Omni 의 멀티샷(한 편 안에서 컷 나눔). 없으면 켜짐(문서 기본 true).
   audio_mode?: 'native' | 'off' | 'original';
-  hdr?: boolean;
   multi_shot?: boolean;
 }
 
@@ -1699,12 +1697,12 @@ const MINIMAX = {
   noAdaptive: ['text_to_video'] as GenerationMode[],
 };
 
-// ── Kling 4.0 · 4.0 Flash · 3.0 · 3.0 Omni (26.12.15~) — 다섯 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────────────
+// ── Kling 3.0 · 3.0 Omni (26.12.15~) — 다섯 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────────────
 // 모델 × 모드 규칙의 원본은 src/lib/kling.ts 머리 주석과 KL_SPEC 이다(여기 숫자는 패널 · 첨부 검사용 사본 — 바꿀 땐 둘 다).
 //   비율이 민감하다: 글→영상은 adaptive 없음(noAdaptive) · 프레임 모드는 비율 칸이 없다(첫 사진을 따름 — adaptiveOnly) · 편집은 원본을 따름(adaptiveOnly) ·
-//   4.0 계열 레퍼런스만 adaptive 를 고를 수 있다 · 3.0 Omni 레퍼런스는 비율을 꼭 적는다(noAdaptive). 3.0 계열 비율은 16:9 · 9:16 · 1:1 셋.
-//   소리 · HDR · 멀티샷은 Kling 칸(audio_mode · hdr · multi_shot — 패널의 Kling 블록)으로 — 넣은 영상에 따라 고를 수 있는 값이 달라진다(klAudioChoices · klMultiShot).
-const KLING_SHAPE_4 = { image: { minPx: 300, maxPx: 20000, maxRatio: 2.5 }, video: { minPx: 700, maxPx: 4553, maxRatio: 2.5, maxMB: 300 } } as MediaShape;
+//   3.0 Omni 레퍼런스는 비율을 꼭 적는다(noAdaptive). 비율은 16:9 · 9:16 · 1:1 셋.
+//   4.0 · 4.0 Flash 는 12/16 뺐다(리소스 팩을 따로 사야 쓴다 — 넣었던 판은 커밋 ff56bba).
+//   소리 · 멀티샷은 Kling 칸(audio_mode · multi_shot — 패널의 Kling 블록)으로 — 넣은 영상에 따라 고를 수 있는 값이 달라진다(klAudioChoices · klMultiShot).
 const KLING_SHAPE_3 = { image: { minPx: 300, maxPx: 20000, maxRatio: 2.5 }, video: { minPx: 700, maxPx: 4553, maxRatio: 2, maxMB: 200 } } as MediaShape;
 const KLING = { provider: 'kling' as const, noLastFrame: true, audMax: 0, editVidMax: 1, editRefVideoMinSec: 3 };
 export const MODELS: {
@@ -1794,33 +1792,14 @@ export const MODELS: {
     defaults: { resolution: '768p', ratio: '16:9', duration: 5 },
     notes: ['MiniMax H3 의 빠른 판 — 기능은 같고 해상도는 480p · 768p 까지(2k 없음). 같은 해상도면 H3 보다 싸다(768p 기준 약 3/4).',
       '팀에 MiniMax 키가 있을 때만 보인다. 동시 30개 한도(계정)를 H3 와 같이 쓴다.'] },
-  // ── Kling (26.12.15~) — 위 KLING 주석. 4.0 이 기본 판(1080p · 4K · HDR), Flash 는 720p 싼 판, 3.0 · 3.0 Omni 는 멀티샷 칸이 있는 앞 세대. ──
-  { id: 'kling-4.0', name: 'Kling 4.0', ...KLING, res: ['720p', '1080p', '4k'], dur: [3, 30] as [number, number],
-    modes: ['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference', 'edit_video'] as GenerationMode[],
-    ratios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], noAdaptive: ['text_to_video'] as GenerationMode[],
-    adaptiveOnly: ['image_to_video_first', 'image_to_video_first_last', 'edit_video'] as GenerationMode[],
-    imgMax: 10, vidMax: 5, refTotalMax: 15, refVideoSec: 30, mediaShape: KLING_SHAPE_4,
-    defaults: { resolution: '1080p', ratio: '16:9', duration: 5 },
-    notes: ['Kling 모델 — 팀에 Kling 키가 있을 때만 보인다(개인판은 내 키). 720p · 1080p · 4k · HDR(1080p · 4k 에서 hdr:true) · 길이 3~30초 또는 -1(자동 — 프롬프트 · 원본 영상 · 10초).',
-      '소리는 늘 함께 만들어진다. 레퍼런스 · 편집에 영상을 넣으면 audio_mode:\'original\' 로 그 영상의 소리를 유지할 수 있다. 멀티샷(컷 나눔)도 늘 켜져 있다 — 프롬프트에 컷을 적는다.',
-      '비율: 글→영상은 21:9 · 16:9 · 9:16 · 1:1 · 4:3 · 3:4 중 하나(adaptive 없음) · 첫(+끝) 프레임은 첫 사진을 따른다 · 편집은 원본을 따른다 · 레퍼런스만 adaptive 가능.',
-      '레퍼런스는 사진 10 · 영상 5(각 3~30초 · 합계 30초), 모두 15개까지 · 편집은 영상 1개(+사진). 프롬프트의 [Image 1] · [Video 1] 은 보낼 때 @image_01 · @video_1 로 바뀐다.',
-      '생성 중 취소는 없다(Kling 에 취소 API 가 없음). BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다.'] },
-  { id: 'kling-4.0-flash', name: 'Kling 4.0 Flash', ...KLING, res: ['720p'], dur: [3, 20] as [number, number],
-    modes: ['text_to_video', 'image_to_video_first', 'multimodal_reference', 'edit_video'] as GenerationMode[],
-    ratios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'], noAdaptive: ['text_to_video'] as GenerationMode[],
-    adaptiveOnly: ['image_to_video_first', 'edit_video'] as GenerationMode[],
-    imgMax: 10, vidMax: 5, refTotalMax: 15, refVideoSec: 20, mediaShape: KLING_SHAPE_4,
-    defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
-    notes: ['Kling 4.0 의 싼 판 — 720p 만 · HDR 없음 · 길이 3~20초 또는 -1(자동). 첫 프레임만(끝 프레임 없음). 레퍼런스 영상은 합계 20초.',
-      '팀에 Kling 키가 있을 때만 보인다. 소리 · 멀티샷 · 비율 규칙은 4.0 과 같다.'] },
+  // ── Kling (26.12.15~) — 위 KLING 주석. 3.0(글 · 프레임) · 3.0 Omni(프레임 · 레퍼런스 · 편집), 멀티샷 칸이 있다. ──
   { id: 'kling-3.0', name: 'Kling 3.0', ...KLING, res: ['720p', '1080p', '4k'], dur: [3, 15] as [number, number], noAutoDuration: true,
     modes: ['text_to_video', 'image_to_video_first', 'image_to_video_first_last'] as GenerationMode[],
     ratios: ['16:9', '9:16', '1:1'], noAdaptive: ['text_to_video'] as GenerationMode[],
     adaptiveOnly: ['image_to_video_first', 'image_to_video_first_last'] as GenerationMode[],
     imgMax: 2, vidMax: 0, mediaShape: KLING_SHAPE_3,
     defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
-    notes: ['Kling 앞 세대 — 글→영상 · 첫(+끝) 프레임만. 720p · 1080p · 4k · 길이 3~15초(자동 없음) · 비율 16:9 · 9:16 · 1:1 · 프롬프트 3072자.',
+    notes: ['Kling 3.0 — 글→영상 · 첫(+끝) 프레임만. 팀에 Kling 키가 있을 때만 보인다(개인판은 내 키). 720p · 1080p · 4k · 길이 3~15초(자동 없음) · 비율 16:9 · 9:16 · 1:1 · 프롬프트 3072자.',
       '소리는 audio_mode native(켬) · off(끔, 기본) · 멀티샷 multi_shot(기본 켜짐) — 켜 두면 프롬프트에 "shot 1, 3, …; shot 2, 2, …;" 처럼 컷(1~6개 · 초 합 = 전체 길이)을 적을 수 있다.'] },
   { id: 'kling-3.0-omni', name: 'Kling 3.0 Omni', ...KLING, res: ['720p', '1080p', '4k'], dur: [3, 15] as [number, number], noAutoDuration: true,
     modes: ['image_to_video_first', 'image_to_video_first_last', 'multimodal_reference', 'edit_video'] as GenerationMode[],
@@ -1829,7 +1808,8 @@ export const MODELS: {
     imgMax: 7, vidMax: 1, refTotalMax: 8, refVideoSec: 15.5, mediaShape: KLING_SHAPE_3,
     defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
     notes: ['Kling 3.0 의 레퍼런스 · 편집 판 — 글→영상은 없다. 720p · 1080p · 4k · 길이 3~15초(자동 없음) · 레퍼런스는 비율을 꼭 고른다(16:9 · 9:16 · 1:1).',
-      '레퍼런스: 사진 7(영상을 넣으면 4) · 영상 1(3~15.5초). 영상을 넣으면 소리는 없음(off)만 · 멀티샷은 켜짐만. 편집: 영상 1개 · 소리는 off 또는 original(원본 유지) · 멀티샷 없음.'] },
+      '레퍼런스: 사진 7(영상을 넣으면 4) · 영상 1(3~15.5초). 영상을 넣으면 소리는 없음(off)만 · 멀티샷은 켜짐만. 편집: 영상 1개 · 소리는 off 또는 original(원본 유지) · 멀티샷 없음.',
+      '프롬프트의 [Image 1] · [Video 1] 은 보낼 때 @image_01 · @video_1 로 바뀐다. 생성 중 취소는 없다(Kling 에 취소 API 가 없음). BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다.'] },
   // ── Seedance 2.5 (official, 2026-08-07) ─────────────────────────────────────────────
   // The demo endpoint that used to sit beside this row was retired 2026-08-14; projects
   // saved on it are moved here at hydration (LEGACY_MODEL_IDS in src/lib/model-access.ts),
@@ -2465,8 +2445,10 @@ export function settingsDefaultsFor(model: string, mode: GenerationMode): { reso
 // Which backend a model routes to. Gemini Omni → Interactions API (server
 // /api/gemini/*, key NANOBANANA_STUDIO_KEY); everything else → BytePlus. This is
 // the single switch the send path / settings UI branch on. Default byteplus.
+// 표에 없는 kling-* (12/16 뺀 4.0 · 4.0 Flash — 12/15 시험판에서 저장된 프로젝트 · 카드)는 BytePlus 로 떨어지지 않고 Kling 길에 남는다 —
+// 거기서 klPayload 가 '없는 모델' 로 거절한다(나가지 않음 · 과금 없음). 예전엔 BytePlus 에 model 'kling-4.0' 으로 나갔다(시험 cases/kling 10-1).
 export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' | 'kling' {
-  return MODELS.find(m => m.id === model)?.provider || 'byteplus';
+  return MODELS.find(m => m.id === model)?.provider || (/^kling-/.test(String(model || '')) ? 'kling' : 'byteplus');
 }
 // 작업 조회 · 취소 주소 — 카드의 모델로 고른다(26.12.08~ HappyWan · 26.12.12~ MiniMax). 서버가 그 회사 응답을 BytePlus 모양으로 바꿔 주므로
 // 폴링 · 취소 코드는 같다. 모르는 모델 · 옛 카드는 BytePlus 그대로. 카드의 모델(usedSettings.model)은 저장되므로 껐다 켜도 같은 길로 묻는다.

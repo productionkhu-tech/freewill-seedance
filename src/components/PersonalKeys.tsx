@@ -82,7 +82,7 @@ export function PersonalKeysCard() {
                 <Chip on={s.byteplus.set} label="BytePlus" detail={s.byteplus.set ? ` ••••${s.byteplus.tail}` : ' 시댄스용'} />
                 <Chip on={!!s.happywan?.set} label="HappyWan" detail={s.happywan?.set ? ` ••••${s.happywan.tail}` : ' 알리바바'} />
                 <Chip on={!!s.minimax?.set} label="MiniMax" detail={s.minimax?.set ? ` ••••${s.minimax.tail}` : ' H3'} />
-                <Chip on={!!s.kling?.set} label="Kling" detail={s.kling?.set ? ` ••••${s.kling.tail}` : ' 3.0 · 4.0'} />
+                <Chip on={!!s.kling?.set} label="Kling" detail={s.kling?.set ? ` ••••${s.kling.tail}` : ' 3.0 · 3.0 Omni'} />
                 <Chip on={s.gemini.set} label="Gemini" detail={s.gemini.set ? ` ••••${s.gemini.tail}` : ' 옴니용'} />
               </>
             )}
@@ -288,7 +288,7 @@ export function PersonalKeysDialog() {
         </div>
 
         <div className={card} data-kling-card>
-          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Kling <span className="text-black/40 dark:text-white/40 font-normal">선택 · Kling 3.0 · 3.0 Omni · 4.0 · 4.0 Flash 모델용</span></label>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Kling <span className="text-black/40 dark:text-white/40 font-normal">선택 · Kling 3.0 · 3.0 Omni 모델용</span></label>
           {savedLine(!!s?.kling?.set, ` ••••${s?.kling?.tail || ''}`, 'kling')}
           <input type="password" autoComplete="off" spellCheck={false} value={kl} onChange={(e) => setKl(e.target.value)} placeholder={s?.kling?.set ? '바꾸려면 새 키를 넣으세요' : 'Kling API Key'} className={input} data-key-input="kling" />
           <p className="text-[11px] text-black/45 dark:text-white/45">Kling 개발자 콘솔(싱가포르) › API Key 에서 만든 새 키 하나예요 — 옛 Access Key · Secret Key 짝은 안 돼요. 리소스 팩이 있어야 생성돼요. Atlas Cloud 길에는 Kling 이 없어요. 레퍼런스를 보내려면 위 R2 도 필요해요.</p>

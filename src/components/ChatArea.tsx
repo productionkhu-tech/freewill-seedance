@@ -1194,9 +1194,8 @@ const baseSettingsTags = (us: any, videoUrl?: string): string[] => {
     const fmt = fromUrl || resolveOutputFormat(us.model, us.output_format);
     if (fmt) tags.push(fmt.toLowerCase());
   }
-  // Kling(26.12.15~) — 실제로 나간 HDR · 소리 · 멀티샷(보낼 때 usedSettings 에 적은 값). HDR 은 해상도 칩에 붙인다("4K HDR").
+  // Kling(26.12.15~) — 실제로 나간 소리 · 멀티샷(보낼 때 usedSettings 에 적은 값).
   if (modelProvider(us.model) === 'kling') {
-    if (us.hdr) tags[2] = `${res} HDR`;
     if (us.audio_mode) tags.push(us.audio_mode === 'native' ? '소리' : us.audio_mode === 'original' ? '원본 소리' : '무음');
     if (us.multi_shot !== undefined) tags.push(us.multi_shot ? '멀티샷' : '단일샷');
   }

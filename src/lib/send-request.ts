@@ -957,7 +957,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       mmBody = mb.body;
     }
     // Kling(26.12.15~): 같은 content · 같은 설정에서 Kling 모양으로(src/lib/kling.ts — 모델 × 모드 규칙). 못 보내는 조합이면 카드를 그 이유로 닫는다(나가지 않음 — 과금 없음).
-    // 넣은 영상 길이(패널에서 잰 값)를 같이 넘긴다 — 길이 검사와 시트의 넣은 영상 초. 실제로 나간 소리 · HDR · 멀티샷은 카드 기록(usedSettings)에 남긴다.
+    // 넣은 영상 길이(패널에서 잰 값)를 같이 넘긴다 — 길이 검사와 시트의 넣은 영상 초. 실제로 나간 소리 · 멀티샷은 카드 기록(usedSettings)에 남긴다.
     let klBody: Record<string, unknown> | undefined;
     if (isKl) {
       const videoSecs = currentAssets.filter(a => a.type === 'video_url').map(a => Number(a.durationSec) || 0);
@@ -969,7 +969,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       klBody = { ...kb.body, kind: kb.kind, kl_in_sec: kb.used.inSec };
       currentSettings.audio_mode = kb.used.audio;
       currentSettings.generate_audio = kb.used.audio !== 'off';
-      currentSettings.hdr = kb.used.hdr;
+      delete (currentSettings as { hdr?: unknown }).hdr;   // 12/15 시험판(4.0 HDR)에서 저장된 값 — 나가지 않으니 카드 기록에도 안 남긴다
       if (kb.used.multi_shot !== undefined) currentSettings.multi_shot = kb.used.multi_shot; else delete currentSettings.multi_shot;
     }
     const payload: any = isAtlas ? { ...atlasBody, project: bill.project, project_id: bill.id } : isMm ? { ...mmBody, project: bill.project, project_id: bill.id } : isKl ? { ...klBody, project: bill.project, project_id: bill.id } : isHw ? hwPayload(currentSettings, content, outFmt, bill) : {

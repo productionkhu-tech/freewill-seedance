@@ -117,8 +117,8 @@ function cleanSettings(s: any): Record<string, any> | undefined {
   if (RESOLUTIONS.has(s.resolution)) out.resolution = s.resolution;
   const d = int(s.duration); if (d === -1 || (d != null && d >= 1 && d <= 60)) out.duration = d;
   const n = int(s.output_count); if (n != null) out.output_count = Math.min(3, Math.max(1, n));
-  // hdr · multi_shot · audio_mode 는 Kling(26.12.15~) — 모르는 값은 버리므로 여기에도 적는다.
-  for (const k of ['generate_audio', 'return_last_frame', 'use_asset_id', 'draft', 'hdr', 'multi_shot']) if (typeof s[k] === 'boolean') out[k] = s[k];
+  // multi_shot · audio_mode 는 Kling(26.12.15~) — 모르는 값은 버리므로 여기에도 적는다.
+  for (const k of ['generate_audio', 'return_last_frame', 'use_asset_id', 'draft', 'multi_shot']) if (typeof s[k] === 'boolean') out[k] = s[k];
   if (s.audio_mode === 'native' || s.audio_mode === 'off' || s.audio_mode === 'original') out.audio_mode = s.audio_mode;
   if (s.output_format === 'mov' || s.output_format === 'mp4') out.output_format = s.output_format;
   const seed = int(s.seed); if (seed != null) out.seed = seed;
