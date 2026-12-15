@@ -19,6 +19,7 @@ import { PICKABLE_MODELS, useAppStore } from '../store';
 import { kindOf, isPowerShellObject, POWERSHELL_HINT, AGENT_LIMITS } from './agent-input';
 import { resolveModelId } from './model-access';
 import { API_LIMITS, videoPxLabel } from './utils';
+import { isKlingModel, klAudioChoices, klHdrModel, klHdrOk, klMultiShot } from './kling';
 
 export const AGENT_MODES: GenerationMode[] = GENERATION_MODES.map(m => m.id);
 
@@ -99,6 +100,37 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
     if (typeof req.generate_audio !== 'boolean') return { error: 'generate_audio 는 true/false 입니다' };
     next.generate_audio = req.generate_audio;
   }
+  // Kling(26.12.15~) — 소리(audio_mode) · HDR · 멀티샷. Kling 모델에만 받는다(다른 모델에 적으면 거절 — 조용히 버리지 않는다).
+  // 넣은 영상(참고 · 편집)에 따라 갈리는 조합은 보낼 때 앱이 다시 본다(klPayload — 안 되면 이유와 함께 거절, 과금 없음).
+  const kl = isKlingModel(next.model);
+  for (const k of ['audio_mode', 'hdr', 'multi_shot']) if (has(k) && !kl) return { error: `${k} 는 Kling 모델에만 있습니다(${next.model})` };
+  if (kl) {
+    const anyAudio = new Set<string>([...klAudioChoices(next.model, next.mode, { feature: false, base: false }),
+      ...klAudioChoices(next.model, next.mode, { feature: next.mode === 'multimodal_reference', base: next.mode === 'edit_video' })]);
+    if (has('audio_mode')) {
+      const a = String(req.audio_mode);
+      if (!['native', 'off', 'original'].includes(a)) return { error: `audio_mode 는 native · off · original 입니다: ${a}` };
+      if (!anyAudio.has(a)) return { error: `${next.model} 의 ${next.mode} 는 소리 ${a} 를 받지 않습니다(${[...anyAudio].join(' / ')})` };
+      next.audio_mode = a as GenerationSettings['audio_mode'];
+      next.generate_audio = a !== 'off';
+    } else if (has('generate_audio')) {
+      // generate_audio 만 적었으면 소리 값으로 옮긴다 — 4.0 계열은 끌 수 없으니 false 면 거절(조용히 소리를 넣지 않는다).
+      const a = req.generate_audio ? 'native' : 'off';
+      if (!anyAudio.has(a)) return { error: req.generate_audio ? `${next.model} 의 ${next.mode} 는 소리를 만들 수 없습니다(audio_mode: ${[...anyAudio].join(' / ')})` : `${next.model} 은 소리를 끌 수 없습니다(늘 함께 만들어짐)` };
+      next.audio_mode = a;
+    }
+    if (has('hdr')) {
+      if (typeof req.hdr !== 'boolean') return { error: 'hdr 는 true/false 입니다' };
+      if (req.hdr && !klHdrModel(next.model)) return { error: `${next.model} 은 HDR 이 없습니다(Kling 4.0 만)` };
+      if (req.hdr && !klHdrOk(next.model, next.resolution)) return { error: `HDR 은 1080p · 4k 에서만 됩니다(지금 ${next.resolution}) — resolution 을 같이 적어 주세요.` };
+      next.hdr = req.hdr;
+    }
+    if (has('multi_shot')) {
+      if (typeof req.multi_shot !== 'boolean') return { error: 'multi_shot 은 true/false 입니다' };
+      if (!klMultiShot(next.model, next.mode, { feature: false, base: false }).shown) return { error: `${next.model} 은 멀티샷 설정이 없습니다(4.0 계열은 늘 켜짐 — 프롬프트로 컷을 나눈다)` };
+      next.multi_shot = req.multi_shot;
+    }
+  }
   if (has('return_last_frame')) {
     if (typeof req.return_last_frame !== 'boolean') return { error: 'return_last_frame 는 true/false 입니다' };
     if (req.return_last_frame && (omni || !RETURN_LAST_FRAME_MODES.includes(next.mode))) return { error: '이 모드에서는 마지막 프레임을 따로 받을 수 없습니다' };
@@ -139,6 +171,9 @@ const SETTING_DOCS: Record<string, string> = {
   return_last_frame: `마지막 프레임도 받기 true/false — 시댄스는 켜면 오디오가 꺼져서 나간다(HappyWan 은 따로). 안 적으면 ${defaultSettings.return_last_frame}`,
   draft: '초안 true/false — 초안이 있는 모델만. 안 적으면 모델 기본(초안이 기본인 모델에 해상도를 적으려면 draft 도 같이 적는다)',
   output_format: '출력 형식 — 고를 수 있는 모델만. 안 적으면 모델 기본',
+  audio_mode: 'Kling 만 — 소리 native(만들기) · off(없음) · original(넣은 영상의 소리 유지). 고를 수 있는 값은 모델 · 모드 · 넣은 영상마다 다르다(Kling 규칙). 안 적으면 generate_audio 를 따르고, 그것도 없으면 모델 기본(4.0 계열 native · 3.0 계열 off)',
+  hdr: 'Kling 4.0 만 — HDR true/false, 1080p · 4k 에서만. 안 적으면 false(SDR)',
+  multi_shot: 'Kling 3.0 · 3.0 Omni 만 — 멀티샷 true/false. 안 적으면 true(3.0 Omni 는 참고 영상이 있으면 늘 true · 편집이면 늘 false). 4.0 계열은 늘 켜짐이라 칸이 없다',
 };
 
 // 에이전트 명령 (26.10.305~). 앱 버튼과 같은 함수로 화면(ChatArea 의 agentCommands)이 실행한다. 여기 적힌 것이
@@ -185,6 +220,14 @@ const RULES = [
 // MiniMax(26.12.12~) — 키가 있을 때만 설명서에 싣는다(모델 목록과 같은 기준).
 const MM_RULE = 'MiniMax(MiniMax-H3 · MiniMax-H3-Highspeed)는 MiniMax 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 모드는 text_to_video · image_to_video_first · image_to_video_first_last · multimodal_reference 뿐(편집 · 연장 · 초안 · 마지막 프레임 반환 없음). 길이 4~15초(-1 자동 없음). text_to_video 는 비율을 꼭 정한다(adaptive 를 적으면 거절). 레퍼런스는 이미지 9 · 영상 3 · 오디오 3, 합쳐 12개까지. 프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 reference image N 처럼 바꿔 보낸다 — 똑같이 쓰면 된다. BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다. 생성 중(running)인 작업은 취소할 수 없다(card.cancel 은 대기 중만). 실패한 작업의 과금은 MiniMax 문서에 없다 — charged 가 없으면 모르는 것으로 본다.';
 
+// Kling(26.12.15~) — 키가 있을 때만 설명서에 싣는다(모델 목록과 같은 기준).
+const KL_RULE = 'Kling(kling-4.0 · kling-4.0-flash · kling-3.0 · kling-3.0-omni)은 Kling 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 모델마다 모드가 다르다(표의 mode 만 — 3.0 Omni 는 글→영상이 없다). '
+  + '비율: 글→영상은 꼭 정한다(adaptive 안 됨) · 첫/끝 프레임 · 편집은 입력을 따른다(adaptive 고정) · 4.0 · 4.0 Flash 레퍼런스는 adaptive 를 고를 수 있다(ratio 를 안 적으면 16:9 — 입력을 따르려면 ratio: "adaptive") · 3.0 Omni 레퍼런스는 16:9 / 9:16 / 1:1 중 꼭 정한다. '
+  + '4.0 · 4.0 Flash 는 소리가 늘 함께(끌 수 없음 — 레퍼런스 · 편집에서 audio_mode original 로 넣은 영상 소리 유지) · 멀티샷 늘 켜짐(내용에 맞춰 컷을 나눔). 4.0 만 HDR(hdr: true, 1080p · 4k). '
+  + '3.0 계열은 소리 기본 off(audio_mode native 로 켬) · 멀티샷 기본 켬 — 컷을 직접 나누려면 프롬프트를 "shot 1, 4, 장면; shot 2, 6, 장면;"(최대 6컷 · 합 = 길이). '
+  + '프롬프트의 [Image N] · [Video N] · [Start Frame] · [End Frame] 은 앱이 Kling 표기로 바꿔 보낸다 — 똑같이 쓰면 된다. 오디오 레퍼런스 · BytePlus 에셋(asset://) · 초안 · 마지막 프레임 반환은 없다. '
+  + '만든 작업은 취소할 수 없다(Kling 에 취소 API 가 없음 — card.cancel 은 거절되고 끝나면 청구된다). 결과는 Kling 에 30일 남는다.';
+
 type Caps = { image: number; video: number; audio: number };
 const capsText = (c: Caps) => [c.image ? `이미지 ${c.image}` : '', c.video ? `영상 ${c.video}` : '', c.audio ? `오디오 ${c.audio}` : '']
   .filter(Boolean).join(' · ') || '없음';
@@ -203,7 +246,9 @@ export function buildAgentManual(appVersion: string): AgentManual {
   const hwOn = (useAppStore.getState() as any).happywanOn === true;
   // MiniMax(26.12.12~)도 키가 있을 때만(ChatArea 의 설명서 캐시가 minimaxOn 도 본다).
   const mmOn = (useAppStore.getState() as any).minimaxOn === true;
-  const models = PICKABLE_MODELS.filter(m => (modelProvider(m.id) !== 'alibaba' || hwOn) && (modelProvider(m.id) !== 'minimax' || mmOn)).map(m => {
+  // Kling(26.12.15~)도 같다(ChatArea 의 설명서 캐시가 klingOn 도 본다).
+  const klOn = (useAppStore.getState() as any).klingOn === true;
+  const models = PICKABLE_MODELS.filter(m => (modelProvider(m.id) !== 'alibaba' || hwOn) && (modelProvider(m.id) !== 'minimax' || mmOn) && (modelProvider(m.id) !== 'kling' || klOn)).map(m => {
     const id = m.id;
     const omni = modelProvider(id) === 'gemini';
     const [dMin, dMax] = modelDurationRange(id);
@@ -250,7 +295,7 @@ export function buildAgentManual(appVersion: string): AgentManual {
       audio: { maxMB: au.maxSizeMB, minSec: au.minDuration, types: 'WAV·MP3' },
     },
     features: AGENT_FEATURES,
-    rules: mmOn ? [...RULES, MM_RULE] : RULES,
+    rules: [...RULES, ...(mmOn ? [MM_RULE] : []), ...(klOn ? [KL_RULE] : [])],
     commands: AGENT_COMMANDS,
     models,
   };

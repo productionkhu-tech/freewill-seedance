@@ -61,6 +61,8 @@ function writeKeyStatus(r) {
       happywan: !PERSONAL && !!(process.env.SEEDANCE_HAPPYWAN_KEY && process.env.SEEDANCE_HAPPYWAN_BASE),
       // MiniMax(26.12.12~) 키를 받았나 — 참 · 거짓만(값 없음).
       minimax: !PERSONAL && !!process.env.SEEDANCE_MINIMAX_KEY,
+      // Kling(26.12.15~) 키를 받았나 — 참 · 거짓만(값 없음).
+      kling: !PERSONAL && !!process.env.SEEDANCE_KLING_KEY,
     };
     fs.writeFileSync(path.join(app.getPath('userData'), 'key-status.json'), JSON.stringify(st, null, 1));
   } catch {}
@@ -76,13 +78,14 @@ const COMPANY_ENV = [
   'SEEDANCE_NCP_REGION', 'SEEDANCE_NCP_PRESIGN_EXPIRES_SECONDS', 'SEEDANCE_25_DEMO_KEY', 'SEEDANCE_25_DEMO_ENDPOINT',
   'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE',   // HappyWan(알리바바, 26.12.08~) — 개인판은 1차에서 숨긴다(server.ts 도 지운다)
   'SEEDANCE_MINIMAX_KEY',   // MiniMax(26.12.12~) — 회사 팀 키. 개인판은 '내 키' 의 본인 키만(server.ts 도 지운다)
+  'SEEDANCE_KLING_KEY',     // Kling(26.12.15~) — 같은 규칙
 ];
 function preparePersonal() {
   for (const k of COMPANY_ENV) delete process.env[k];
   // 주소를 바꾸는 시험용 스위치도 설치본에서는 받지 않는다(진짜 BytePlus · 진짜 게이트웨이 키 확인으로만).
   // SEEDANCE_ATLAS_BASE(26.12.9~) — Atlas 시험용 가짜 서버 주소. 서버도 127.0.0.1 만 받지만 설치본은 아예 받지 않는다(본인 Atlas 키가 진짜 Atlas 로만 가게).
   // SEEDANCE_MINIMAX_BASE(26.12.12~) — MiniMax 시험용 가짜 서버 주소(서버도 127.0.0.1 만 받는다).
-  if (app.isPackaged) for (const k of ['SEEDANCE_BP_BASE', 'SEEDANCE_GATEWAY_URL', 'SEEDANCE_GATEWAY', 'SEEDANCE_GEMINI_BASE', 'SEEDANCE_ASSETS_TEST_GATEWAY', 'SEEDANCE_ASSETS_TEST_TOKEN', 'SEEDANCE_ATLAS_BASE', 'SEEDANCE_MINIMAX_BASE']) delete process.env[k];
+  if (app.isPackaged) for (const k of ['SEEDANCE_BP_BASE', 'SEEDANCE_GATEWAY_URL', 'SEEDANCE_GATEWAY', 'SEEDANCE_GEMINI_BASE', 'SEEDANCE_ASSETS_TEST_GATEWAY', 'SEEDANCE_ASSETS_TEST_TOKEN', 'SEEDANCE_ATLAS_BASE', 'SEEDANCE_MINIMAX_BASE', 'SEEDANCE_KLING_BASE']) delete process.env[k];
   if (!process.env.SEEDANCE_PERSONAL_KEYS_FILE || app.isPackaged) {
     process.env.SEEDANCE_PERSONAL_KEYS_FILE = path.join(app.getPath('userData'), 'personal-keys.bin');
   }

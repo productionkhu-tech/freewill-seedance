@@ -12,6 +12,8 @@ export type PersonalKeyStatus = {
   atlas?: { set: boolean; tail: string };
   /** MiniMax(26.12.12~) — 본인 키(원천 길에서만). 옛 서버엔 없다. */
   minimax?: { set: boolean; tail: string };
+  /** Kling(26.12.15~) — 본인 API 키(원천 길에서만). 옛 서버엔 없다. */
+  kling?: { set: boolean; tail: string };
   /** 보내는 길 — direct = 원천 API(BytePlus · 알리바바 · Google 직통) · atlas = Atlas Cloud. 옛 서버엔 없다(= direct). */
   route?: 'direct' | 'atlas';
   /** 켤 때 확인해 보니 쓸 수 없는 키여서 지웠다(회사 팀 키 등) — 사용자에게 한 번 알린다. */
@@ -77,5 +79,5 @@ export async function personalR2Ready(): Promise<boolean> {
 
 export const R2_NEEDED_MSG =
   '레퍼런스(이미지 · 영상 · 오디오 · 어셋)를 보내려면 R2 가 필요해요.\n'
-  + 'BytePlus · 알리바바 · MiniMax · Atlas Cloud 가 파일을 가져갈 수 있게 잠깐 올려 둘 곳이에요. 설정 패널 › 내 키 › R2 에 만드는 법이 있어요.\n'
+  + 'BytePlus · 알리바바 · MiniMax · Kling · Atlas Cloud 가 파일을 가져갈 수 있게 잠깐 올려 둘 곳이에요. 설정 패널 › 내 키 › R2 에 만드는 법이 있어요.\n'
   + '(레퍼런스 없이 텍스트로만은 지금 바로 보낼 수 있어요.)';

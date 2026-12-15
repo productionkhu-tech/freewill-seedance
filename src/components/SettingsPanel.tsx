@@ -9,6 +9,7 @@ import { certifyPhoto, certifyVideo, subscribeVideoBp, videoBpState } from '../l
 import { sameVersion, subscribeSame } from '../lib/same-pixels';
 import { normalizeAssetRef } from '../lib/byteplus-asset';
 import { PersonalKeysCard } from './PersonalKeys';
+import { klHasOf, klAudioChoices, klAudioFor, klAudioProblem, klMultiShot, klMultiShotProblem, klHdrModel, klHdrOk, type KlAudio } from '../lib/kling';
 import { MiniToggle } from './MiniToggle';
 import { Crown } from 'lucide-react';
 import { groupModelsByCompany, isSotaModel, companyLabel, providerOf } from '../lib/model-groups';
@@ -406,6 +407,8 @@ export function SettingsPanel() {
   const happywanOn = useAppStore(s => s.happywanOn);
   // MiniMax 키(26.12.12~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 providerKeyOn 이 스토어에서 읽는다).
   const minimaxOn = useAppStore(s => s.minimaxOn);
+  // Kling 키(26.12.15~)도 같다.
+  const klingOn = useAppStore(s => s.klingOn);
   // 개인판 보내는 길(26.12.9~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 modelOnRoute 가 스토어에서 읽는다).
   const personalRoute = useAppStore(s => s.personalRoute);
   // 태스크 찾기(Ctrl+F)가 카드로 갈 때 — 라이브러리에 가려 도착한 카드가 안 보이면 안 된다.
@@ -467,8 +470,68 @@ export function SettingsPanel() {
   const isHw = modelProvider(settings.model) === 'alibaba';
   // MiniMax(26.12.12~)도 BytePlus 것을 감춘다 — 편집 · 연장 · 마지막 프레임이 없어 그 칸들은 저절로 안 보인다.
   const isMm = modelProvider(settings.model) === 'minimax';
-  // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · MiniMax · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
-  const offBp = isHw || isMm || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
+  // Kling(26.12.15~)도 BytePlus 것을 감춘다. 소리 · HDR · 멀티샷은 아래 klOptions 한 덩어리(규칙은 src/lib/kling.ts 한 곳 — 보내기도 같은 함수로 거절한다).
+  const isKl = modelProvider(settings.model) === 'kling';
+  // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · MiniMax · Kling · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
+  const offBp = isHw || isMm || isKl || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
+  // ── Kling 소리 · HDR · 멀티샷(26.12.15~) ──
+  // 고를 수 있는 값이 모델 × 모드 × 넣은 영상(참고 · 편집)에 따라 달라진다 — 패널은 지금 넣은 것으로 계산해 보이고, 안 되는 값을 골라 뒀으면
+  // 보내기와 같은 글(klAudioProblem · klMultiShotProblem)을 주황으로 보인다. 저장값은 고치지 않는다(모드를 바꾸면 돌아온다 — 위 'DISPLAY flags' 규칙).
+  const klOptions = isKl ? (() => {
+    const has = klHasOf(settings.mode, assets.filter(a => a.type === 'video_url').length);
+    const choices = klAudioChoices(settings.model, settings.mode, has);
+    const audioWhy = klAudioProblem(settings.model, settings.mode, has, settings.audio_mode);
+    const audioNow: KlAudio | undefined = audioWhy ? undefined : klAudioFor(settings.model, settings.mode, has, settings.audio_mode);
+    const AUDIO_LABEL: Record<KlAudio, string> = { native: '소리 만들기', off: '소리 없음', original: '원본 소리 유지' };
+    const ms = klMultiShot(settings.model, settings.mode, has);
+    const msWhy = klMultiShotProblem(settings.model, settings.mode, has, settings.multi_shot);
+    const msOn = settings.multi_shot ?? ms.fixed ?? true;
+    const hdrModel = klHdrModel(settings.model), hdrOk = klHdrOk(settings.model, settings.resolution);
+    const family4 = /^kling-4\.0/.test(settings.model);
+    return (
+      <div className="space-y-2.5" data-kling-options>
+        <div>
+          <div className="text-[12px] text-gray-500 mb-1">소리</div>
+          {choices.length === 1 && !audioWhy ? (
+            <p className="text-[12px] text-gray-600 leading-snug" data-kl-audio-fixed={choices[0]}>{AUDIO_LABEL[choices[0]]} 고정
+              <span className="text-gray-400">{choices[0] === 'native' ? (family4 ? ' — 4.0 은 소리가 늘 함께 만들어져요' : '') : ' — 3.0 Omni 는 참고 영상을 넣으면 소리를 만들지 않아요(문서)'}</span></p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" data-kl-audio>
+              {choices.map(c => (
+                <button key={c} type="button" role="radio" aria-checked={audioNow === c} onClick={() => updateProjectSettings(project.id, { audio_mode: c, generate_audio: c !== 'off' })}
+                  className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${audioNow === c ? 'bg-[#0071e3] border-[#0071e3] text-white' : 'border-gray-300 text-gray-600 hover:border-gray-400'}`}>{AUDIO_LABEL[c]}</button>
+              ))}
+            </div>
+          )}
+          {audioWhy && <p className="text-[11px] text-amber-600 mt-1 leading-snug" data-kl-audio-why>{audioWhy}</p>}
+          {!audioWhy && choices.includes('original') && audioNow === 'original' && <p className="text-[11px] text-gray-400 mt-1 leading-snug">넣은 영상의 소리를 그대로 써요.</p>}
+        </div>
+        {hdrModel && (
+          <div>
+            <label className={`flex items-center gap-2 ${hdrOk ? 'cursor-pointer' : 'opacity-40 cursor-not-allowed'}`}>
+              <input type="checkbox" checked={!!settings.hdr && hdrOk} disabled={!hdrOk} onChange={(e) => updateProjectSettings(project.id, { hdr: e.target.checked })} className="rounded text-[#0071e3] dark:text-[#4da3ff] focus:ring-[#0071e3] shrink-0" data-kl-hdr />
+              <span className="text-[14px] text-gray-700">HDR</span>
+              <span className="text-[11px] text-gray-400">1080p · 4K 만</span>
+            </label>
+            {!hdrOk && <p className="text-[11px] text-gray-400 mt-1 ml-6 leading-snug">720p 는 SDR 만 돼요 — 해상도를 1080p · 4K 로 올리면 켤 수 있어요.</p>}
+          </div>
+        )}
+        {ms.shown ? (
+          <div>
+            <label className={`flex items-center gap-2 ${ms.fixed !== undefined && !msWhy ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}>
+              <input type="checkbox" checked={msWhy ? msOn : (ms.fixed ?? msOn)} disabled={ms.fixed !== undefined && !msWhy} onChange={(e) => updateProjectSettings(project.id, { multi_shot: e.target.checked })} className="rounded text-[#0071e3] dark:text-[#4da3ff] focus:ring-[#0071e3] shrink-0" data-kl-multishot />
+              <span className="text-[14px] text-gray-700">멀티샷</span>
+              {ms.fixed !== undefined && !msWhy && <span className="text-[11px] text-gray-400">{ms.fixed ? '참고 영상이면 늘 켜짐' : '편집에서는 못 써요'}</span>}
+            </label>
+            {msWhy && <p className="text-[11px] text-amber-600 mt-1 ml-6 leading-snug" data-kl-multishot-why>{msWhy}</p>}
+            {!msWhy && (ms.fixed ?? msOn) && <p className="text-[11px] text-gray-400 mt-1 ml-6 leading-snug">컷을 직접 나누려면 프롬프트를 'shot 1, 4, 장면; shot 2, 6, 장면;' 꼴로(최대 6컷 · 컷마다 1초 이상 · 합 = 영상 길이 · 컷 글 512자).</p>}
+          </div>
+        ) : family4 ? (
+          <p className="text-[12px] text-gray-500 leading-snug" data-kl-multishot-auto>멀티샷 늘 켜짐 — 4.0 이 내용에 맞춰 컷을 나눠요(프롬프트에 'Shot 1 (5s): …' 처럼 적으면 따라요).</p>
+        ) : null}
+      </div>
+    );
+  })() : null;
   // 키가 있어야 보이는 회사(HappyWan · MiniMax)의 키가 지금 없나 — 자리 글 · 안내가 같이 본다(Atlas 길은 Atlas 키 하나라 안 따진다).
   const keyOff = (model: string) => personalRoute !== 'atlas' && !providerKeyOn(model);
   const modelMeta = MODELS.find(m => m.id === settings.model);
@@ -593,7 +656,8 @@ export function SettingsPanel() {
   // MiniMax(26.12.12~)도 같다 — 키가 있어야 보인다(Atlas 길에는 없어 modelOnRoute 가 먼저 뺀다).
   const selectableModels = PICKABLE_MODELS.filter(m => modelOnRoute(m.id)
     && (personalRoute === 'atlas' || m.provider !== 'alibaba' || happywanOn)
-    && (personalRoute === 'atlas' || m.provider !== 'minimax' || minimaxOn) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
+    && (personalRoute === 'atlas' || m.provider !== 'minimax' || minimaxOn)
+    && (personalRoute === 'atlas' || m.provider !== 'kling' || klingOn) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
   // Shown when the stored model isn't in the list above, so the control reads as "not
   // available to you" instead of silently displaying the first option as if it were picked.
   // Formats this model offers, and which one is in effect right now.
@@ -1096,7 +1160,8 @@ export function SettingsPanel() {
                 // 목록 밖 비율은 그 모델 기본으로, 자동 길이(-1)는 기본 길이로. 안 적은 모델은 지나간다.
                 {
                   const nm = MODELS.find(m => m.id === val);
-                  if (nm?.modes && !nm.modes.includes(settings.mode)) { patch.mode = 'text_to_video'; patch.return_last_frame = false; }
+                  // 글→영상이 없는 모델(Kling 3.0 Omni)은 그 모델의 첫 모드로.
+                  if (nm?.modes && !nm.modes.includes(settings.mode)) { patch.mode = nm.modes.includes('text_to_video') ? 'text_to_video' : nm.modes[0]; patch.return_last_frame = false; }
                   // 소리가 늘 들어가고 마지막 프레임이 없는 모델 — 남은 '소리 끔 · 마지막 프레임' 이 카드 태그에 거짓으로 찍히지 않게
                   if (modelAudioAlways(val) && !settings.generate_audio) patch.generate_audio = true;
                   if (nm?.noLastFrame && settings.return_last_frame) patch.return_last_frame = false;
@@ -1161,7 +1226,7 @@ export function SettingsPanel() {
               {!modelOnRoute(settings.model)
                 ? (personalRoute === 'atlas' ? `${modelLabel} 은(는) Atlas Cloud 에 없어요 — 설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꾸면 쓸 수 있어요.` : `${modelLabel} 은(는) Atlas Cloud 로만 보낼 수 있어요 — 설정 › 내 키 에서 보내는 길을 'Atlas Cloud' 로 바꿔 주세요.`)
                 : keyOff(settings.model)
-                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : '알리바바'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
+                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : isKl ? 'Kling' : '알리바바'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
                 : !billingProjectKey
                 ? `프로젝트 코드를 고르면 ${modelLabel} 사용 가능 여부가 확인됩니다.`
                 : `이 프로젝트 코드는 ${modelLabel} 권한이 없습니다`}
@@ -1288,7 +1353,7 @@ export function SettingsPanel() {
             </div>
           ) : (
           <div className="space-y-3 pt-2">
-            {modelAudioAlways(settings.model) ? (
+            {isKl ? klOptions : modelAudioAlways(settings.model) ? (
               <p className="text-[12px] text-gray-500 leading-snug" data-audio-always>{modelMeta?.audioAlways
                 ? <>소리는 늘 함께 만들어져요 · {(modelMeta.res || ['1080p']).join(' · ')} 고정</>
                 : <>Atlas Cloud 로 보내면 소리가 늘 함께 만들어져요(끄는 칸이 없어요)</>}</p>
@@ -1374,7 +1439,7 @@ export function SettingsPanel() {
                   asset={asset}
                   name={namedAssets[i]?.name ?? ''}
                   locked={framesFixed}
-                  bpOk={!isOmni && !isHw && !isMm && !PERSONAL}
+                  bpOk={!isOmni && !isHw && !isMm && !isKl && !PERSONAL}
                   onReplaceFile={handleReplaceFile}
                   onRemove={(id) => removeAsset(project.id, id)}
                   dragOverId={dragOverAssetId}

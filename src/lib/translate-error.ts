@@ -3,6 +3,7 @@
 import { PERSONAL } from './edition';
 import { brandOf } from './model-access';
 import { MM_REFUSED_CODES } from './minimax';
+import { KL_REFUSED_CODES } from './kling';
 
 const ASSET_GONE_RE = /asset\s+asset-[A-Za-z0-9._-]+\s+is\s+not\s+found/i;
 
@@ -53,6 +54,7 @@ export function translateError(error: string, ctx?: { hasAsset?: boolean; model?
   if (ctx?.atlas) return atlasErrorText(error);
   if (ctx?.model && brandOf(ctx.model) === 'alibaba') return hwErrorText(error);
   if (ctx?.model && brandOf(ctx.model) === 'minimax') return mmErrorText(error);
+  if (ctx?.model && brandOf(ctx.model) === 'kling') return klErrorText(error);
   // 에셋을 썼는데 '못 받음 · 잘못된 값' 류로 거절되면 흔한 원인을 덧붙인다(정확한 문구는 아직 본 적 없음 — 단정하지 않는다).
   // 좁게: 에셋 · 레퍼런스 주소(…_url) · 리소스를 말하는 오류만 — 비율 · 길이 · 4K 같은 다른 거절에는 붙이지 않는다.
   const assetHint = ctx?.hasAsset && !ASSET_GONE_RE.test(error) && /asset|_url|resource|not found|NotFound|permission|Forbidden|access denied/i.test(error)
@@ -203,6 +205,84 @@ export function mmErrorText(error: string, personal: boolean = PERSONAL): string
   // 그 밖에 영문 코드 모양 — 원문을 그대로 보인다
   if (/^[A-Za-z][\w.]*(: |$)/.test(e)) return `MiniMax 오류(모르는 모양) — ${MM_BILL_ASK}.\n(원문: ${e.slice(0, 300)})`;
   return e;   // 서버 · 화면이 만든 한국어 글(끊김 · 시간 초과 · 보내기 전 거절)은 그대로
+}
+
+// ── Kling(26.12.15~) 오류 — MiniMax 와 같은 짜임: 한국어 한 줄 + 할 일 + (Kling 원문 코드 · 글) ──
+// 카드 오류 글의 앞말(서버 · src/lib/kling.ts):
+//   kl_<코드>: 글       만들기 · 조회 거절({code, message, request_id} + HTTP) — 만들기 거절이면 작업이 안 생겼다.
+//   kltask_failed: 글   생성 실패(조회의 status 'failed' · message) — 작업은 생겼고 끝이 실패. 과금은 Kling 문서에 없다.
+//   http_<HTTP>: 글     JSON 이 아닌 답 · 모양을 모르는 답.
+//   앱 코드: no_kling_key · TaskNotFound(30일 지남) · MediaExpired · kl_url_expired · KlingNoCancel · bad_kind · bad_model …(서버가 한국어 글을 같이 싣는다).
+// ★ '과금 없음' 은 만들기 전 거절 코드(KL_REFUSED_CODES)일 때만. 생성 실패 · 서버 오류(5000~5002) · 모르는 코드는 '과금 여부는 Kling 차감 내역으로 확인'.
+// 코드 뜻은 Kling 오류 코드 표(kling.ai/document-api › 오류 코드, 2026-12-15).
+type KlKindE = 'server' | 'rate' | 'busy' | 'key' | 'money' | 'perm' | 'param' | 'model' | 'policy' | 'ip';
+export const KL_CODE_INFO: Record<string, { kind: KlKindE; what: string }> = {
+  '1000': { kind: 'key', what: 'Kling 인증에 실패했어요' },
+  '1001': { kind: 'key', what: 'Kling 에 키가 가지 않았어요(Authorization 비어 있음)' },
+  '1002': { kind: 'key', what: 'Kling 이 키를 받지 않아요(옛 AK/SK 이거나 잘못된 키)' },
+  '1003': { kind: 'key', what: 'Kling 키가 아직 쓸 수 있는 때가 아니에요' },
+  '1004': { kind: 'key', what: 'Kling 키가 만료됐어요' },
+  '1100': { kind: 'money', what: 'Kling 계정에 문제가 있어요(계정 예외)' },
+  '1101': { kind: 'money', what: 'Kling 계정이 미납 상태예요' },
+  '1102': { kind: 'money', what: 'Kling 리소스 팩을 다 썼거나 기간이 끝났어요' },
+  '1103': { kind: 'perm', what: '이 키로는 이 Kling 기능 · 모델을 쓸 수 없어요(권한 없음)' },
+  '1200': { kind: 'param', what: 'Kling 이 요청 값이 맞지 않는다고 거절했어요' },
+  '1201': { kind: 'param', what: 'Kling 이 값이 맞지 않는다고 거절했어요' },
+  '1202': { kind: 'param', what: 'Kling 이 요청 방식을 받지 않았어요' },
+  '1203': { kind: 'model', what: 'Kling 에 없는 모델 · 기능이에요' },
+  '1300': { kind: 'policy', what: 'Kling 플랫폼 정책에 걸렸어요' },
+  '1301': { kind: 'policy', what: '넣은 내용(프롬프트 · 레퍼런스)이 Kling 콘텐츠 검수에 걸렸어요' },
+  '1302': { kind: 'rate', what: 'Kling 요청이 너무 빨라요(속도 제한)' },
+  '1303': { kind: 'busy', what: 'Kling 동시 작업 한도(리소스 팩)에 걸렸어요' },
+  '1304': { kind: 'ip', what: 'Kling 이 이 PC 의 IP 를 받지 않아요(IP 허용 목록)' },
+  '1305': { kind: 'ip', what: 'Kling 이 이 IP 를 막았어요' },
+  '5000': { kind: 'server', what: 'Kling 서버 내부 오류' },
+  '5001': { kind: 'server', what: 'Kling 서버를 잠시 쓸 수 없어요(점검 · 일시 중단)' },
+  '5002': { kind: 'server', what: 'Kling 서버 안에서 시간이 넘었어요' },
+};
+const KL_NEXT = (kind: KlKindE, personal: boolean): string => ({
+  server: '잠시 뒤 다시 보내 주세요 — 바로 여러 번 보내지 마세요(작업이 생겼을 수 있어요).',
+  rate: '잠시 뒤 다시 보내 주세요(한꺼번에 많이 보내지 말 것).',
+  busy: '돌던 Kling 작업이 끝난 뒤 다시 보내 주세요 — 같은 것을 여러 번 보내지 마세요.',
+  key: personal ? '설정 › 내 키 에서 Kling API 키(새 키)를 다시 넣어 주세요.' : '앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.',
+  money: personal ? 'Kling 콘솔에서 리소스 팩 · 결제를 확인한 뒤 다시 보내 주세요.' : '관리자에게 알려 주세요(Kling 리소스 팩 · 결제).',
+  perm: personal ? 'Kling 콘솔에서 이 모델이 열려 있는지 확인하거나 다른 모델을 골라 주세요.' : '다른 모델을 골라 주세요 — 관리자에게 알려 주세요(Kling 권한).',
+  param: '해상도 · 길이 · 비율 · 레퍼런스 · 소리 설정을 확인해 주세요(아래 원문이 어느 값인지 말해요).',
+  model: '다른 모델을 골라 주세요 — 계속되면 관리자에게 알려 주세요.',
+  policy: '프롬프트나 레퍼런스(이미지 · 영상)를 바꿔 다시 보내 주세요. 실존 인물 사진은 막힐 수 있어요.',
+  ip: personal ? 'Kling 콘솔의 IP 허용 목록을 확인해 주세요.' : '관리자에게 알려 주세요(Kling 키의 IP 설정).',
+}[kind]);
+const KL_BILL_NONE = '만들기 전에 거절 — 과금 없음';
+const KL_BILL_ASK = '과금 여부는 Kling 차감 내역으로 확인';
+export function klErrorText(error: string, personal: boolean = PERSONAL): string {
+  const e = String(error || '').trim();
+  if (!e) return `Kling 오류(내용 없음) — ${KL_BILL_ASK}해 주세요.`;
+  if (/no_kling_key/.test(e)) return personal ? 'Kling 키가 없어요 — 설정 › 내 키 에서 본인 Kling API 키를 넣어 주세요(보내지 않아 과금 없음).' : '이 팀에는 Kling 키가 아직 없어요 — 관리자에게 알려 주세요(보내지 않아 과금 없음).';
+  if (/^TaskNotFound\b/.test(e)) return `Kling 에서 이 작업을 더는 찾을 수 없어요 — 결과는 30일만 남아요(또는 키가 다른 계정으로 바뀜). 그 안에 끝났다면 과금됐을 수 있어요(${KL_BILL_ASK}).`;
+  if (/^MediaExpired\b/.test(e)) return `${e.replace(/^\w+: /, '')} — 성공한 작업이라 과금됐을 수 있어요(${KL_BILL_ASK}).`;
+  if (/^kl_url_expired\b/.test(e)) return e.replace(/^kl_url_expired: ?/, '') || 'Kling 결과 주소가 만료됐고 새 주소를 받지 못했어요.';
+  const app = /^(route_mismatch|keys_pending|bad_model|bad_kind|powershell_object|too_large|wrong_provider|bad_id|Kling\w*): ([\s\S]+)$/.exec(e);
+  if (app) return app[2];
+  const m = /^(kl_|kltask_)(\d+|failed): ?([\s\S]*)$/.exec(e);
+  if (m) {
+    const task = m[1] === 'kltask_', code = m[2], raw = m[3].trim();
+    const info = KL_CODE_INFO[code];
+    const rawLine = `\n(Kling ${code === 'failed' ? '' : `코드 ${code}`}${raw ? `${code === 'failed' ? '' : ': '}${raw}` : code === 'failed' ? '이유 없음' : ''})`;
+    const bill = task ? `생성은 시작됐다가 실패 — ${KL_BILL_ASK}` : KL_REFUSED_CODES.has(code) ? KL_BILL_NONE : `작업이 생겼는지 몰라요 — ${KL_BILL_ASK}`;
+    if (task) return `Kling 이 생성에 실패했어요 — ${bill}.\n프롬프트 · 레퍼런스를 바꿔 다시 만들어 주세요(검수에 걸렸을 수 있어요).${rawLine}`;
+    if (!info) return `Kling 이 요청을 받지 않았어요(모르는 코드 ${code}) — ${bill}.${rawLine}`;
+    return `${info.what} — ${bill}.\n${KL_NEXT(info.kind, personal)}${rawLine}`;
+  }
+  const h = /^http_(\d{3}): ?([\s\S]*)$/.exec(e);
+  if (h) {
+    const s = Number(h[1]), raw = h[2].trim();
+    const sure = s >= 400 && s < 500 && s !== 408;
+    const head = s === 200 ? 'Kling 이 작업 번호 없이 답했어요' : `Kling(또는 가운데 서버)이 HTTP ${s} 로 답했어요${s >= 500 ? ' — 잠시 뒤 다시 보내 주세요' : ''}`;
+    return `${head} — ${sure ? KL_BILL_NONE : `작업이 생겼는지 몰라요(${KL_BILL_ASK} · 바로 다시 보내지 말 것)`}.${raw ? `\n(원문: ${raw.slice(0, 300)})` : ''}`;
+  }
+  if (/Failed to fetch|NetworkError/.test(e)) return '네트워크 오류: 이 PC 의 앱 서버에 닿지 않았어요 — 앱 · 인터넷을 확인해 주세요. 다시 보내기 전에 카드 · 차감 내역을 확인해 주세요.';
+  if (/^[A-Za-z][\w.]*(: |$)/.test(e)) return `Kling 오류(모르는 모양) — ${KL_BILL_ASK}.\n(원문: ${e.slice(0, 300)})`;
+  return e;
 }
 
 function translateErrorBase(error: string): string {

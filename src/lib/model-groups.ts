@@ -6,15 +6,16 @@ const COMPANY_LABEL: Record<string, string> = {
   byteplus: 'ByteDance',
   alibaba: 'Alibaba',
   minimax: 'MiniMax',
+  kling: 'Kling',
   gemini: 'Google',
   sandai: 'Sand AI',
 };
 
 /** 묶음 순서. 여기 없는 provider 는 맨 뒤(처음 나온 순서). 묶음 안은 들어온 목록 순서 그대로. */
-const COMPANY_ORDER = ['byteplus', 'alibaba', 'minimax', 'gemini', 'sandai'];   // 사용자 26.12.12 — ByteDance → Alibaba → MiniMax → Google (Sand AI 는 개인판 Atlas 길에서만)
+const COMPANY_ORDER = ['byteplus', 'alibaba', 'kling', 'minimax', 'gemini', 'sandai'];   // 사용자 26.12.12 — ByteDance → Alibaba → MiniMax → Google · 26.12.15 Kling 은 Alibaba 바로 아래 (Sand AI 는 개인판 Atlas 길에서만)
 
 // ★ SOTA — 회사마다 지금 가장 좋은 모델(대표) 하나. 대표가 바뀌면 이 줄만 고친다.
-export const SOTA_MODEL_IDS: ReadonlySet<string> = new Set(['dreamina-seedance-2-5-260628', 'happywan', 'MiniMax-H3', 'gemini-omni-1.2-flash', 'magi-2']);
+export const SOTA_MODEL_IDS: ReadonlySet<string> = new Set(['dreamina-seedance-2-5-260628', 'happywan', 'MiniMax-H3', 'kling-4.0', 'gemini-omni-1.2-flash', 'magi-2']);
 
 export type ModelOptionLike = { id: string; name: string; provider?: string };
 export type ModelGroup<T extends ModelOptionLike = ModelOptionLike> = { provider: string; label: string; options: T[] };
