@@ -9,7 +9,7 @@ import { certifyPhoto, certifyVideo, subscribeVideoBp, videoBpState } from '../l
 import { sameVersion, subscribeSame } from '../lib/same-pixels';
 import { normalizeAssetRef } from '../lib/byteplus-asset';
 import { PersonalKeysCard } from './PersonalKeys';
-import { klHasOf, klAudioChoices, klAudioFor, klAudioProblem, klMultiShot, klMultiShotProblem, klHdrModel, klHdrOk, type KlAudio } from '../lib/kling';
+import { klHasOf, klAudioChoices, klAudioFor, klMultiShot, klMultiShotFor, klHdrModel, klHdrOk, type KlAudio } from '../lib/kling';
 import { MiniToggle } from './MiniToggle';
 import { Crown } from 'lucide-react';
 import { groupModelsByCompany, isSotaModel, companyLabel, providerOf } from '../lib/model-groups';
@@ -475,20 +475,19 @@ export function SettingsPanel() {
   // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · MiniMax · Kling · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
   const offBp = isHw || isMm || isKl || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
   // ── Kling 소리 · HDR · 멀티샷(26.12.15~) ──
-  // 고를 수 있는 값이 모델 × 모드 × 넣은 영상(참고 · 편집)에 따라 달라진다 — 패널은 지금 넣은 것으로 계산해 보이고, 안 되는 값을 골라 뒀으면
-  // 보내기와 같은 글(klAudioProblem · klMultiShotProblem)을 주황으로 보인다. 저장값은 고치지 않는다(모드를 바꾸면 돌아온다 — 위 'DISPLAY flags' 규칙).
+  // 고를 수 있는 값이 모델 × 모드 × 넣은 영상(참고 · 편집)에 따라 달라진다 — 패널은 지금 넣은 것으로 계산해 보이고, 안 되는 칸은 잠가 실제로 나갈 값을 보인다
+  // (화면에서 보내면 그 값으로 나간다 — klPayload 와 같은 함수). 저장값은 고치지 않는다(모드를 바꾸면 돌아온다 — 위 'DISPLAY flags' 규칙).
   const klOptions = isKl ? (() => {
     const has = klHasOf(settings.mode, assets.filter(a => a.type === 'video_url').length);
     const choices = klAudioChoices(settings.model, settings.mode, has);
-    const audioWhy = klAudioProblem(settings.model, settings.mode, has, settings.audio_mode);
-    const audioNow: KlAudio | undefined = audioWhy ? undefined : klAudioFor(settings.model, settings.mode, has, settings.audio_mode);
+    // 보이는 값 = 화면에서 보낼 때 나가는 값(klAudioFor · klMultiShotFor — klPayload 와 같은 함수). 안 되는 값을 골라 뒀어도(모드 · 영상을 바꾼 뒤) 잠근 칸이 실제 값을 보인다 —
+    // 12/15 사용자 "버튼 자체를 막아두는 게 낫지 않아?" 전엔 고른 값을 켠 채 주황 글 + 보내면 거절이었다. 저장값은 그대로(모드를 되돌리면 돌아온다).
+    const audioNow: KlAudio = klAudioFor(settings.model, settings.mode, has, settings.audio_mode);
     // 소리는 다른 모델과 같은 체크박스(Generate Audio)로 — 12/15 사용자 "아이콘 통일". 3갈래(만들기 · 없음 · 원본)는 칸 둘로 나눈다:
     //   Generate Audio = native ↔ off(둘 다 될 때만 켜고 끔) · Keep Original Audio = original(넣은 영상이 있을 때만 보임).
-    //   어긋난 값을 골라 뒀으면(audioWhy) 그 값을 켠 채 보이고 칸을 열어 둔다 — 끄면 풀린다. 선택지가 native 하나면 다른 늘-소리 모델과 같은 글.
-    const wanted = settings.audio_mode as KlAudio | undefined;
-    const shownAudio: KlAudio | undefined = audioWhy ? wanted : audioNow;
-    const genOpen = (choices.includes('off') && choices.includes('native')) || (!!audioWhy && wanted === 'native');
-    const showOrig = choices.includes('original') || (!!audioWhy && wanted === 'original');
+    const shownAudio = audioNow;
+    const genOpen = choices.includes('off') && choices.includes('native');
+    const showOrig = choices.includes('original');
     const setAudio = (c: KlAudio) => updateProjectSettings(project.id, { audio_mode: c, generate_audio: c !== 'off' });
     const otherThan = (not: KlAudio): KlAudio => choices.find(c => c !== not) ?? klAudioFor(settings.model, settings.mode, has, undefined);
     // 칸마다 [체크박스 | 이름 + 그 아래 설명] 한 모양(12/15 사용자 "설명 열도 별로고 깔끔하지도 않고") — 설명은 이름 아래 같은 줄에 맞춘다
@@ -496,34 +495,30 @@ export function SettingsPanel() {
     const genNote = !genOpen ? (!choices.includes('native') ? (choices.includes('original') ? '편집에서는 소리를 새로 만들 수 없어요' : '참고 영상을 넣으면 소리를 만들 수 없어요')
       : shownAudio === 'original' ? '원본 소리를 쓰는 동안은 꺼져요' : '4.0 은 소리를 늘 같이 만들어요') : undefined;
     const ms = klMultiShot(settings.model, settings.mode, has);
-    const msWhy = klMultiShotProblem(settings.model, settings.mode, has, settings.multi_shot);
-    const msOn = settings.multi_shot ?? ms.fixed ?? true;
-    const msShown = msWhy ? msOn : (ms.fixed ?? msOn);
+    const msShown = klMultiShotFor(settings.model, settings.mode, has, settings.multi_shot) ?? true;
     const hdrModel = klHdrModel(settings.model), hdrOk = klHdrOk(settings.model, settings.resolution);
     const family4 = /^kling-4\.0/.test(settings.model);
     const code = (t: string) => <span className="font-mono text-[10.5px] text-gray-500">{t}</span>;
     const shotHint = family4
       ? <>4.0 이 알아서 컷을 나눠요<br />직접 나누려면 {code('Shot 1 (5s): …')}</>
       : <>컷을 나누려면 프롬프트에 {code('shot 1, 3, 장면;')}<br />최대 6컷 · 컷당 1초 이상 · 합 = 영상 길이</>;
-    const row = (o: { on: boolean; locked?: boolean; title: string; note?: ReactNode; warn?: string | null; tag: string; warnTag?: string; onChange?: (v: boolean) => void }) => (
+    const row = (o: { on: boolean; locked?: boolean; title: string; note?: ReactNode; tag: string; onChange?: (v: boolean) => void }) => (
       <label className={`flex items-start gap-2 ${o.locked ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
         <input type="checkbox" checked={o.on} disabled={o.locked} onChange={(e) => o.onChange?.(e.target.checked)} className="rounded text-[#0071e3] dark:text-[#4da3ff] focus:ring-[#0071e3] shrink-0 mt-[3px]" {...{ [o.tag]: '' }} />
         <span className="min-w-0">
           <span className={`block text-[14px] leading-5 ${o.locked ? 'text-gray-400' : 'text-gray-700'}`}>{o.title}</span>
-          {o.warn ? <span className="block text-[11px] leading-4 mt-0.5 text-amber-600" {...(o.warnTag ? { [o.warnTag]: '' } : {})}>{o.warn}</span>
-            : o.note ? <span className="block text-[11px] leading-4 mt-0.5 text-gray-400">{o.note}</span> : null}
+          {o.note ? <span className="block text-[11px] leading-4 mt-0.5 text-gray-400">{o.note}</span> : null}
         </span>
       </label>
     );
-    const genWarn = audioWhy && wanted !== 'original' ? audioWhy : null, origWarn = audioWhy && wanted === 'original' ? audioWhy : null;
     return (
       <div className="space-y-3" data-kling-options>
         <div {...(choices.length === 1 && choices[0] === 'native' ? { 'data-kl-audio-always': '' } : {})}>
-          {row({ on: shownAudio === 'native', locked: !genOpen, title: 'Generate Audio', note: genNote, warn: genWarn, tag: 'data-kl-audio-gen', warnTag: 'data-kl-audio-why', onChange: (v) => setAudio(v ? 'native' : otherThan('native')) })}
+          {row({ on: shownAudio === 'native', locked: !genOpen, title: 'Generate Audio', note: genNote, tag: 'data-kl-audio-gen', onChange: (v) => setAudio(v ? 'native' : otherThan('native')) })}
         </div>
-        {showOrig && row({ on: shownAudio === 'original', title: 'Keep Original Audio', note: '넣은 영상의 소리를 그대로 써요', warn: origWarn, tag: 'data-kl-audio-orig', warnTag: 'data-kl-audio-why', onChange: (v) => setAudio(v ? 'original' : otherThan('original')) })}
+        {showOrig && row({ on: shownAudio === 'original', title: 'Keep Original Audio', note: '넣은 영상의 소리를 그대로 써요', tag: 'data-kl-audio-orig', onChange: (v) => setAudio(v ? 'original' : otherThan('original')) })}
         {hdrModel && row({ on: !!settings.hdr && hdrOk, locked: !hdrOk, title: 'HDR', note: hdrOk ? '1080p · 4K 에서 켤 수 있어요' : '720p 는 안 돼요 — 1080p · 4K 로 올리면 켜져요', tag: 'data-kl-hdr', onChange: (v) => updateProjectSettings(project.id, { hdr: v }) })}
-        {ms.shown ? row({ on: msShown, locked: ms.fixed !== undefined && !msWhy, title: 'Multi-shot', warn: msWhy, tag: 'data-kl-multishot', warnTag: 'data-kl-multishot-why',
+        {ms.shown ? row({ on: msShown, locked: ms.fixed !== undefined, title: 'Multi-shot', tag: 'data-kl-multishot',
             note: ms.fixed === false ? '편집에서는 쓸 수 없어요' : !msShown ? '한 컷으로 만들어요' : ms.fixed ? <>참고 영상을 넣으면 늘 켜져요<br />{shotHint}</> : shotHint,
             onChange: (v) => updateProjectSettings(project.id, { multi_shot: v }) })
           : family4 ? <div data-kl-multishot-auto>{row({ on: true, locked: true, title: 'Multi-shot', note: shotHint, tag: 'data-kl-multishot' })}</div> : null}

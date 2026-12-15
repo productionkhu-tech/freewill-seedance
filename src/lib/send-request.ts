@@ -961,7 +961,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     let klBody: Record<string, unknown> | undefined;
     if (isKl) {
       const videoSecs = currentAssets.filter(a => a.type === 'video_url').map(a => Number(a.durationSec) || 0);
-      const kb = klPayload(currentSettings, content, videoSecs);
+      const kb = klPayload(currentSettings, content, videoSecs, !!input.strictResolution);   // 에이전트만 안 되는 소리 · 멀티샷을 거절 — 화면은 패널이 잠가 보인 값으로
       if (!kb.body || !kb.used) {
         for (const sid of systemMessageIds) useAppStore.getState().updateMessage(project.id, sid, { content: '영상 생성 실패', status: 'failed', error: kb.error || 'Kling 으로 보낼 수 없는 조합이에요.', endTime: Date.now(), charged: 'none' } as any);
         return systemMessageIds;

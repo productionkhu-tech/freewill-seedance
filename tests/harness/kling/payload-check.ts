@@ -4,7 +4,7 @@
 //      만든 요청은 문서를 지켜야 하고, 앱이 막은 것은 '사람이 고른 그대로 보낸 요청'(naive)도 문서가 막아야 한다(앱이 괜히 막지 않게).
 //   ② 고른 값이 그대로 나갔나(해상도 · 길이 · HDR · 소리 · 멀티샷 · 비율) ③ 프롬프트 태그 ④ 응답 바꾸기 · 시트 값 ⑤ 오류 코드 · 과금 문구.
 // 실행: node_modules/.bin/tsx tests/harness/kling/payload-check.ts  (verify.mjs 의 units kl-payload 가 부른다)
-import { klPayload, klPromptText, klNormalize, klErrorOf, klCreateCharged, klKindOf, klResultHostOk, KL_SPEC } from '../../../src/lib/kling';
+import { klPayload, klPromptText, klNormalize, klErrorOf, klCreateCharged, klKindOf, klResultHostOk, KL_SPEC, klHasOf, klAudioProblem, klMultiShotProblem } from '../../../src/lib/kling';
 import { klErrorText } from '../../../src/lib/translate-error';
 // @ts-ignore — 문서 규칙(JS)
 import { klDocInvalid } from '../fakes/kling-rules.mjs';
@@ -66,7 +66,7 @@ const PROMPT: Record<string, string> = {
   edit_video: '[Video 1] 의 하늘을 붉게',
 };
 
-let made = 0, refused = 0;
+let made = 0, refused = 0, strictRefused = 0;
 for (const model of Object.keys(PATH)) for (const mode of Object.keys(PATH[model])) for (const media of MEDIA[mode]) {
   const nv = media.filter((c: any) => c.type === 'video_url').length;
   for (const secs of SECS(nv)) for (const res of RES) for (const hdr of [false, true]) for (const ratio0 of RATIO_IN) for (const dur0 of DURS) for (const audio_mode of AUDIO) for (const multi_shot of MS) {
@@ -81,6 +81,10 @@ for (const model of Object.keys(PATH)) for (const mode of Object.keys(PATH[model
     const s = { model, mode, resolution: res, ratio, duration, audio_mode, hdr, multi_shot };
     const content = [{ type: 'text', text }, ...media];
     const r = klPayload(s as any, content, secs);
+    // 화면(기본)은 안 되는 소리 · 멀티샷을 패널이 잠가 보인 값으로 보낸다 · 에이전트(strict)는 그 조합을 거절한다(12/15~). 둘 다 같은 표에서 본다.
+    const rs = klPayload(s as any, content, secs, true);
+    const has = klHasOf(mode, nv);
+    const audioConflict = !!klAudioProblem(model, mode, has, audio_mode), msConflict = !!klMultiShotProblem(model, mode, has, multi_shot);
     const name = `${model} ${mode} 사진${media.length - nv} 영상${nv}(${secs.join('+') || '-'}초) ${res}${hdr ? ' HDR' : ''} ${ratio} ${duration}초 소리${audio_mode ?? '-'} 멀티샷${multi_shot ?? '-'}`;
     // 사람이 고른 그대로 보낸 요청(naive) — 앱 규칙을 거치지 않고 문서 칸으로 옮긴 것.
     const p = pathOf(model, mode);
@@ -125,26 +129,32 @@ for (const model of Object.keys(PATH)) for (const mode of Object.keys(PATH[model
       else if (ratio !== 'adaptive') ok(st.aspect_ratio === ratio, `비율 그대로: ${name}`, String(st.aspect_ratio));
       if (audio_mode && st.audio !== undefined && st.audio !== audio_mode) {
         // 다르게 나가도 되는 것은 4.0 계열의 off 뿐(소리를 끌 수 없는 모델 — 패널이 '소리 만들기 고정' 으로 보인다).
-        const forced = fam4(model) && audio_mode === 'off';
+        // 그리고 그 자리에서 안 되는 값(3.0 Omni 참고 영상의 native · 편집의 native · 영상 없는 original) — 화면은 패널이 잠가 보인 값으로 보낸다(문서 대조는 위 '만든 요청이 문서를 지킴').
+        const forced = (fam4(model) && audio_mode === 'off') || audioConflict;
         ok(forced, `소리 그대로(고정 칸 아니면): ${name}`, `${audio_mode} → ${st.audio}`);
       }
       ok(r.used!.audio === (st.audio ?? 'native'), `카드 기록 소리 = 나간 소리: ${name}`);
       ok(r.used!.hdr === (st.dynamic_range === 'hdr'), `카드 기록 HDR = 나간 값: ${name}`);
       if (!fam4(model)) ok(typeof st.multi_shot === 'boolean' && r.used!.multi_shot === st.multi_shot, `3.0 멀티샷 늘 적어 보냄: ${name}`);
       else ok(st.multi_shot === undefined, `4.0 계열에 multi_shot 없음: ${name}`);
-      if (multi_shot !== undefined && !fam4(model)) ok(st.multi_shot === multi_shot, `멀티샷 그대로: ${name}`, `${multi_shot} → ${st.multi_shot}`);
+      if (multi_shot !== undefined && !fam4(model) && !msConflict) ok(st.multi_shot === multi_shot, `멀티샷 그대로: ${name}`, `${multi_shot} → ${st.multi_shot}`);
+      // 에이전트(strict) — 소리 · 멀티샷이 안 되는 값이면 이유와 함께 거절, 아니면 화면과 똑같은 몸통.
+      if (audioConflict || msConflict) { strictRefused++; ok(!rs.body && !!rs.error && (audioConflict ? /소리/ : /멀티샷/).test(rs.error), `에이전트는 안 되는 소리 · 멀티샷을 거절: ${name}`, rs.error || 'body'); }
+      else ok(JSON.stringify(rs.body) === JSON.stringify(r.body), `에이전트도 같은 몸통: ${name}`);
     } else {
       refused++;
       ok(!!naiveWhy, `문서는 받는데 앱이 막음: ${name}`, r.error);
+      ok(!rs.body, `화면이 막은 건 에이전트도 막음: ${name}`);
       ok(!!r.error && /[가-힣]/.test(r.error), `거절 이유가 한국어: ${name}`, r.error);
     }
   }
 }
 ok(made > 2000, `만든 요청 수 ${made}`, String(made));
 ok(refused > 500, `거절한 조합 수 ${refused}`, String(refused));
+ok(strictRefused > 100, `에이전트만 거절한 조합 수 ${strictRefused}`, String(strictRefused));
 
 // ── ② 꼭 맞아야 하는 몇 가지(문서 문장 그대로) ──
-const one = (s: any, media: any[], text = '걷는다', secs: number[] = []) => klPayload({ resolution: '1080p', ratio: '16:9', duration: 5, ...s }, [{ type: 'text', text }, ...media], secs);
+const one = (s: any, media: any[], text = '걷는다', secs: number[] = [], strict = false) => klPayload({ resolution: '1080p', ratio: '16:9', duration: 5, ...s }, [{ type: 'text', text }, ...media], secs, strict);
 {
   const r = one({ model: 'kling-4.0', mode: 'text_to_video', resolution: '4k', hdr: true }, []);
   ok((r.body as any)?.settings?.dynamic_range === 'hdr' && (r.body as any).settings.resolution === '4k', '4.0 4K HDR → dynamic_range hdr');
@@ -169,11 +179,15 @@ const one = (s: any, media: any[], text = '걷는다', secs: number[] = []) => k
 }
 {
   const r = one({ model: 'kling-3.0-omni', mode: 'multimodal_reference', audio_mode: 'native' }, refs(1, 1), 'x', [5]);
-  ok(!r.body && /소리/.test(r.error || ''), '3.0 Omni 참고 영상 + 소리 만들기 → 이유와 함께 거절', r.error);
+  ok((r.body as any)?.settings?.audio === 'off' && r.used?.audio === 'off', '3.0 Omni 참고 영상 + 소리 만들기 → 화면: 패널이 잠가 보인 off 로 보냄', JSON.stringify((r.body as any)?.settings) + (r.error || ''));
+  const a = one({ model: 'kling-3.0-omni', mode: 'multimodal_reference', audio_mode: 'native' }, refs(1, 1), 'x', [5], true);
+  ok(!a.body && /소리/.test(a.error || ''), '3.0 Omni 참고 영상 + 소리 만들기 → 에이전트: 이유와 함께 거절', a.error);
 }
 {
-  const r = one({ model: 'kling-3.0-omni', mode: 'edit_video', multi_shot: true }, refs(0, 1), 'x', [5]);
-  ok(!r.body && /멀티샷/.test(r.error || ''), '3.0 Omni 편집 + 멀티샷 → 이유와 함께 거절', r.error);
+  const r = one({ model: 'kling-3.0-omni', mode: 'edit_video', multi_shot: true, audio_mode: 'native' }, refs(0, 1), 'x', [5]);
+  ok((r.body as any)?.settings?.multi_shot === false && (r.body as any)?.settings?.audio === 'off', '3.0 Omni 편집 + 멀티샷 · 소리 만들기 → 화면: 잠근 값(멀티샷 false · 소리 off)으로 보냄', JSON.stringify((r.body as any)?.settings) + (r.error || ''));
+  const a = one({ model: 'kling-3.0-omni', mode: 'edit_video', multi_shot: true }, refs(0, 1), 'x', [5], true);
+  ok(!a.body && /멀티샷/.test(a.error || ''), '3.0 Omni 편집 + 멀티샷 → 에이전트: 이유와 함께 거절', a.error);
 }
 {
   const r = one({ model: 'kling-3.0-omni', mode: 'edit_video' }, refs(0, 1), 'x', [5]);
@@ -253,7 +267,7 @@ for (const [e, re] of [
 ] as [string, RegExp][]) ok(re.test(klErrorText(e, false)), `오류 문구: ${e}`, klErrorText(e, false));
 ok(!/과금 없음/.test(klErrorText('kltask_failed: x', false)), '생성 실패는 과금 없음이라 하지 않음');
 
-console.log(`Kling 문서 규칙 대조 — 만든 요청 ${made} · 거절 ${refused} · 통과 ${pass} 실패 ${fail}`);
+console.log(`Kling 문서 규칙 대조 — 만든 요청 ${made} · 거절 ${refused} · 에이전트만 거절 ${strictRefused} · 통과 ${pass} 실패 ${fail}`);
 for (const f of fails) console.log('✗ ' + f);
 for (const [k, n] of kinds) if (n > 3) console.log(`  (… ${k} 모두 ${n}건)`);
 process.exit(fail ? 1 : 0);

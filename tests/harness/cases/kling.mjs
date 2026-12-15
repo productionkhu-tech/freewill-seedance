@@ -86,17 +86,15 @@ await setS({ model: KO, mode: 'multimodal_reference', ratio: '16:9', resolution:
 const pd = await panelAudio();
 ok('0-1 3.0 Omni 레퍼런스 + 영상: Generate Audio 꺼진 채 잠김(문서 — 소리 없음만) · Keep Original 없음', JSON.stringify(pd.gen) === '[false,true]' && !pd.orig && !pd.why, pd);
 await setS({ model: KO, mode: 'multimodal_reference', ratio: '16:9', resolution: '720p', audio_mode: 'native' });
-const pe = await panelAudio();
-await clickEl('[data-kl-audio-gen]'); const pe2 = await audioMode(); const pe3 = await panelAudio();
-ok('0-1 어긋난 값(3.0 Omni 참고 영상에 native) → 켠 채 열어 두고 이유 · 끄면 off 로 풀림', JSON.stringify(pe.gen) === '[true,false]' && /Generate Audio/.test(pe.why) && pe2 === 'off' && !pe3.why, { pe, after: pe2, pe3 });
+const pe = await panelAudio(); const pe2 = await audioMode();
+ok('0-1 안 되는 값(3.0 Omni 참고 영상에 native) → 잠근 칸이 실제로 나갈 값(꺼짐) · 주황 글 없음 · 저장값은 그대로(12/15 "버튼 자체를 막아두는 게")', JSON.stringify(pe.gen) === '[false,true]' && !pe.why && pe2 === 'native', { pe, stored: pe2 });
 await panelClear(); await setS({ model: KO, mode: 'edit_video', resolution: '720p', audio_mode: 'off' }); await add('video_url', 'reference_video', cVid, 'kl_v.mp4');
 const pf = await panelAudio();
 await clickEl('[data-kl-audio-orig]'); const pf2 = await audioMode();
 ok('0-1 3.0 Omni 편집 + 영상: Generate Audio 잠김 · Keep Original 누르면 original', JSON.stringify(pf.gen) === '[false,true]' && JSON.stringify(pf.orig) === '[false,false]' && pf2 === 'original', { pf, after: pf2 });
 await panelClear(); await setS({ model: K4, mode: 'multimodal_reference', ratio: '16:9', audio_mode: 'original' });
 const pg = await panelAudio();
-await clickEl('[data-kl-audio-orig]'); const pg2 = await audioMode();
-ok('0-1 영상 없이 남은 original → "소리는 늘" 글 + Keep Original 켠 채 · 이유 · 끄면 native', pg.always && JSON.stringify(pg.orig) === '[true,false]' && /Keep Original Audio/.test(pg.why) && pg2 === 'native', { pg, after: pg2 });
+ok('0-1 영상 없이 남은 original → Keep Original 칸 없음 · Generate Audio 켜진 채 잠김(4.0) · 주황 글 없음', pg.always && JSON.stringify(pg.gen) === '[true,true]' && !pg.orig && !pg.why, pg);
 await panelClear(); await setS({});
 
 // ── 1. 모드 × 모델마다 실제로 나가는 요청(가짜 Kling 이 문서 규칙을 어기면 400 — 모두 받아들여졌는지는 2 에서) ──
@@ -235,7 +233,9 @@ await panelClear(); await setS({ model: KO, mode: 'multimodal_reference', resolu
 await add('image_url', 'reference_image', cImg1, 'kl_a.png'); await add('video_url', 'reference_video', cVid, 'kl_v.mp4');
 await send('KL-CONF [Video 1] 처럼 · 소리 만들기');
 const x6 = (await settle('KL-CONF'))[0];
-ok('6-5 3.0 Omni 참고 영상 + 소리 만들기(문서: off 만) → Kling 에 안 나감 · 실패 · charged none · 이유(소리)', x6?.st === 'failed' && x6.charged === 'none' && /소리/.test(x6.err) && (await reqs('KL-CONF')).length === 0, x6);
+const x6r = await reqs('KL-CONF');
+ok('6-5 3.0 Omni 참고 영상 + 저장값 소리 만들기(문서: off 만) → 패널이 잠가 보인 값(소리 off · 멀티샷 true)으로 한 번 나감 · 카드 기록 무음 · 성공',
+  x6?.st === 'succeeded' && x6r.length === 1 && x6r[0].body?.settings?.audio === 'off' && x6r[0].body?.settings?.multi_shot === true && x6?.used?.audio_mode === 'off', { x6, sent: x6r.map((x) => x.body?.settings) });
 await panelClear(); await setS({ model: K3, mode: 'text_to_video', resolution: '720p', duration: 5 });
 await send('KL-LONG ' + 'a'.repeat(3100));
 const l6 = (await settle('KL-LONG'))[0];

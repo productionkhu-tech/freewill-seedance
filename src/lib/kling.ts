@@ -129,7 +129,8 @@ export const klMultiShotFor = (model: string, mode: string, has: KlHas, chosen?:
   if (!m.shown) return undefined;
   return m.fixed ?? (chosen !== false);
 };
-/** 고른 소리가 이 자리에서 안 되는 까닭(되면 null) — 보내기(klPayload)와 패널이 같이 읽는다. 안 되는 값은 조용히 바꾸지 않는다(소리 값은 청구가 달라진다).
+/** 고른 소리가 이 자리에서 안 되는 까닭(되면 null) — 에이전트(klPayload strict)만 이 글로 거절한다(시킨 값과 다른 결과를 조용히 만들지 않게).
+ *  화면은 12/15 사용자 "버튼 자체를 막아두는 게 낫지 않아?" 로 바꿨다 — 안 되는 칸은 잠근 체크박스(보이는 값 = 나가는 값 = klAudioFor)로 보이고 그대로 보낸다.
  *  고를 수 없는 자리(선택지 하나 — 4.0 계열 글→영상 · 프레임은 늘 소리, 3.0 Omni 참고 영상은 소리 없음)는 그 값으로 간다 — 패널이 고정으로 보인다.
  *  예외: 3.0 Omni 참고 영상에 '소리 만들기' 를 골라 둔 것은 거절(문서가 막는 조합 — 말없이 소리를 빼지 않는다). */
 export function klAudioProblem(model: string, mode: string, has: KlHas, wanted?: string): string | null {
@@ -182,8 +183,9 @@ type Settings = { model: string; mode: string; resolution?: string; ratio?: stri
 export type KlUsed = { audio: KlAudio; hdr: boolean; multi_shot?: boolean; inSec: number };
 /** 앱이 만든 BytePlus 모양 content(0번은 글, 패널 순서 + @이름 사진) → Kling 만들기 몸통.
  *  videoSecs = 넣은 영상 길이(초, 패널에서 잰 값 — 문서의 영상 길이 · 합계 검사와 시트의 넣은 영상 초에 쓴다).
- *  못 보내는 조합이면 body 없이 error(나가지 않는다 — 과금 없음). used = 실제로 나간 소리 · HDR · 멀티샷(카드 기록 · 시트). */
-export function klPayload(s: Settings, content: any[], videoSecs: number[] = []): { kind?: KlKind; body?: Record<string, unknown>; used?: KlUsed; error?: string } {
+ *  못 보내는 조합이면 body 없이 error(나가지 않는다 — 과금 없음). used = 실제로 나간 소리 · HDR · 멀티샷(카드 기록 · 시트).
+ *  strict(에이전트 — send-request 의 strictResolution) = 소리 · 멀티샷이 이 자리에서 안 되는 값이면 거절. 아니면(화면) 패널이 잠가 보이는 값으로 보낸다. */
+export function klPayload(s: Settings, content: any[], videoSecs: number[] = [], strict = false): { kind?: KlKind; body?: Record<string, unknown>; used?: KlUsed; error?: string } {
   const model = String(s.model);
   const spec = specOf(model);
   if (!spec) return { error: `Kling 모델이 아니에요(${model}).` };
@@ -278,14 +280,14 @@ export function klPayload(s: Settings, content: any[], videoSecs: number[] = [])
       settings.aspect_ratio = ratio;
     }
   }
-  // 소리 — 길 · 넣은 것에 따라 고를 수 있는 값이 다르다. 고른 값이 그 자리에 안 되면 거절(klAudioProblem — 패널도 같은 글을 보인다).
-  const audioWhy = klAudioProblem(model, mode, has, s.audio_mode);
+  // 소리 — 길 · 넣은 것에 따라 고를 수 있는 값이 다르다. 고른 값이 그 자리에 안 되면: 에이전트는 거절(klAudioProblem), 화면은 패널이 잠가 보이는 값(klAudioFor).
+  const audioWhy = strict ? klAudioProblem(model, mode, has, s.audio_mode) : null;
   if (audioWhy) return { error: audioWhy };
   const audio = klAudioFor(model, mode, has, s.audio_mode);
   // 4.0 계열 t2v · i2v 는 소리 칸이 없다(늘 native) — 보내지 않는다.
   if (!(spec.family === '4' && kind !== 'omni-video')) settings.audio = audio;
-  // 멀티샷 — 3.0 계열만(4.0 계열은 늘 켜짐 · 칸 없음). 고정 자리에서 반대 값을 골라 뒀으면 거절(멀티샷은 결과 모양이 달라진다).
-  const multiWhy = klMultiShotProblem(model, mode, has, s.multi_shot);
+  // 멀티샷 — 3.0 계열만(4.0 계열은 늘 켜짐 · 칸 없음). 고정 자리에서 반대 값을 골라 뒀으면: 에이전트는 거절, 화면은 고정 값(패널이 잠가 보인다).
+  const multiWhy = strict ? klMultiShotProblem(model, mode, has, s.multi_shot) : null;
   if (multiWhy) return { error: multiWhy };
   const multi = klMultiShotFor(model, mode, has, s.multi_shot);
   if (multi !== undefined) settings.multi_shot = multi;
