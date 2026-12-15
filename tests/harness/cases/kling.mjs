@@ -3,7 +3,7 @@
 // 보낸 뒤 답이 끊김 → external_task_id 로 되찾기 · 같은 순간 Enter 두 번 · 패널이 막는 조합은 안 나감 · 에이전트 · 키 없음.
 // 시험 앱 · 가짜 Kling(fakes/kling-fake.mjs — 문서 규칙 fakes/kling-rules.mjs 를 어기면 400 · 1201) · 가짜 시트. 과금 없음.
 import P from '../lib/ports.mjs';
-import path from 'node:path';
+import path from 'node:path'; import fs from 'node:fs'; import crypto from 'node:crypto';
 import { connect } from '../lib/cdp.mjs';
 import { ok, done } from '../lib/t.mjs';
 import { FIX } from '../lib/fixtures.mjs';
@@ -135,9 +135,10 @@ ok('2 카드 기록: 4K HDR 카드 hdr true · 3.0 소리 native · 멀티샷 �
 
 // ── 3. 시트(usage_sec, provider kling) 한 작업 한 줄 · NCP 는 kling/ 폴더 · 받기 ──
 const taskIds = TAGS.map((t) => ends[t]?.task).filter(Boolean);
-const us = await waitFor(() => hwRows(), (h) => taskIds.every((id) => h.usage.some((u) => u.task_id === id)), 60000, 1000);
+// 120초 — 시험 앱(0번 슬롯)을 같이 켠 채 돌린 12/15 한 번, 열 줄 중 하나가 60초 안에 안 왔다(다시 돌리니 다 옴 — 느린 탓).
+const us = await waitFor(() => hwRows(), (h) => taskIds.every((id) => h.usage.some((u) => u.task_id === id)), 120000, 1000);
 const rowOf = (id) => us.usage.find((u) => u.task_id === id);
-ok('3 성공한 작업마다 usage_sec 한 줄(겹침 없음)', taskIds.every((id) => us.usage.filter((u) => u.task_id === id).length === 1), { want: taskIds.length, got: taskIds.filter((id) => rowOf(id)).length });
+ok('3 성공한 작업마다 usage_sec 한 줄(겹침 없음)', taskIds.every((id) => us.usage.filter((u) => u.task_id === id).length === 1), { want: taskIds.length, got: taskIds.filter((id) => rowOf(id)).length, missing: TAGS.filter((t) => ends[t]?.task && !rowOf(ends[t].task)), dup: taskIds.filter((id) => us.usage.filter((u) => u.task_id === id).length > 1).length });
 const r4k = rowOf(ends['KL-T4 '].task), r3 = rowOf(ends['KL-MS'].task);
 ok('3 줄: provider kling · model · 해상도 · 4.0 은 usage 의 나온 초(12.00) · HDR 줄 dynamic_range hdr · 3.0 은 요청 길이(10) · 소리', r4k?.provider === 'kling' && r4k.model === K4 && r4k.resolution === '4k'
   && r4k.output_video_sec === 12 && r4k.dynamic_range === 'hdr' && r3?.model === K3 && r3.output_video_sec === 10 && r3.sound === 'native', { r4k, r3 });
@@ -220,6 +221,51 @@ await main.ev(`(() => { const ed = document.querySelector('[contenteditable="tru
 await waitFor(() => reqs('KL-DBL'), (r) => r.length >= 1, 20000);
 await sleep(2500);
 ok('8 같은 순간 Enter 두 번 → Kling 만들기 1건 · 카드 1장', (await reqs('KL-DBL')).length === 1 && (await cards('KL-DBL')).length === 1, { reqs: (await reqs('KL-DBL')).length, cards: (await cards('KL-DBL')).length });
+
+// ── 8-1. 엘리먼트(@어셋 — 라이브러리 인물) 섞기 — 번호 · 순서가 꼬이지 않고, BytePlus 에셋(asset://)이 Kling 으로 새지 않는다(12/15 사용자 "엘리먼트 괜찮은지") ──
+//   @어셋 사진은 패널 사진 뒤에 [Image N] 으로 이어 붙고, Kling 에는 refer_image(image_NN)로 간다. 에셋이 BytePlus 에서 '인증 완료'(Active)여도 원본을 R2 로 올려 보낸다.
+const libOf = async (file) => JSON.parse(await main.ev(`(async () => { const U = await import('/src/lib/utils.ts'); const b = await (await fetch('data:image/png;base64,${fs.readFileSync(R(file)).toString('base64')}')).blob(); return JSON.stringify({ id: await U.storeLibraryImage(new File([b], '${file}', { type: 'image/png' }), '${file}') }); })()`)).id;
+const libS = await libOf('S.png'), libT = await libOf('T.png');
+const elId = await S(`const st = S.getState(); const col = st.createCollection('KLW'); const act = { id: 'asset-klw', status: 'active', at: Date.now() };
+  st.addElementAsset({ collectionId: col, category: 'character', name: 'KLW', description: '', images: [
+    { id: 'klw1', libId: ${JSON.stringify(libS)}, thumbnailUrl: '', file_name: 'S.png', bpAssets: { '2DT': act, 'EVK': act, 'TA': act } },
+    { id: 'klw2', libId: ${JSON.stringify(libT)}, thumbnailUrl: '', file_name: 'T.png', bpAssets: { '2DT': act, 'EVK': act, 'TA': act } }] });
+  return S.getState().elementAssets.find(e => e.name === 'KLW').id;`);
+const pill = `<span class="element-pill" data-element-id="${elId}" contenteditable="false">@KLW</span>`;
+const md5of = (file) => crypto.createHash('md5').update(fs.readFileSync(R(file))).digest('hex').slice(0, 8);
+const keyOf = (u) => decodeURIComponent(String(u)).split('?')[0].split('/').pop();
+// ① 4.0 레퍼런스: 패널 사진 A + 패널 영상 + @KLW(사진 둘)
+await panelClear(); await setS({ mode: 'multimodal_reference', ratio: '16:9', resolution: '1080p', duration: 5 });
+await add('image_url', 'reference_image', cImg1, 'kl_a.png'); await add('video_url', 'reference_video', cVid, 'kl_v.mp4');
+await send(`KL-EL [Image 1] 의 거리에 ${pill} 가 서 있고 [Video 1] 처럼 걷는다`);
+Q.el = await one('KL-EL', 30000);
+const elC = (Q.el?.body?.contents || []).filter((c) => c.type !== 'prompt'), elText = textOf(Q.el?.body);
+const elImgs = elC.filter((c) => c.type === 'refer_image');
+ok('8-1 4.0 레퍼런스 + @어셋(사진 둘): refer_image ×3(image_01 · 02 · 03) · feature_video(video_1) · 모두 http(asset:// 아님) · 주소 셋 다름',
+  JSON.stringify(elImgs.map((c) => c.id)) === '["image_01","image_02","image_03"]' && elC.some((c) => c.type === 'feature_video' && c.id === 'video_1')
+  && elC.every((c) => /^https?:/.test(c.url || '')) && new Set(elImgs.map((c) => c.url)).size === 3, { path: Q.el?.path, c: elC.map((c) => [c.type, c.id, String(c.url).slice(0, 30)]) });
+ok('8-1 글: [Image 1] → @image_01 · @KLW → @image_02 @image_03 · [Video 1] → @video_1 (남은 [Image N] · @KLW 없음)',
+  /^KL-EL @image_01 의 거리에 @image_02 @image_03 가 서 있고 @video_1 처럼 걷는다$/.test(elText) && !/\[(Image|Video) \d+\]|@KLW|asset:\/\//.test(elText), elText);
+ok('8-1 순서: image_01 = 패널 사진(A.png) · image_02 = @어셋 첫 사진(S.png) · image_03 = 둘째(T.png)',
+  keyOf(elImgs[0]?.url).includes(md5of('A.png')) && keyOf(elImgs[1]?.url).includes(md5of('S.png')) && keyOf(elImgs[2]?.url).includes(md5of('T.png')), elImgs.map((c) => keyOf(c.url)));
+const elEnd = (await settle('KL-EL'))[0];
+ok('8-1 카드 성공 · 카드의 apiPrompt = Kling 에 나간 글', elEnd?.st === 'succeeded' && elEnd.api === elText, { st: elEnd?.st, err: elEnd?.err, api: elEnd?.api });
+// ② 3.0 Omni: 영상이 있으면 사진 4장까지 — 패널 A · B · C + @KLW(둘) = 5장 → 안 나감 · 이유
+const cImg3 = await cacheOf(R('ai-character-close.png'), 'kl_c.png');
+await panelClear(); await setS({ model: KO, mode: 'multimodal_reference', ratio: '16:9', resolution: '720p', duration: 5, audio_mode: 'off' });
+await add('image_url', 'reference_image', cImg1, 'kl_a.png'); await add('image_url', 'reference_image', cImg2, 'kl_b.png'); await add('image_url', 'reference_image', cImg3, 'kl_c.png');
+await add('video_url', 'reference_video', cVid, 'kl_v.mp4');
+const w81 = await send(`KL-EL3 ${pill} 가 [Video 1] 처럼`);
+await sleep(1500);
+const el3 = await cards('KL-EL3');
+ok('8-1 3.0 Omni 영상 + 사진 5장(패널 3 + @어셋 2) → Kling 에 안 나감 · 이유(4장)', (await reqs('KL-EL3')).length === 0 && ([...w81, ...el3.map((c) => c.err)].some((m) => /4장/.test(m || ''))),
+  { warns: w81, cards: el3.map((c) => [c.st, c.err, c.charged]) });
+// ③ 첫 프레임 모드 + @어셋 → 레퍼런스를 받는 모드가 아님 — 안 나감 · 이유
+await panelClear(); await setS({ mode: 'image_to_video_first', resolution: '1080p', duration: 5 });
+await add('image_url', 'first_frame', cImg1, 'kl_a.png');
+const w82 = await send(`KL-ELF ${pill} 가 돌아본다`);
+ok('8-1 첫 프레임 모드 + @어셋 → Kling 에 안 나감 · 이유(레퍼런스 모드에서만)', (await reqs('KL-ELF')).length === 0 && w82.some((m) => /어셋 멘션은/.test(m)), w82);
+await panelClear(); await setS({});
 
 // ── 9. 에이전트 — 설정 검사 · 작업함으로 보내기 ──
 const ag = await S(`const A = await import('/src/lib/agent-inbox.ts'); const r = (q) => A.agentSettings(q).error || 'OK';
