@@ -63,6 +63,42 @@ const one = async (tag, ms = 20000) => (await waitFor(() => reqs(tag), (r) => r.
 const cImg1 = await cacheOf(R('A.png'), 'kl_a.png'), cImg2 = await cacheOf(R('B.png'), 'kl_b.png'), cVid = await cacheOf(R('kl-720p.mp4'), 'kl_v.mp4');   // Kling 영상은 변 700px 이상(문서) — 1280×720 4초
 await fakeSet({ klPendMs: 1200, klRunMs: 2000, klExpireFirst: false, kl1102: 0, kl1303: 0, kl5000: 0, klDrop: 0 });
 
+// ── 0-1. 패널 소리 칸 = 다른 모델과 같은 체크박스(Generate Audio · Keep Original Audio) — 12/15 사용자 "아이콘 통일" ──
+//   칸이 모델 × 모드 × 넣은 영상에 맞게 켜지고 꺼지는가 · 누르면 audio_mode 가 맞게 바뀌는가 · 어긋난 값은 켠 채 열어 두고 이유.
+const panelAudio = async () => { await sleep(700); return JSON.parse(await main.ev(`JSON.stringify((() => { const g = document.querySelector('[data-kl-audio-gen]'), o = document.querySelector('[data-kl-audio-orig]');
+  return { always: !!document.querySelector('[data-kl-audio-always]'), gen: g ? [g.checked, g.disabled] : null, orig: o ? [o.checked, o.disabled] : null, why: document.querySelector('[data-kl-audio-why]')?.textContent || '',
+    pills: document.querySelectorAll('[data-kl-audio] button').length, ms: [...document.querySelectorAll('[data-kling-options] label span')].map(x => x.textContent).filter(t => /Multi|멀티/.test(t)) }; })())`)); };
+const audioMode = () => S(`return S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).settings.audio_mode ?? null;`);
+const clickEl = (sel) => main.ev(`(() => { document.querySelector('${sel}').click(); return 1; })()`);
+await panelClear(); await setS({ mode: 'text_to_video' });
+const pa = await panelAudio();
+ok('0-1 4.0 글→영상: Generate Audio 켜진 채 잠김 + 까닭 한 줄(4.0 은 끌 수 없음) · Keep Original 없음 · 옛 알약 버튼 없음', pa.always && JSON.stringify(pa.gen) === '[true,true]' && !pa.orig && pa.pills === 0, pa);
+await setS({ model: K3, mode: 'text_to_video', resolution: '720p', audio_mode: 'off' });
+const pb = await panelAudio();
+await clickEl('[data-kl-audio-gen]'); const pb2 = await audioMode();
+ok('0-1 3.0 글→영상: Generate Audio 켜고 끔(꺼짐 → 누르면 native) · Keep Original 없음 · Multi-shot 이름', JSON.stringify(pb.gen) === '[false,false]' && !pb.orig && pb2 === 'native' && pb.ms.includes('Multi-shot'), { pb, after: pb2 });
+await setS({ model: K4, mode: 'multimodal_reference', ratio: '16:9' }); await add('video_url', 'reference_video', cVid, 'kl_v.mp4');
+const pc = await panelAudio();
+await clickEl('[data-kl-audio-orig]'); const pc2 = await audioMode(); const pc3 = await panelAudio();
+ok('0-1 4.0 레퍼런스 + 영상: Generate Audio 켜진 채 잠김(끌 수 없음) · Keep Original 누르면 original · 그때 Generate Audio 꺼져 보임',
+  JSON.stringify(pc.gen) === '[true,true]' && JSON.stringify(pc.orig) === '[false,false]' && pc2 === 'original' && JSON.stringify(pc3.gen) === '[false,true]' && JSON.stringify(pc3.orig) === '[true,false]', { pc, after: pc2, pc3 });
+await setS({ model: KO, mode: 'multimodal_reference', ratio: '16:9', resolution: '720p', audio_mode: 'off' });
+const pd = await panelAudio();
+ok('0-1 3.0 Omni 레퍼런스 + 영상: Generate Audio 꺼진 채 잠김(문서 — 소리 없음만) · Keep Original 없음', JSON.stringify(pd.gen) === '[false,true]' && !pd.orig && !pd.why, pd);
+await setS({ model: KO, mode: 'multimodal_reference', ratio: '16:9', resolution: '720p', audio_mode: 'native' });
+const pe = await panelAudio();
+await clickEl('[data-kl-audio-gen]'); const pe2 = await audioMode(); const pe3 = await panelAudio();
+ok('0-1 어긋난 값(3.0 Omni 참고 영상에 native) → 켠 채 열어 두고 이유 · 끄면 off 로 풀림', JSON.stringify(pe.gen) === '[true,false]' && /Generate Audio/.test(pe.why) && pe2 === 'off' && !pe3.why, { pe, after: pe2, pe3 });
+await panelClear(); await setS({ model: KO, mode: 'edit_video', resolution: '720p', audio_mode: 'off' }); await add('video_url', 'reference_video', cVid, 'kl_v.mp4');
+const pf = await panelAudio();
+await clickEl('[data-kl-audio-orig]'); const pf2 = await audioMode();
+ok('0-1 3.0 Omni 편집 + 영상: Generate Audio 잠김 · Keep Original 누르면 original', JSON.stringify(pf.gen) === '[false,true]' && JSON.stringify(pf.orig) === '[false,false]' && pf2 === 'original', { pf, after: pf2 });
+await panelClear(); await setS({ model: K4, mode: 'multimodal_reference', ratio: '16:9', audio_mode: 'original' });
+const pg = await panelAudio();
+await clickEl('[data-kl-audio-orig]'); const pg2 = await audioMode();
+ok('0-1 영상 없이 남은 original → "소리는 늘" 글 + Keep Original 켠 채 · 이유 · 끄면 native', pg.always && JSON.stringify(pg.orig) === '[true,false]' && /Keep Original Audio/.test(pg.why) && pg2 === 'native', { pg, after: pg2 });
+await panelClear(); await setS({});
+
 // ── 1. 모드 × 모델마다 실제로 나가는 요청(가짜 Kling 이 문서 규칙을 어기면 400 — 모두 받아들여졌는지는 2 에서) ──
 const Q = {};
 await panelClear(); await setS({ resolution: '4k', hdr: true, ratio: '21:9', duration: 12 });

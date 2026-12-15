@@ -133,24 +133,24 @@ export const klMultiShotFor = (model: string, mode: string, has: KlHas, chosen?:
  *  고를 수 없는 자리(선택지 하나 — 4.0 계열 글→영상 · 프레임은 늘 소리, 3.0 Omni 참고 영상은 소리 없음)는 그 값으로 간다 — 패널이 고정으로 보인다.
  *  예외: 3.0 Omni 참고 영상에 '소리 만들기' 를 골라 둔 것은 거절(문서가 막는 조합 — 말없이 소리를 빼지 않는다). */
 export function klAudioProblem(model: string, mode: string, has: KlHas, wanted?: string): string | null {
-  // 4.0 계열 글→영상 · 사진→영상은 소리 칸 자체가 없다(늘 소리) — 남아 있던 값(off · original)은 상관없다. 패널은 '소리 만들기 고정'.
+  // 4.0 계열 글→영상 · 사진→영상은 소리 칸 자체가 없다(늘 소리) — 남아 있던 값(off · original)은 상관없다. 패널은 '소리는 늘 함께 만들어져요'.
   if (specOf(model)?.family === '4' && klKindOf(model, mode) !== 'omni-video') return null;
   const choices = klAudioChoices(model, mode, has);
   if (!wanted || choices.includes(wanted as KlAudio)) return null;
   // 3.0 Omni 참고 영상 — 소리는 off 만(문서). 소리 만들기 · 원본 소리 유지를 골라 뒀으면 거절.
-  if (model === 'kling-3.0-omni' && has.feature && choices.length === 1) return '3.0 Omni 는 참고 영상을 넣으면 소리를 쓸 수 없어요(문서 — 소리 없음만) — 소리를 \'없음\' 으로 바꾸거나 영상을 빼 주세요.';
+  if (model === 'kling-3.0-omni' && has.feature && choices.length === 1) return '3.0 Omni 는 참고 영상이 있으면 소리를 못 만들어요 — Generate Audio 를 꺼 주세요.';
   // 원본 소리 유지는 넣은 영상(참고 · 편집)이 있어야 — 영상을 뺀 뒤 남은 값이면 거절(조용히 '소리 만들기' 로 바꾸지 않는다).
-  if (wanted === 'original') return '원본 소리 유지는 넣은 영상이 있어야 해요 — 영상을 넣거나 소리를 바꿔 주세요.';
-  // 4.0 계열은 소리를 끌 수 없다 — 'off' 는 패널이 '소리 만들기 고정' 으로 보이고 그대로 소리를 만든다(모델의 성질이라 고를 칸이 없다).
+  if (wanted === 'original') return '원본 소리는 넣은 영상이 있어야 써요 — 영상을 넣거나 Keep Original Audio 를 꺼 주세요.';
+  // 4.0 계열은 소리를 끌 수 없다 — 'off' 는 패널이 '소리는 늘 함께' 로 보이고 그대로 소리를 만든다(모델의 성질이라 고를 칸이 없다).
   if (choices.length === 1) return null;
-  if (wanted === 'native' && model === 'kling-3.0-omni' && mode === 'edit_video') return '3.0 Omni 편집은 소리를 새로 만들 수 없어요(문서) — \'없음\' 이나 \'원본 소리 유지\' 를 골라 주세요.';
+  if (wanted === 'native' && model === 'kling-3.0-omni' && mode === 'edit_video') return '3.0 Omni 편집은 소리를 새로 못 만들어요 — Generate Audio 를 꺼 주세요.';
   return null;
 }
 /** 고른 멀티샷이 이 자리에서 안 되는 까닭(되면 null) — 고정 자리(3.0 Omni 참고 영상 = 켜짐 · 편집 = 꺼짐)에서 반대 값을 골라 둔 것만. 안 고른 값(undefined)은 고정 값으로 간다. */
 export function klMultiShotProblem(model: string, mode: string, has: KlHas, chosen?: boolean): string | null {
   const ms = klMultiShot(model, mode, has);
   if (!ms.shown || ms.fixed === undefined || chosen === undefined || chosen === ms.fixed) return null;
-  return ms.fixed ? '3.0 Omni 는 참고 영상을 넣으면 멀티샷을 끌 수 없어요(문서) — 멀티샷을 켜거나 영상을 빼 주세요.' : '3.0 Omni 편집은 멀티샷을 쓸 수 없어요(문서) — 멀티샷을 꺼 주세요.';
+  return ms.fixed ? '3.0 Omni 는 참고 영상이 있으면 멀티샷을 끌 수 없어요 — Multi-shot 을 켜 주세요.' : '3.0 Omni 편집은 멀티샷을 못 써요 — Multi-shot 을 꺼 주세요.';
 }
 /** HDR 을 고를 수 있나 — 4.0 의 1080p · 4k 만. */
 export const klHdrModel = (model: string) => !!specOf(model)?.hdr;
