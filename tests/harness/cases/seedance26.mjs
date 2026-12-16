@@ -1,5 +1,5 @@
 // Seedance 2.6 · 2.6 Flash(26.12.16 준비 — BytePlus API 는 아직 'coming soon') — 2.5 · 2.5 Flash 와 같은 계열이라 store MODELS 두 줄 + 권한 표뿐이다.
-// 확인하는 것: 목록 · 해상도(2.6 은 480p 없음 · Flash 는 1080p 있고 4k 없음) · 초안 없음(둘 다 — 모델 페이지 아이콘 ✗) · 권한(2.6 = 2.5 칸) ·
+// 확인하는 것: 목록 · 해상도(2.6 은 480p 없음 · Flash 는 1080p 있고 4k 없음) · 초안 없음(둘 다 — 모델 페이지 아이콘 ✗) · 권한(2.6 일반 화질은 누구나 · 4K 만 F열) ·
 // 실제로 나가는 요청이 같은 설정의 2.5(· 2.5 Flash) 요청과 모델 이름만 다른가(모드마다) · 2.5 에서 옮겨 온 draft 저장값 · 4K 권한 ·
 // 에이전트 설명서 · Atlas 길에는 없음. 시험 앱 · 가짜 BytePlus(3946) · 가짜 시트. 과금 없음.
 import P from '../lib/ports.mjs';
@@ -63,7 +63,7 @@ ok('0 레퍼런스 한도: 2.6 = 2.5(30·10·10 · 편집 10 · 연장 10/30/10)
 ok('0 omni_reference_task_type · 비율 고정 · 길이 고정 모드 — 2.5 와 같음', await S(`const modes = ['text_to_video', 'image_to_video_first', 'image_to_video_first_last', 'multimodal_reference', 'edit_video', 'extend_video'];
   return modes.every(mo => M.modelRefTaskType('${S26}', mo) === M.modelRefTaskType('${S25}', mo) && M.modelRefTaskType('${F26}', mo) === M.modelRefTaskType('${F25}', mo)
     && M.ratioLockedFor('${S26}', mo) === M.ratioLockedFor('${S25}', mo) && M.durationLockedFor('${F26}', mo) === M.durationLockedFor('${F25}', mo));`));
-ok('0 권한: 2.6 = 2.5 칸(allow25) · 2.6 4K = allow4k25 · 2.6 Flash 는 누구나 · 4K 없음', await S(`return M.modelGrant('${S26}') === 'allow25' && M.modelGrant('${F26}') === undefined
+ok('0 권한: 2.6 · 2.6 Flash 일반 화질은 누구나(사용자 12/16) · 2.6 4K 만 allow4k25 · Flash 는 4K 없음 · 2.5 는 그대로 allow25', await S(`return M.modelGrant('${S26}') === undefined && M.modelGrant('${F26}') === undefined && M.modelGrant('${S25}') === 'allow25'
   && M.fourKNeedsGrant('${S26}') === true && M.fourKNeedsGrant('${F26}') === false && M.fourKNeedsGrant('${S25}') === true;`));
 ok('0 SOTA ★ 는 2.6 · 2.5 는 내려옴 · ByteDance 묶음 맨 위가 2.6', await S(`const g = G.groupModelsByCompany(M.MODELS.filter(m => !m.retired)).find(x => x.provider === 'byteplus');
   return G.isSotaModel('${S26}') && !G.isSotaModel('${S25}') && !G.isSotaModel('${F26}') && g?.options[0]?.id === '${S26}';`));
@@ -138,19 +138,22 @@ ok('2 draft:true 저장값이 남은 2.6 → 초안 없이 720p(위 기본 요�
 // ── 3. 모델 권한(2.5 칸) ──
 const g2 = await setGrant({ allow25: false });
 const allowedNow = await S(`const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects }; return JSON.stringify([M.isModelAllowed('${S26}', b), M.isModelAllowed('${F26}', b), M.isModelAllowed('${S25}', b)]);`).then(JSON.parse);
-ok('3 시트 2.5 권한을 끄면 2.6 도 못 쓴다 · 2.6 Flash 는 그대로', !g2.a25 && JSON.stringify(allowedNow) === '[false,true,false]', { g2, allowedNow });
+ok('3 시트 2.5 권한을 꺼도 2.6 · 2.6 Flash 는 쓸 수 있다 · 2.5 만 막힘', !g2.a25 && JSON.stringify(allowedNow) === '[true,true,false]', { g2, allowedNow });
+await setS({ model: S26, draft: false, resolution: '720p' }); await send('S26-NO25');
+const pNo25 = await postOf('S26-NO25');
+ok('3 2.5 권한 없는 코드로도 2.6 720p 는 나간다(경고 없음)', pNo25.p?.model === S26 && !lastWarn.length, { p: pNo25.p?.model, warn: lastWarn });
 const before = (await seen()).length;
-await setS({ model: S26, draft: false, resolution: '720p' }); await send('S26-NOGRANT');
+await setS({ model: S25, draft: false, resolution: '720p' }); await send('S25-NOGRANT');
 await sleep(1500);
-ok('3 권한 없는 코드로 2.6 을 보내면 아무것도 안 나간다(알림만)', (await seen()).length === before && lastWarn.length > 0, { warn: lastWarn });
+ok('3 같은 코드로 2.5 는 아무것도 안 나간다(알림만 — 예전 그대로)', (await seen()).length === before && lastWarn.some((w) => w.includes('Seedance 2.5 권한')), { warn: lastWarn });
 await setGrant({ allow25: true });
 
 // ── 4. 에이전트 설명서 ──
 const man = await (await fetch(API + '/api/agent/manual')).json();
 const mm = (id) => (man.manual?.models || []).find((m) => m.id === id);
 const m26 = mm(S26), mF = mm(F26);
-ok('4 설명서: 2.6(권한 필요 · 4K 권한) · 2.6 Flash(권한 없음 · 4K 없음) · 둘 다 초안 없음(draft null) · 가이드 sd25-pe · 설명 셋씩',
-  !!m26 && !!mF && m26.needsGrant === true && m26.fourKNeedsGrant === true && m26.draft === null
+ok('4 설명서: 2.6(권한 없음 · 4K 만 권한) · 2.6 Flash(권한 없음 · 4K 없음) · 둘 다 초안 없음(draft null) · 가이드 sd25-pe · 설명 셋씩',
+  !!m26 && !!mF && m26.needsGrant === false && m26.fourKNeedsGrant === true && m26.draft === null
   && mF.needsGrant === false && mF.fourKNeedsGrant === false && mF.draft === null
   && m26.resolutions.join() === '720p,1080p,4k' && mF.resolutions.join() === '720p,1080p' && m26.guide === 'sd25-pe' && mF.guide === 'sd25-pe' && m26.notes.length === 3 && mF.notes.length === 3,
   { m26: m26 && { ...m26, modes: undefined }, mF: mF && { ...mF, modes: undefined } });

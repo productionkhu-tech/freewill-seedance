@@ -43,8 +43,7 @@ export function resolveModelId(id: string): string {
  */
 export const MODEL_GRANTS: Record<string, 'allow25'> = {
   'dreamina-seedance-2-5-260628': 'allow25',
-  // 2.6(26.12.16 준비)은 2.5 와 같은 시트 칸을 따른다 — 칸을 따로 두려면 시트 · GAS · 여기 세 곳(새 필드)을 같이 바꾼다. 2.6 Flash 는 누구나.
-  'dreamina-seedance-2-6-261215': 'allow25',
+  // 2.6 은 여기 없다 — 일반 화질(720p · 1080p)은 누구나, 4K 만 아래 FOUR_K_GRANTS(allow4k25)로 막는다(사용자 결정 26.12.16). 2.6 Flash 도 누구나.
 };
 
 /**
