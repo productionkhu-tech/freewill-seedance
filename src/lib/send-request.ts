@@ -709,7 +709,10 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     const allow4k = isFourKAllowed(billingOf(useAppStore.getState(), project.id));
     const clamped = clampResolution(currentSettings.model, currentSettings.resolution, allow4k);
     if (clamped !== currentSettings.resolution) {
-      const was4k = currentSettings.resolution === '4k';
+      // 4K 를 낮출 때 '권한' 을 말하는 것은 그 모델에 4K 가 있을 때만(26.12.16~) — 2.6 Flash · 2.0 Fast 처럼 4K 가 아예 없는 모델에
+      // 남은 4k 저장값(4K 모델에서 바꿔 옴)은 권한이 아니라 '이 모델엔 없음' 이다. 보내는 값(clamped)은 예전과 같다.
+      const was4k = currentSettings.resolution === '4k' && modelResolutions(currentSettings.model).includes('4k');
+      const no4k = currentSettings.resolution === '4k' && !was4k;
       if (input.strictResolution) {
         warn(was4k
           ? `프로젝트 코드 "${bill.project}" 는 2.5 4K 권한이 없어 보내지 않았습니다(낮춰 보내지 않습니다).\n해상도를 낮추거나, 2.5 4K 권한(크레딧 시트 F열)이 있는 코드로 바꿔 달라고 사람에게 말해 주세요.`
@@ -721,6 +724,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       // user actually sends — never while they're still composing.
       if (input.writeBack4k) useAppStore.getState().updateProjectSettings(project.id, { resolution: clamped });
       if (was4k) warn(`이 프로젝트 코드는 2.5 4K 권한이 없어 ${clamped}로 전송합니다.`);
+      else if (no4k) warn(`${MODELS.find(m => m.id === currentSettings.model)?.name || '이 모델'} 에는 4K 가 없어 ${clamped}로 전송합니다.`);
     }
   }
   // 첫 · 끝 프레임은 늘 첫 프레임 항목을 먼저 보낸다(26.11.24~). BytePlus 는 역할(first_frame · last_frame)이 붙어 있어도 '앞에 온 사진' 으로

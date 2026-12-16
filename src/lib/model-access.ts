@@ -43,6 +43,8 @@ export function resolveModelId(id: string): string {
  */
 export const MODEL_GRANTS: Record<string, 'allow25'> = {
   'dreamina-seedance-2-5-260628': 'allow25',
+  // 2.6(26.12.16 준비)은 2.5 와 같은 시트 칸을 따른다 — 칸을 따로 두려면 시트 · GAS · 여기 세 곳(새 필드)을 같이 바꾼다. 2.6 Flash 는 누구나.
+  'dreamina-seedance-2-6-261215': 'allow25',
 };
 
 /**
@@ -56,6 +58,7 @@ export const MODEL_GRANTS: Record<string, 'allow25'> = {
  */
 export const FOUR_K_GRANTS: Record<string, 'allow4k25'> = {
   'dreamina-seedance-2-5-260628': 'allow4k25',
+  'dreamina-seedance-2-6-261215': 'allow4k25',   // 2.6 4K 도 F열 '2.5 4K 허용' 하나로(26.12.16 준비). 2.6 Flash 는 4K 가 없다.
 };
 
 /**

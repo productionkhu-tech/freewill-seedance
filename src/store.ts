@@ -1776,6 +1776,37 @@ export const MODELS: {
     defaults: { resolution: '768p', ratio: '16:9', duration: 5 },
     notes: ['MiniMax H3 의 빠른 판 — 기능은 같고 해상도는 480p · 768p 까지(2k 없음). 같은 해상도면 H3 보다 싸다(768p 기준 약 3/4).',
       '팀에 MiniMax 키가 있을 때만 보인다. 동시 30개 한도(계정)를 H3 와 같이 쓴다.'] },
+  // ── Seedance 2.6 · 2.6 Flash (BytePlus 모델 페이지 공개 2026-12-15 · API 는 아직 'coming soon') — 2.5 · 2.5 Flash 와 같은 계열 ──
+  // 모델 페이지(ark 콘솔 model/detail, 2026-12-16 확인)가 2.5 와 다르게 적은 것만 덮어쓴다. 나머지(편집 · 연장 · 오디오만 레퍼런스 · 비율 ·
+  // 길이 자동 · mov/mp4 · omni_reference_task_type)는 SEEDANCE_25 그대로 — 페이지의 Task Types(Multimodality-to-Video · Edit ·
+  // Video Extension) · Limitations(4-30s · 24fps) · API(/contents/generations)가 2.5 와 같다.
+  //   2.6       해상도 720p · 1080p · 4k — 480p 가 없다(2.5 는 480p 도). 저장된 480p 는 clampResolution 이 720p 로 올린다.
+  //   2.6 Flash 해상도 720p · 1080p(4k ✗) — 2.5 Flash(480p · 720p)와 다르다. 레퍼런스 이미지 10 · 영상 5 · 오디오 5 · 30초(페이지 설명).
+  //   초안 ✗ — 둘 다. 'Draft Mode' 글자는 모든 페이지에 있고 지원은 옆 아이콘이 가른다(2.5 = 검은 ✓ · 2.5 Flash · 2.6 · 2.6 Flash = 빈 동그라미).
+  //     2.6 은 가격 칸에도 Draft mode 가 없고 해상도에 480p(2.5 초안 해상도)도 없다. 저장된 draft:true 는 applyTaskConstraints 가 끈다.
+  // ★ API 가 열리면 무과금 프로브(일부러 틀린 값 → 동기 400)로 먼저 확인할 것 — HANDOFF §5-13:
+  //   2.6 레퍼런스 한도(페이지에 없음 — 2.5 값 30/10/10 으로 둠) · 480p · 초안이 정말 없나 · 2.6 4K 가 우리 계정에 열렸나.
+  //   생성 문서(2607688)에는 아직 2.6 칸이 없다.
+  // 권한: 2.6 은 2.5 와 같은 시트 칸(allow25 · 4K 는 allow4k25)을 따른다 — model-access.ts. Flash 는 누구나(2.5 Flash 와 같음).
+  // Atlas 길에는 없다(atlas.ts FAMILY 에 없음 → Atlas 모드 목록에서 빠짐). 목록 순서는 2.6 → 2.6 Flash → 2.5 → 2.5 Flash.
+  { id: 'dreamina-seedance-2-6-261215', name: 'Seedance 2.6', ...SEEDANCE_25,
+    res: ['720p', '1080p', '4k'],
+    draftMode: false,
+    defaults: { resolution: '720p', ratio: '16:9', duration: 5, draft: false },
+    guide: 'sd25-pe',
+    notes: ['2.5 의 다음 판 — 빠른 움직임 · 화질 · 지시 따르기가 낫다(BytePlus 소개). 30초 · 편집 · 연장 · 오디오만 레퍼런스는 2.5 와 같다.',
+      '해상도는 720p · 1080p · 4K — 480p 는 없다. 초안(draft)이 없다 — 바로 최종이다(1080p 를 볼 거면 처음부터 1080p 로).',
+      '권한은 2.5 와 같다 — 과금 프로젝트에 2.5 권한이 있어야 쓰고, 4K 는 2.5 4K 권한(크레딧 시트 F열)이 있을 때만. 없으면 낮추지 않고 거절한다. 4K 는 같은 길이 1080p 의 약 1.6배 값이다.'] },
+  { id: 'dreamina-seedance-2-6-flash-261215', name: 'Seedance 2.6 Flash', ...SEEDANCE_25,
+    res: ['720p', '1080p'],
+    imgMax: 10, vidMax: 5, audMax: 5,
+    editVidMax: 5, extendVidMax: 5, extendImgMax: 10, extendAudMax: 5,
+    draftMode: false,
+    defaults: { resolution: '720p', ratio: '16:9', duration: 5, draft: false },
+    guide: 'sd25-pe',
+    notes: ['2.6 의 빠르고 싼 판 — 같은 해상도면 2.6 단가의 약 65%. 해상도는 720p · 1080p(4K 없음). 30초 · 편집 · 연장 · 오디오만 레퍼런스는 2.6 과 같다.',
+      '초안(draft)이 없다 — 바로 최종이다.',
+      '레퍼런스는 이미지 10 · 영상 5 · 오디오 5 까지. 누구나 쓸 수 있다(권한 없음).'] },
   // ── Seedance 2.5 (official, 2026-08-07) ─────────────────────────────────────────────
   // The demo endpoint that used to sit beside this row was retired 2026-08-14; projects
   // saved on it are moved here at hydration (LEGACY_MODEL_IDS in src/lib/model-access.ts),
