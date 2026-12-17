@@ -13,7 +13,7 @@ import {
   modelOutputFormat, modelRefVideoSec, modelRefAudioSec, modelRefVideoMaxPx, modelMediaShape, refVideoMinSecFor, modelAllowsAudioOnly, modelOmniTasks,
   resolveOmniTask, modelHasFirstLastFrame, modelExtendMaxSrcSec, ratioLockedFor, durationLockedFor, modelGrant,
   modeRefCaps, omniTaskRefCaps, settingsDefaultsFor, defaultSettings, GenerationMode, GenerationSettings,
-  modelModes, modelRefTotalMax, modelHasAutoDuration,
+  modelModes, modelRefTotalMax, modelHasAutoDuration, ratioFitsAt, RATIO_4K_WHY,
 } from '../store';
 import { PICKABLE_MODELS, useAppStore, modelHdrAt, modelOutputFormatsAt } from '../store';
 import { kindOf, isPowerShellObject, POWERSHELL_HINT, AGENT_LIMITS } from './agent-input';
@@ -81,6 +81,9 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
     if (omni && !OMNI_RATIO_IDS.includes(r)) return { error: `Omni 비율은 ${OMNI_RATIO_IDS.join(' / ')} 만 됩니다: ${r}` };
     // 그 모드에서 adaptive 를 안 받는 모델(MiniMax 글→영상, 26.12.12~) — 보내면 앱이 기본 비율로 바꿔 나간다. 적은 값과 다르게 조용히 내지 않는다.
     if (r === 'adaptive' && MODELS.find(m => m.id === next.model)?.noAdaptive?.includes(next.mode)) return { error: `${next.model} 의 ${next.mode} 는 비율 adaptive 를 받지 않습니다 — 16:9 처럼 정해 주세요.` };
+    // 4K 전용 비율(26.12.18~) — DCI 는 HappyWan Prime 4K 의 글→영상 · 레퍼런스만. UHD 는 4K 의 16:9 와 같아 16:9 로 받는다. 보낼 때 16:9 로 바꿔 내지 않게 여기서 거절.
+    if (r === 'UHD') return { error: 'UHD 는 4K 의 16:9 와 같습니다 — ratio 를 16:9 로 적어 주세요(resolution 4k).' };
+    if (!ratioFitsAt(next.model, next.mode, next.resolution, r)) return { error: `${r} 비율은 ${RATIO_4K_WHY}입니다(resolution 4k · mode text_to_video 또는 multimodal_reference).` };
     next.ratio = r;
   }
   if (has('duration')) {

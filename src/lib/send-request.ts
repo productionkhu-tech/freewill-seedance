@@ -19,7 +19,7 @@ import { certifyPhoto, certifyVideo, videoAssetUrl, videoKnown, forgetVideoAsset
 import {
   useAppStore, Asset, AssetRole, ElementImage, GenerationSettings, applyAssetUpdate,
   clampResolution, allowedResolutions, isFourKAllowed, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoSec, modelRefAudioSec, modelRefVideoMaxPx,
-  modelAllowsAudioOnly, resolveOutputFormat, refTaskTypeFor, applyTaskConstraints, isModelAllowed, MODELS, modelProvider,
+  modelAllowsAudioOnly, resolveOutputFormat, refTaskTypeFor, applyTaskConstraints, isModelAllowed, MODELS, modelProvider, ratioFitsAt, RATIO_4K_WHY,
   resolveOmniTask, modelResolutions, modelHasFirstLastFrame, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor,
   modeRefCaps, omniTaskRefCaps, OMNI_VIDEO_MAX_MB, OUTPUT_COUNT_MAX, projectBilling, billingOf, boundCollectionOf,
   taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
@@ -803,6 +803,11 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
   if (currentSettings.output_format) currentSettings.output_format = resolveOutputFormat(currentSettings.model, currentSettings.output_format, currentSettings.resolution);
   if (!modelHdrAt(currentSettings.model, currentSettings.resolution)) delete currentSettings.dynamic_range;
   else currentSettings.dynamic_range = currentSettings.dynamic_range === 'hdr' ? 'hdr' : 'sdr';
+  // 4K 전용 비율(DCI — HappyWan Prime 4K 글→영상 · 레퍼런스, 26.12.18~). 해상도를 정한 뒤에 — 4K 를 낮춰 보내면(Atlas 길 등) 16:9 로, 그렇다고 알린다.
+  if (!ratioFitsAt(currentSettings.model, currentSettings.mode, currentSettings.resolution, currentSettings.ratio)) {
+    warn(`${currentSettings.ratio} 비율은 ${RATIO_4K_WHY}이라 16:9 로 보냅니다.`);
+    currentSettings.ratio = '16:9';
+  }
   // 첫 · 끝 프레임은 늘 첫 프레임 항목을 먼저 보낸다(26.11.24~). BytePlus 는 역할(first_frame · last_frame)이 붙어 있어도 '앞에 온 사진' 으로
   // 영상을 시작했다 — 11/24 실측: [끝 프레임 B, 첫 프레임 A] 로 보내자 영상이 B 로 시작해 A 로 끝났다. 패널은 늘 Start → End 로 보여 주지만
   // (SettingsPanel FRAME_RANK) 스토어 순서는 넣은 순서라, 첫 프레임 칸을 지웠다 다시 넣으면 [끝, 첫] 이 되어 거꾸로 나갔다.

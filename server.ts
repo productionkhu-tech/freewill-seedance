@@ -4112,7 +4112,10 @@ async function startServer() {
     // 오래된 화면 · 다른 길이 어겨도 알리바바가 받는 모양으로. 4K 가 아니면 dynamic_range 칸을 떼어 예전 요청과 바이트 그대로.
     { const p: any = send.parameters; const is4k = String(p.resolution || '').toUpperCase() === '4K';
       if (is4k) p.output_format = 'mp4';
-      if (!is4k || String(p.dynamic_range || '').toLowerCase() !== 'hdr') delete p.dynamic_range; else p.dynamic_range = 'hdr'; }
+      if (!is4k || String(p.dynamic_range || '').toLowerCase() !== 'hdr') delete p.dynamic_range; else p.dynamic_range = 'hdr';
+      // 4K 전용 비율 UHD · DCI(26.12.18~ 문서): 4K 에서만 · 이미지→영상(첫/끝 프레임) 안 됨 · 편집 · 연장은 adaptive — 어기면 16:9 로(화면이 이미 맞춰 보낸다).
+      const frames = Array.isArray((send.input as any)?.media) && (send.input as any).media.some((m: any) => /_frame$/.test(String(m?.type || '')));
+      if (['UHD', 'DCI'].includes(String(p.ratio)) && (!is4k || frames || ['edit', 'extend'].includes(String(p.reference_task_type)))) p.ratio = '16:9'; }
     try {
       const create = () => fetchUnlessSent(() => fetch(`${hwBase()}/api/v1/services/aigc/video-generation/video-synthesis`, {
         method: 'POST',

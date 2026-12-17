@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
-import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn } from '../store';
+import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, modelRatios4k, ratioFitsAt, ratioLabelAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn } from '../store';
 import { fileBaseName, modelAudioAlways, modelNoAdaptive } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { settingsForModel, refFit, ensureAssetMeta, type GenerationSettings } from '../store';
@@ -1519,7 +1519,9 @@ export function SettingsPanel() {
                     value={draftOn ? DRAFT_OPTION : settings.resolution}
                     // 4K 를 떠나면 HDR 도 비운다(26.12.18~ modelHdrAt) — 다시 4K 로 올리면 SDR 에서 시작한다(값이 더 드는 HDR 이 몰래 돌아오지 않게).
                     onChange={(val) => updateProjectSettings(project.id, val === DRAFT_OPTION ? { draft: true }
-                      : { resolution: val, draft: false, ...(settings.dynamic_range && !modelHdrAt(settings.model, val) ? { dynamic_range: undefined } : {}) })}
+                      : { resolution: val, draft: false, ...(settings.dynamic_range && !modelHdrAt(settings.model, val) ? { dynamic_range: undefined } : {}),
+                        // 4K 전용 비율(DCI)은 4K 를 떠나면 16:9 로 — 남겨 두면 비율 칸이 목록에 없는 값을 보인다.
+                        ...(!ratioFitsAt(settings.model, settings.mode, val, settings.ratio) ? { ratio: '16:9' } : {}) })}
                     options={resSelectOptions}
                     // Short on purpose — this column is ~140px, so anything longer truncates.
                     placeholder={fourKBlocked ? '4K 잠김' : undefined}
@@ -1532,7 +1534,7 @@ export function SettingsPanel() {
               {omniRatioFromSource || ratioLockedToSource
                 ? <div title={ratioLockHint} className="text-[12px] text-gray-400 py-1.5 px-1 cursor-help">{ratioLockLabel}</div>
                 // 동시 생성이면 둘째 모델이 못 받는 비율은 잠근다(까닭은 마우스를 올리면 — dualCommon).
-                : <CustomSelect value={shownRatio} onChange={(val) => updateProjectSettings(project.id, { ratio: val })} options={isOmni ? OMNI_RATIOS : (modelMeta?.ratios || modelMeta?.noAdaptive ? modelRatiosFor(settings.model, settings.mode) : RATIOS).map(r => ({ id: r, name: r, disabled: dualCom?.ratioWhy(r) || undefined }))} />}
+                : <CustomSelect value={shownRatio} onChange={(val) => updateProjectSettings(project.id, { ratio: val })} options={isOmni ? OMNI_RATIOS : [...(modelMeta?.ratios || modelMeta?.noAdaptive ? modelRatiosFor(settings.model, settings.mode) : RATIOS), ...modelRatios4k(settings.model, settings.mode, settings.resolution)].map(r => ({ id: r, name: ratioLabelAt(settings.model, settings.resolution, r), disabled: dualCom?.ratioWhy(r) || undefined }))} />}
             </div>
           </div>
 

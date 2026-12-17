@@ -42,7 +42,10 @@ function hwInvalid(p) {
   if (par.resolution === '4K' && par.output_format !== undefined && par.output_format !== 'mp4') return 'When resolution is set to 4K, output_format must be set to mp4';
   if (par.dynamic_range !== undefined && !['sdr', 'hdr'].includes(par.dynamic_range)) return 'dynamic_range';
   if (par.dynamic_range === 'hdr' && par.resolution !== '4K') return 'You can select hdr only when resolution is set to 4K';
-  if (par.ratio !== undefined && !['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(par.ratio)) return 'ratio';
+  // 4K 전용 비율 UHD · DCI(문서 12/18): 4K 에서만 · 이미지→영상(프레임)은 안 됨(편집 · 연장은 위에서 adaptive 만)
+  if (['UHD', 'DCI'].includes(par.ratio) && par.resolution !== '4K') return 'UHD/DCI: For 4K resolution only';
+  if (['UHD', 'DCI'].includes(par.ratio) && frames.length) return 'Image-to-video tasks do not support UHD 4K or DCI 4K output.';
+  if (par.ratio !== undefined && !['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16', 'UHD', 'DCI'].includes(par.ratio)) return 'ratio';
   if (par.duration !== undefined && par.duration !== -1 && !(Number.isInteger(par.duration) && par.duration >= 2 && par.duration <= 45)) return 'duration';
   if (par.output_format !== undefined && !['mp4', 'mov'].includes(par.output_format)) return 'output_format';
   if (par.audio !== undefined && typeof par.audio !== 'boolean') return 'audio';

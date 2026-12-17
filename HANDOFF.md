@@ -1020,7 +1020,7 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 
 - **문서(12/17 갱신 — guide · api-reference · model-pricing 다시 읽음)**: `resolution: "4K"`(대문자 — 앱은 `'4k'` 를 `toUpperCase`) 는 **happywan-prime 만**(표준판에 보내면 오류) ·
   4K 는 **mp4 만**(`output_format` mov 는 '아직' 안 됨) · 4K 결과는 **H.265 10비트** · HDR 은 `parameters.dynamic_range: 'hdr'`(기본 `sdr`, **4K 에서만**) ·
-  조회 응답 `usage.SR` = 2160 · `usage.dynamic_range` = sdr/hdr. 4K 전용 비율 `UHD`(=16:9 3840×2160) · `DCI`(17:9 4096×2160, 첫 프레임 모드는 안 됨)는 **아직 안 넣음**.
+  조회 응답 `usage.SR` = 2160 · `usage.dynamic_range` = sdr/hdr. 4K 전용 비율 `UHD`(=16:9 3840×2160 — 문서 "4K 에서 UHD 와 16:9 는 같은 16:9 영상") · `DCI`(17:9 4096×2160) — 이미지→영상(프레임 모드)은 둘 다 안 됨 · 편집 · 연장은 adaptive.
   색 공간(HLG/PQ) · 4K 전용 길이 한도 · 4K 전용 오류 코드는 문서에 없다. 값은 출력 초당 4K SDR < 4K HDR(넣은 영상 값은 같음 — 숫자는 정산 쪽, 저장소에 안 둔다).
 - **권한**: 사용자 12/18 "모두가 그냥 생성" — `FOUR_K_GRANTS`(F열)에 넣지 않았다. 화면 · 서버 `billingGate` 모두 묻지 않는다.
 - **앱**: MODELS `happywan-prime` 에 `res … '4k'` · `formats4k: ['mp4']` · `hdr4k: true` · Atlas 길(개인판)은 `atlasCaps.res` 로 4K 없음.
@@ -1039,7 +1039,10 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   사본(`ncp.ts makePreview` — H.264 가 아니면 만든다)이 생기면 보인다. 200MB 넘는 원본은 `MAX_CACHE_BYTES` 로 흘려 튼다. 개인판은 사본이 없다(안내 그대로).
 - **시험**: `cases/happywan` 9(가짜 알리바바가 4K · mp4 · hdr 규칙을 어기면 400 · SR 2160 · usage.dynamic_range) — prime 만 4K · 권한 안 물음 · 패널 잠금 · HDR 저장 ·
   4K HDR / 4K SDR / 1080p 요청 모양 · 카드 기록 · 시트 `4k-hdr` · `4k` · 에이전트 거절 네 가지.
-- **남은 것**: 진짜 한 편(4K 는 비싸다 — 사용자 승인 뒤) · 실제 파일 크기 · 이 PC 의 HEVC 재생 · `UHD` · `DCI` 비율 · 4K 에서 편집 · 연장이 되는지(문서 예시는 720P 뿐).
+- **DCI · UHD(12/18 넣음)**: MODELS prime `ratios4k: { ratios: ['DCI'], modes: [글→영상, 레퍼런스] }` · store `modelRatios4k` · `ratioFitsAt` · `ratioLabelAt`.
+  패널 비율 목록 끝에 `DCI · 17:9`(4K · 그 두 모드에서만), 4K 의 16:9 는 `16:9 · UHD` 로 보인다(UHD 를 따로 두지 않음 — 같은 영상). 4K 를 떠나면(해상도 칸 · 모델 바꾸기 · 불러오기)
+  DCI → 16:9, 보낼 때 남아 있으면 16:9 로 + 경고, 서버 `/api/happywan/tasks` 도 한 번 더, 에이전트는 거절(UHD 는 '16:9 로 적어라'). 시험 `cases/happywan` 9-7~9-12.
+- **남은 것**: 진짜 한 편(4K 는 비싸다 — 사용자 승인 뒤) · 실제 파일 크기 · 이 PC 의 HEVC 재생 · 4K 에서 편집 · 연장이 되는지(문서에 없음 · 예시는 720P 뿐 — 지금은 막지 않는다).
 - **HDR 그림(12/18)**: 원본은 그대로(다운로드 = 진짜 HDR 10비트). 썸네일 · 재생용 사본 · 장면 캡처는 **파일의 color_transfer**(smpte2084 · arib-std-b67)를 보고
   bt709 로 톤매핑(`transcode.ts toneMapFilter` — zscale + tonemap **mobius**. hable 은 100nit 흰색이 약 30% 어두워 바꿈, 실측 평균 밝기 원본 126 · mobius 112 · hable 86).
   카드 · 프로젝트 갤러리 · 전체 갤러리에 `4K · HDR` 배지, 전체 갤러리 해상도 거르기에 '4K HDR' 이 따로.

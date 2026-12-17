@@ -1653,7 +1653,10 @@ export const OMNI_VIDEO_MAX_MB = 50;
 //   4K 는 happywan-prime 만(26.12.18~, 문서 12/17 — 표준판에 4K 를 보내면 오류): 4K 는 mp4 만(mov 아직 안 됨 — formats4k) · H.265 10비트 ·
 //     HDR 은 parameters.dynamic_range 'hdr'(기본 sdr, 4K 에서만 — hdr4k). 4K 권한(F열)은 묻지 않는다 — 누구나(사용자 12/18). 결과의 usage.SR 은 2160 ·
 //     usage.dynamic_range 가 sdr/hdr. 시트(usage_sec) 해상도는 '4k' · HDR 이면 '4k-hdr'(server hwNormalize — 값이 달라 정산이 가른다, 칸은 그대로).
-//     문서의 4K 전용 비율 UHD(=16:9) · DCI(17:9 4096×2160)는 아직 안 넣었다 — 16:9 4K 가 UHD 와 같은 3840×2160.
+//     4K 전용 비율(12/18 문서 다시 읽음): DCI = 17:9 4096×2160 · UHD = 16:9 3840×2160("4K 에서는 UHD 와 16:9 가 같은 16:9 영상").
+//     → 앱은 DCI 만 따로 고르게 하고(ratios4k), 4K 의 16:9 를 'UHD' 로 표시한다. 이미지→영상(첫 · 첫+끝 · 끝 프레임)은 UHD · DCI 4K 를 받지 않고,
+//     편집 · 연장은 adaptive 뿐이라 글→영상 · 레퍼런스에서만. 4K 가 아니거나 그 모드가 아니면 16:9 로(ratioFitsAt — 패널 · 모델 바꾸기 · 불러오기 · 보내기 · 서버 같은 규칙).
+//     편집 · 연장이 4K 를 받는지는 문서에 없다(예시는 720P) — 진짜 호출로 확인 전.
 //   영상 파일: mp4/mov · H.264/H.265 · 2~45초 · 24~60fps · 변 240~4096px · 200MB. 이미지 240~8000px · 30MB. 오디오 wav/mp3 15MB.
 //   과금: 초당(입력 영상 초도) · 실패는 무료. 동시 5개(계정 전체) — 넘치면 거절하지 않고 PENDING 대기열. 결과 · 작업 기록 24시간.
 // 시댄스와 모양이 같아 패널 · 첨부 검사 · 에이전트 설명서는 이 데이터를 따라온다. 보내기 · 폴링은 서버의 /api/happywan/tasks 가
@@ -1761,6 +1764,8 @@ export const MODELS: {
   //   formats4k  4K 일 때 고를 수 있는 출력 형식(첫 값이 기본) — HappyWan 4K 는 mp4 만. resolveOutputFormat 이 해상도를 받으면 이걸 본다.
   //   hdr4k      4K 에서 HDR(dynamic_range)을 고를 수 있다(modelHdrAt).
   formats4k?: string[]; hdr4k?: boolean;
+  //   ratios4k   4K 에서만 더 고를 수 있는 비율과 그 비율을 받는 모드(HappyWan Prime DCI — 글→영상 · 레퍼런스). ratioFitsAt 이 본다.
+  ratios4k?: { ratios: string[]; modes: GenerationMode[] };
   adaptiveOnly?: GenerationMode[]; autoDurationOnly?: GenerationMode[];
   refTaskTypes?: Partial<Record<GenerationMode, string>>;
   // 초안(480p) → 본편(1080p) 두 단계 생성을 지원하는가. 없으면 초안 토글이 안 보이고,
@@ -1811,9 +1816,11 @@ export const MODELS: {
   // 4K · HDR 은 prime 만(26.12.18~ — 위 HAPPYWAN 주석). Atlas 길(개인판)에는 4K 가 없다 — 원천 길에서만.
   { id: 'happywan-prime', name: 'HappyWan Prime', ...HAPPYWAN, res: ['480p', '720p', '1080p', '4k'],
     formats4k: ['mp4'], hdr4k: true,
+    ratios4k: { ratios: ['DCI'], modes: ['text_to_video', 'multimodal_reference'] },
     atlasCaps: { ...HAPPYWAN.atlasCaps, res: ['480p', '720p', '1080p'] },
     notes: ['HappyWan 의 빠른 판 — 기능은 같고 생성 값이 약 1.4배(넣은 영상 값은 더 싸다). 급할 때만.',
       '4K 는 이 모델만(누구나 — 4K 권한 없음). 4K 는 mp4(H.265 10비트)로만 나오고, dynamic_range "hdr" 로 HDR 을 고를 수 있다(4K 에서만 · 기본 sdr · 값이 조금 더 든다).',
+      '4K 의 글→영상 · 레퍼런스는 비율 "DCI"(17:9 · 4096×2160)도 된다 — 4K 의 16:9 가 곧 UHD(3840×2160). 첫(끝) 프레임 · 편집 · 연장에는 DCI 가 없다.',
       '팀에 HappyWan 키가 있을 때만 보인다. 회사 전체 동시 한도를 같이 쓴다(넘치면 대기열).'] },
   // ── MiniMax (26.12.12~) — 위 MINIMAX 주석. H3 는 2K 까지, Highspeed 는 768P 까지(더 싸고 빠른 판). ──
   { id: 'MiniMax-H3', name: 'MiniMax H3', ...MINIMAX, res: ['768p', '2k'], atlasCaps: mmAtlasCaps('MiniMax-H3'),
@@ -2128,6 +2135,24 @@ export function modelOutputFormatsAt(model: string, resolution?: string): string
 export function modelHdrAt(model: string, resolution?: string): boolean {
   return resolution === '4k' && !!MODELS.find(m => m.id === model)?.hdr4k && modelResolutions(model).includes('4k');
 }
+// 4K 에서만 있는 비율(26.12.18~ — HappyWan Prime DCI). 어느 모델이든 이 값이면 그 모델 · 모드 · 해상도가 받을 때만 남는다.
+export const RATIOS_4K_ONLY = ['UHD', 'DCI'];
+// 이 모델 · 모드 · 해상도에서 더 고를 수 있는 4K 전용 비율 — 패널 비율 목록 끝에 붙는다.
+export function modelRatios4k(model: string, mode: GenerationMode, resolution?: string): string[] {
+  const r = MODELS.find(m => m.id === model)?.ratios4k;
+  return r && resolution === '4k' && modelResolutions(model).includes('4k') && r.modes.includes(mode) ? r.ratios : [];
+}
+// 이 비율이 여기서 나갈 수 있나 — 4K 전용 비율만 따진다(나머지는 예전 규칙 그대로 true).
+export function ratioFitsAt(model: string, mode: GenerationMode, resolution: string | undefined, ratio: string): boolean {
+  return !RATIOS_4K_ONLY.includes(ratio) || modelRatios4k(model, mode, resolution).includes(ratio);
+}
+// 패널 · 안내에 보이는 비율 이름 — 4K 전용 비율이 있는 모델의 4K 16:9 는 UHD 다(문서: 4K 에서 UHD 와 16:9 는 같다).
+export function ratioLabelAt(model: string, resolution: string | undefined, ratio: string): string {
+  if (ratio === 'DCI') return 'DCI · 17:9';
+  if (ratio === '16:9' && resolution === '4k' && MODELS.find(m => m.id === model)?.ratios4k) return '16:9 · UHD';
+  return ratio;
+}
+export const RATIO_4K_WHY = 'DCI 는 HappyWan Prime 4K 의 글→영상 · 레퍼런스에서만';
 // Extension for a finished video. Reads it off the URL the API actually returned, and only
 // falls back to the model's declared format when the URL says nothing. Deriving beats
 // declaring here: a .mov saved as .mp4 opens in the wrong app, and the declaration can go
@@ -2749,6 +2774,8 @@ export function settingsForModel(prev: GenerationSettings, model: string, ctx: {
     }
     if (task !== prev.omniTask) next.omniTask = task;
   }
+  // 4K 전용 비율(DCI) — 새 모델 · 모드 · 해상도가 못 받으면 16:9(가장 가까운 가로).
+  if (!nextOmni && !ratioFitsAt(model, next.mode, next.resolution, next.ratio)) next.ratio = '16:9';
   // 바뀐 것 — 패널 안내의 줄 순서(모드 · 해상도 · 형식 · HDR · 비율 · 길이 · 소리 · 마지막 프레임).
   const changes: SettingChange[] = [];
   const push = (c: SettingChange | null) => { if (c && c.from !== c.to) changes.push(c); };
@@ -2770,7 +2797,7 @@ export function settingsForModel(prev: GenerationSettings, model: string, ctx: {
   }
   if (next.ratio !== prev.ratio) {
     push({ key: 'ratio', label: '비율', from: prev.ratio, to: next.ratio,
-      reason: `${name} 비율은 ${(nextOmni ? OMNI_RATIO_IDS : nm?.ratios || SEEDANCE_RATIOS).join(' · ')}` });
+      reason: RATIOS_4K_ONLY.includes(prev.ratio) && !nextOmni ? RATIO_4K_WHY : `${name} 비율은 ${(nextOmni ? OMNI_RATIO_IDS : nm?.ratios || SEEDANCE_RATIOS).join(' · ')}` });
   }
   if (next.duration !== prev.duration) {
     const [lo, hi] = modelDurationRange(model);
@@ -4361,6 +4388,8 @@ function patchLoadedProject(p: Project, resetStaleDraft: boolean): Project {
   // HDR 은 그 모델 · 해상도에서 고를 수 있을 때만 남긴다(26.12.18~ HappyWan Prime 4K 만 — modelHdrAt). 해상도를 맞춘 뒤에 본다.
   // 예전엔 4K 가 아니어도 그 모델이면 뒀다 — 이제 4K 를 떠나면 지운다(패널 해상도 칸 · settingsForModel 과 같은 규칙).
   if (s.dynamic_range && !modelHdrAt(s.model, s.resolution)) delete s.dynamic_range;
+  // 4K 전용 비율(DCI)도 같은 규칙 — 그 모델 · 모드 · 해상도가 못 받으면 16:9.
+  if (typeof s.ratio === 'string' && !ratioFitsAt(s.model, s.mode, s.resolution, s.ratio)) s.ratio = '16:9';
   // Same rule for the Omni task. A project saved on 1.1 with 'extend' that is then
   // switched to the Flash preview has a task the preview never offered, and the API
   // would NOT reject it (it validates the schema, not the model) — it would just

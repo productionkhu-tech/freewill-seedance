@@ -242,6 +242,60 @@ const ag9 = await S(`const A = await import('/src/lib/agent-inbox.ts'); const f 
     std: f({ model: 'happywan', resolution: '1080p', dynamic_range: 'sdr' }), std4k: f({ model: 'happywan', resolution: '4k' }), good: f({ model: 'happywan-prime', resolution: '4k', dynamic_range: 'hdr' }) });`).then(JSON.parse);
 ok('9-6 에이전트: 1080p HDR · 4K mov · 표준판 HDR · 표준판 4K 는 거절, prime 4K HDR 은 받음', ag9.hdr1080 === 'ERR' && ag9.mov4k === 'ERR' && ag9.std === 'ERR' && ag9.std4k === 'ERR' && ag9.good.startsWith('hdr/'), ag9);
 
+// ── 9-7~ 4K 전용 비율 DCI(17:9 · 4096×2160, 12/18 문서) — prime 4K 글→영상 · 레퍼런스만 · 4K 의 16:9 = UHD ──
+const r97 = await S(`return JSON.stringify({ t2v: M.modelRatios4k('happywan-prime', 'text_to_video', '4k'), ref: M.modelRatios4k('happywan-prime', 'multimodal_reference', '4k'),
+  first: M.modelRatios4k('happywan-prime', 'image_to_video_first', '4k'), fl: M.modelRatios4k('happywan-prime', 'image_to_video_first_last', '4k'), ed: M.modelRatios4k('happywan-prime', 'edit_video', '4k'),
+  p1080: M.modelRatios4k('happywan-prime', 'text_to_video', '1080p'), std: M.modelRatios4k('happywan', 'text_to_video', '4k'), sd: M.modelRatios4k('dreamina-seedance-2-0-260128', 'text_to_video', '4k'),
+  uhd: M.ratioLabelAt('happywan-prime', '4k', '16:9'), plain: M.ratioLabelAt('happywan-prime', '1080p', '16:9'), sdUhd: M.ratioLabelAt('dreamina-seedance-2-0-260128', '4k', '16:9') });`).then(JSON.parse);
+ok('9-7 DCI 는 prime 4K 글→영상 · 레퍼런스만(프레임 · 편집 · 1080p · 표준판 · 시댄스 없음) · prime 4K 16:9 = UHD 표시',
+  r97.t2v.join() === 'DCI' && r97.ref.join() === 'DCI' && !r97.first.length && !r97.fl.length && !r97.ed.length && !r97.p1080.length && !r97.std.length && !r97.sd.length
+  && r97.uhd === '16:9 · UHD' && r97.plain === '16:9' && r97.sdUhd === '16:9', r97);
+// 9-8 패널: DCI 가 비율 칸에 보이고, 해상도를 1080p 로 내리면 16:9 로 돌아오고 목록에서 빠진다
+const box = (label) => `[...document.querySelectorAll('label')].find(l => l.textContent.trim() === ${JSON.stringify(label)})?.parentElement`;
+const openNames = (label) => main.ev(`(async () => { const b = ${box(label)}; const btn = b?.querySelector('button'); if (!btn) return 'no-btn'; btn.click(); await new Promise(r => setTimeout(r, 400));
+  const names = [...b.querySelectorAll('button, [data-option-disabled]')].slice(1).map(x => x.textContent.trim()); btn.click(); await new Promise(r => setTimeout(r, 400)); return JSON.stringify(names); })()`).then((v) => { try { return JSON.parse(v); } catch { return v; } });
+const pickIn = (label, re) => main.ev(`(async () => { const b = ${box(label)}; const btn = b?.querySelector('button'); if (!btn) return 'no-btn'; btn.click(); await new Promise(r => setTimeout(r, 400));
+  const o = [...b.querySelectorAll('button')].slice(1).find(x => new RegExp(${JSON.stringify(re)}).test(x.textContent.trim())); if (!o) { btn.click(); return 'no-opt'; } o.click(); await new Promise(r => setTimeout(r, 400)); return 'ok'; })()`);
+await panelClear(); await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', duration: 5, ratio: '16:9', dynamic_range: undefined });
+await sleep(500);
+const n98 = await openNames('Ratio');
+const pickDci = await pickIn('Ratio', '^DCI');
+const st98 = await S(`return S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).settings.ratio;`);
+const shown98 = await main.ev(`(${box('Ratio')})?.querySelector('button')?.textContent.trim() || ''`);
+ok('9-8 패널 prime 4K 글→영상: 비율 목록에 16:9 · UHD 와 DCI · 17:9 · DCI 를 고르면 저장 · 칸에 DCI · 17:9', Array.isArray(n98) && n98.includes('16:9 · UHD') && n98.includes('DCI · 17:9') && pickDci === 'ok' && st98 === 'DCI' && shown98 === 'DCI · 17:9', { n98, pickDci, st98, shown98 });
+const pick1080 = await pickIn('Resolution', '^1080');
+const st98b = await S(`return JSON.stringify(S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).settings);`).then(JSON.parse);
+const n98b = await openNames('Ratio');
+ok('9-8 해상도를 1080p 로 내리면 DCI → 16:9 · 목록에서 DCI 가 빠지고 16:9 는 그냥 16:9', pick1080 === 'ok' && st98b.resolution === '1080p' && st98b.ratio === '16:9' && Array.isArray(n98b) && !n98b.some((x) => /DCI|UHD/.test(x)) && n98b.includes('16:9'), { pick1080, res: st98b.resolution, ratio: st98b.ratio, n98b });
+await setS({ model: 'happywan-prime', mode: 'image_to_video_first', resolution: '4k', duration: 5, ratio: '16:9' });
+await sleep(500);
+const n98c = await openNames('Ratio');
+ok('9-8 첫 프레임 모드 4K 에는 DCI 가 없음', Array.isArray(n98c) ? !n98c.some((x) => /DCI/.test(x)) : n98c === 'no-btn', n98c);
+// 9-9 DCI 4K 요청 — ratio 'DCI' · 4K · mp4 그대로 나가고 카드 기록도 DCI
+await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', duration: 5, ratio: 'DCI', dynamic_range: undefined });
+const w99 = await send('HW-DCI 사막의 일출');
+const q99 = (await waitFor(() => reqs('HW-DCI'), (r) => r.length >= 1, 20000))[0];
+ok('9-9 DCI 4K: 요청 ratio DCI · 4K · mp4 · 경고 없음', q99?.parameters?.ratio === 'DCI' && q99.parameters.resolution === '4K' && q99.parameters.output_format === 'mp4' && w99.length === 0, { par: q99?.parameters, w99 });
+const e99 = (await settle('HW-DCI'))[0];
+const us99 = await S(`const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); return pr.messages.find(x => x.role === 'system' && (x.promptText || '').includes('HW-DCI'))?.usedSettings?.ratio || '';`);
+ok('9-9 카드 성공 · usedSettings.ratio DCI', e99?.st === 'succeeded' && us99 === 'DCI', { st: e99?.st, err: e99?.err, us99 });
+// 9-10 남은 DCI(저장값을 억지로 1080p 와 같이) — 보낼 때 16:9 로 · 그렇다고 알림
+await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '1080p', duration: 3, ratio: 'DCI' });
+const w910 = await send('HW-DCI1080 바람 부는 들판');
+const q910 = (await waitFor(() => reqs('HW-DCI1080'), (r) => r.length >= 1, 20000))[0];
+ok('9-10 1080p 에 남은 DCI → 16:9 로 나감 · 경고에 DCI', q910?.parameters?.ratio === '16:9' && q910.parameters.resolution === '1080P' && w910.some((m) => /DCI/.test(m) && /16:9/.test(m)), { par: q910?.parameters, w910 });
+await settle('HW-DCI1080');
+// 9-11 모델을 바꾸면 DCI → 16:9 · 안내에 이유
+const r911 = await S(`const x = M.settingsForModel({ ...S.getState().projects.find(p => p.id === ${JSON.stringify(pid)}).settings, model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', ratio: 'DCI' }, 'dreamina-seedance-2-0-260128', { allow4k: true });
+  const y = M.settingsForModel({ ...S.getState().projects.find(p => p.id === ${JSON.stringify(pid)}).settings, model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', ratio: 'DCI' }, 'happywan', { allow4k: true });
+  return JSON.stringify({ sd: x.settings.ratio, sdWhy: (x.changes.find(c => c.key === 'ratio') || {}).reason || '', std: y.settings.ratio, stdWhy: (y.changes.find(c => c.key === 'ratio') || {}).reason || '' });`).then(JSON.parse);
+ok('9-11 DCI 에서 시댄스 · 표준판으로 바꾸면 16:9 · 이유에 DCI', r911.sd === '16:9' && /DCI/.test(r911.sdWhy) && r911.std === '16:9' && /DCI/.test(r911.stdWhy), r911);
+// 9-12 에이전트: 1080p DCI · 첫 프레임 DCI · UHD 는 거절, prime 4K 글→영상 DCI 는 받음
+const ag912 = await S(`const A = await import('/src/lib/agent-inbox.ts'); const f = (r) => { const x = A.agentSettings(r); return x.error ? 'ERR' : x.next.ratio; };
+  return JSON.stringify({ d1080: f({ model: 'happywan-prime', resolution: '1080p', ratio: 'DCI' }), dFirst: f({ model: 'happywan-prime', mode: 'image_to_video_first', resolution: '4k', ratio: 'DCI' }),
+    uhd: f({ model: 'happywan-prime', resolution: '4k', ratio: 'UHD' }), sd: f({ model: 'dreamina-seedance-2-0-260128', resolution: '1080p', ratio: 'DCI' }), good: f({ model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', ratio: 'DCI' }) });`).then(JSON.parse);
+ok('9-12 에이전트: 1080p DCI · 첫 프레임 DCI · UHD · 시댄스 DCI 는 거절, prime 4K 글→영상 DCI 는 받음', ag912.d1080 === 'ERR' && ag912.dFirst === 'ERR' && ag912.uhd === 'ERR' && ag912.sd === 'ERR' && ag912.good === 'DCI', ag912);
+
 // ── 8. 화면 오류 0 ──
 const er = await main.ev(`JSON.stringify(window.__errs)`).then(JSON.parse);
 ok('8 시험 내내 화면의 잡히지 않은 오류 0', er.length === 0, er);
