@@ -3,7 +3,8 @@
 //
 //   node scripts/ship/ship.mjs                    리허설 — 프로브 · 사본에 빌드 · 패키징 · 대조까지(커밋 · 푸시 · 공개 없음, 아무것도 안 바뀜)
 //   node scripts/ship/ship.mjs --go               실제 배포 — 위 + 버전 커밋 · main 푸시 · 회사판 · 개인판 공개 · 로컬 main 맞추기
-//   옵션: --skip-probe(새 모델 확인 건너뜀) · --key-file <파일>(프로브용 BytePlus 키, 아니면 SEEDANCE_API_KEY) · --version 26.12.1801(날짜 대신 직접)
+//   옵션: --skip-probe(새 모델 확인 건너뜀) · --key-file <파일>(프로브용 BytePlus 키 — 없으면 SEEDANCE_API_KEY, 그것도 없으면 켜 둔 회사 앱을 거침)
+//         · --project <코드 이름>(앱을 거칠 때 쓸 프로젝트 코드) · --version 26.12.1801(날짜 대신 직접)
 //
 // 이번 판의 설명 · 확인할 모델 · 설치본 표지는 scripts/ship/next.json 하나. 푸시 · 공개는 GH_TOKEN(환경 변수)으로만 — 값은 찍지 않는다.
 // 지켜야 하는 것(HANDOFF §2): 버전은 오늘 날짜(KST) · 앞자리 0 금지 · 빌드 전에 버전(화면 표기) · 푸시 전에 공개 금지(태그가 엉뚱한 커밋에) ·
@@ -69,10 +70,10 @@ say(`✓ 가지 ${branch} · HEAD ${mustGit('rev-parse', '--short', 'HEAD')} · 
 
 // ── 1. 새 모델이 열렸나(과금 없음) ──
 if (next.probe && !argv.includes('--skip-probe')) {
-  const kf = opt('--key-file');
-  const r = run(process.execPath, [path.join(HERE, 'probe.mjs'), ...(kf ? ['--key-file', kf] : [])]);
+  const kf = opt('--key-file'), pj = opt('--project');
+  const r = run(process.execPath, [path.join(HERE, 'probe.mjs'), ...(kf ? ['--key-file', kf] : []), ...(pj ? ['--project', pj] : [])]);
   for (const l of r.out.trim().split(/\r?\n/)) say('  ' + l);
-  if (r.code === 2) stop('프로브에 쓸 BytePlus 키가 없음 — --key-file <파일> 로 주거나, 확인 없이 내려면 --skip-probe');
+  if (r.code === 2) stop('프로브를 보낼 길이 없음 — 회사 앱을 켜 두거나(127.0.0.1:3000 · 팀 키로 보냄) --key-file <파일>, 확인 없이 내려면 --skip-probe');
   if (r.code) stop('새 모델이 아직 우리 계정에 안 열림(또는 확인 실패) — 배포하지 않음');
 } else say('· 프로브 건너뜀');
 

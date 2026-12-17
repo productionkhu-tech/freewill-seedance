@@ -103,7 +103,8 @@ BytePlus Seedance + Gemini Omni Flash 로 영상을 만드는 사내 도구.
   `git archive` 사본(`%TEMP%\seedance-ship\<버전>-rehearsal`)에 버전만 올려 npm ci · 빌드 · 회사판 · 개인판 패키징 → 설치본 대조(`asarcheck.cjs`). 저장소 · 원격은 안 바뀐다.
 - `node scripts/ship/ship.mjs --go` — **실제**: 위 + 버전 커밋(package.json · HANDOFF 첫 줄 — 빌드보다 먼저) → 그 커밋의 사본에서 빌드 · 패키징 · 대조 → `git push origin <커밋>:main`(GH_TOKEN 헬퍼) →
   `publish.mjs` 회사판 · 개인판(초안 → 업로드 → 다시 받아 바이트 비교 → 공개 → 확인) → 로컬 main 체크아웃이 깨끗하면 앞으로 감기. 어느 단계든 실패하면 그 앞까지만 하고 멈춘다.
-- 옵션 `--skip-probe` · `--key-file <BytePlus 키 파일>`(프로브용 — 없으면 환경 변수 SEEDANCE_API_KEY) · `--version <버전>`(날짜 대신 직접).
+- 옵션 `--skip-probe` · `--key-file <BytePlus 키 파일>`(프로브용 — 없으면 환경 변수 SEEDANCE_API_KEY, 그것도 없으면 **이 PC 에 켜 둔 회사 앱**(127.0.0.1:3000 `/api/byteplus/tasks`)을
+  거쳐 팀 키로 보낸다 · 키는 앱 밖으로 안 나옴 · `--project <코드>` 가 없으면 '진행' 인 첫 코드) · `--version <버전>`(날짜 대신 직접).
 - **판마다 고치는 곳은 `scripts/ship/next.json` 하나** — 제목(커밋 · 릴리스) · HANDOFF 첫 줄 글 · 프로브할 새 모델 · 설치본에 있어야 할 표지(이번 판 `markers` · 지난 판 `keep`).
 - 개인판 win-unpacked 격리 스모크(§2-3 아래 · 포트 3100)는 ship 에 없다 — 첫 실행에 PC 를 바꾸는 판이면 리허설 사본으로 따로 본다.
 
@@ -1305,7 +1306,7 @@ MiniMax(§5-11)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 
   2.6 · 2.6 Flash 를 저절로 따로 잡는다 — 대시보드 세션 확인) · 새 프로젝트 기본 모델(2.0 그대로).
 - **시험**: `cases/seedance26` — 같은 설정의 2.5(· 2.5 Flash) 요청과 **모델 이름만 다른지** 모드마다(글→영상 · 1080p · 첫 프레임 · 레퍼런스 ·
   편집 · 연장 · Flash 둘), 480p · 4k 저장값, 4K 권한 끄고 켜기, 2.5 칸을 꺼도 2.6 은 나감(2.5 만 막힘), 에이전트 설명서, Atlas 에 없음.
-- **배포는 `node scripts/ship/ship.mjs --go --key-file <BytePlus 키 파일>`**(§2-3) — 첫 단계가 아래 프로브(`scripts/ship/probe.mjs`, 모델 · 해상도 · 초안은 `next.json` 의 probe)라
+- **배포는 `node scripts/ship/ship.mjs --go`**(§2-3 · 회사 앱을 켜 둔 채로 — 프로브가 그 앱을 거친다) — 첫 단계가 아래 프로브(`scripts/ship/probe.mjs`, 모델 · 해상도 · 초안은 `next.json` 의 probe)라
   2.6 이 아직 안 열렸으면 아무것도 바꾸지 않고 멈춘다. 표와 다른 것(480p 가 통과 등)은 '확인' 줄로만 알리고 배포는 계속한다(앱이 보수적인 쪽).
 - **API 가 열리면(배포 전)** 무과금 프로브(일부러 틀린 비율을 같이 보내 동기 400 — 앞 칸이 통과했는지만 본다)로:
   ① 모델이 우리 계정에 열렸나(ModelNotOpen 이면 콘솔에서 켬) ② 480p 가 정말 거절되나 ③ `draft:true` 가 거절되나 ④ 2.6 레퍼런스 이미지 31장 · 영상 11개가
