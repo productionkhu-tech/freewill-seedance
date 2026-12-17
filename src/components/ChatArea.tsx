@@ -1192,9 +1192,11 @@ const baseSettingsTags = (us: any, videoUrl?: string): string[] => {
   // what the API actually produced, the setting is what we asked for.
   if (modelOutputFormats(us.model).length > 1) {
     const fromUrl = (videoUrl || '').split('?')[0].match(/\.(mov|mp4)$/i)?.[1];
-    const fmt = fromUrl || resolveOutputFormat(us.model, us.output_format);
+    const fmt = fromUrl || resolveOutputFormat(us.model, us.output_format, us.resolution);
     if (fmt) tags.push(fmt.toLowerCase());
   }
+  // HDR(26.12.18~ HappyWan Prime 4K) — 보낼 때 실제로 실은 때만 usedSettings 에 'hdr' 이 남는다(send-request). SDR 은 태그 없이.
+  if (us.dynamic_range === 'hdr') tags.push('HDR');
   // Kling(26.12.15~) — 실제로 나간 소리 · 멀티샷(보낼 때 usedSettings 에 적은 값).
   if (modelProvider(us.model) === 'kling') {
     if (us.audio_mode) tags.push(us.audio_mode === 'native' ? '소리' : us.audio_mode === 'original' ? '원본 소리' : '무음');

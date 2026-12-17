@@ -1019,6 +1019,9 @@ export interface GenerationSettings {
   //   multi_shot  3.0 · 3.0 Omni 의 멀티샷(한 편 안에서 컷 나눔). 없으면 켜짐(문서 기본 true).
   audio_mode?: 'native' | 'off' | 'original';
   multi_shot?: boolean;
+  // HappyWan Prime 4K(26.12.18~)만 읽는다 — 알리바바 parameters.dynamic_range. 4K 가 아니거나 다른 모델이면 보내지 않는다(modelHdrAt).
+  // 없으면 SDR(API 기본). 4K 가 아닐 때 남은 'hdr' 은 지우지 않는다 — 다시 4K 로 올리면 고른 값이 돌아온다(출력 형식과 같은 규칙).
+  dynamic_range?: 'sdr' | 'hdr';
 }
 
 export interface ChatMessage {
@@ -1630,6 +1633,10 @@ export const OMNI_VIDEO_MAX_MB = 50;
 //   모드: 글→영상 · 첫 프레임 · 첫+끝 프레임(레퍼런스와 못 섞음) · 레퍼런스(이미지 50 · 영상 10(합계 45초) · 오디오 10(합계 45초)) ·
 //         편집(비율 adaptive · 길이 -1) · 연장(영상만 · 비율 adaptive). 모드는 reference_task_type 으로 못 박는다(auto|reference|edit|extend).
 //   해상도 480P · 720P · 1080P(API 기본 1080P — 앱 기본은 720p, 값 때문) · 비율 adaptive + 6가지 · 길이 2~45초 또는 -1(자동) · 소리 켬/끔 값 같음.
+//   4K 는 happywan-prime 만(26.12.18~, 문서 12/17 — 표준판에 4K 를 보내면 오류): 4K 는 mp4 만(mov 아직 안 됨 — formats4k) · H.265 10비트 ·
+//     HDR 은 parameters.dynamic_range 'hdr'(기본 sdr, 4K 에서만 — hdr4k). 4K 권한(F열)은 묻지 않는다 — 누구나(사용자 12/18). 결과의 usage.SR 은 2160 ·
+//     usage.dynamic_range 가 sdr/hdr. 시트(usage_sec) 해상도는 '4k' · HDR 이면 '4k-hdr'(server hwNormalize — 값이 달라 정산이 가른다, 칸은 그대로).
+//     문서의 4K 전용 비율 UHD(=16:9) · DCI(17:9 4096×2160)는 아직 안 넣었다 — 16:9 4K 가 UHD 와 같은 3840×2160.
 //   영상 파일: mp4/mov · H.264/H.265 · 2~45초 · 24~60fps · 변 240~4096px · 200MB. 이미지 240~8000px · 30MB. 오디오 wav/mp3 15MB.
 //   과금: 초당(입력 영상 초도) · 실패는 무료. 동시 5개(계정 전체) — 넘치면 거절하지 않고 PENDING 대기열. 결과 · 작업 기록 24시간.
 // 시댄스와 모양이 같아 패널 · 첨부 검사 · 에이전트 설명서는 이 데이터를 따라온다. 보내기 · 폴링은 서버의 /api/happywan/tasks 가
@@ -1733,6 +1740,10 @@ export const MODELS: {
   // 연장 이미지 0 · 연장 오디오 0. 문서와 실측으로 확인한 모델만 적는다(지금은 2.5 — 아래 SEEDANCE_25 주석).
   editVidMax?: number; extendVidMax?: number; extendImgMax?: number; extendAudMax?: number;
   outputFormat?: string; outputFormats?: string[]; audioOnly?: boolean;
+  // 4K 에서만 다른 것(26.12.18~ HappyWan Prime). 없으면 예전 그대로.
+  //   formats4k  4K 일 때 고를 수 있는 출력 형식(첫 값이 기본) — HappyWan 4K 는 mp4 만. resolveOutputFormat 이 해상도를 받으면 이걸 본다.
+  //   hdr4k      4K 에서 HDR(dynamic_range)을 고를 수 있다(modelHdrAt).
+  formats4k?: string[]; hdr4k?: boolean;
   adaptiveOnly?: GenerationMode[]; autoDurationOnly?: GenerationMode[];
   refTaskTypes?: Partial<Record<GenerationMode, string>>;
   // 초안(480p) → 본편(1080p) 두 단계 생성을 지원하는가. 없으면 초안 토글이 안 보이고,
@@ -1780,8 +1791,12 @@ export const MODELS: {
       '회사 전체에서 동시에 5개까지 돈다 — 넘치면 실패가 아니라 대기열(queued)이다. 6~15분 걸리는 게 보통이니 다시 보내지 말 것.',
       '편집은 비율 adaptive · 길이 -1 로만, 연장은 영상만 받는다. 프롬프트에서 레퍼런스는 Image 1 · Video 1 · Audio 1 처럼 부른다.',
       'BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다.'] },
-  { id: 'happywan-prime', name: 'HappyWan Prime', ...HAPPYWAN,
+  // 4K · HDR 은 prime 만(26.12.18~ — 위 HAPPYWAN 주석). Atlas 길(개인판)에는 4K 가 없다 — 원천 길에서만.
+  { id: 'happywan-prime', name: 'HappyWan Prime', ...HAPPYWAN, res: ['480p', '720p', '1080p', '4k'],
+    formats4k: ['mp4'], hdr4k: true,
+    atlasCaps: { ...HAPPYWAN.atlasCaps, res: ['480p', '720p', '1080p'] },
     notes: ['HappyWan 의 빠른 판 — 기능은 같고 생성 값이 약 1.4배(넣은 영상 값은 더 싸다). 급할 때만.',
+      '4K 는 이 모델만(누구나 — 4K 권한 없음). 4K 는 mp4(H.265 10비트)로만 나오고, dynamic_range "hdr" 로 HDR 을 고를 수 있다(4K 에서만 · 기본 sdr · 값이 조금 더 든다).',
       '팀에 HappyWan 키가 있을 때만 보인다. 회사 전체 동시 한도를 같이 쓴다(넘치면 대기열).'] },
   // ── MiniMax (26.12.12~) — 위 MINIMAX 주석. H3 는 2K 까지, Highspeed 는 768P 까지(더 싸고 빠른 판). ──
   { id: 'MiniMax-H3', name: 'MiniMax H3', ...MINIMAX, res: ['768p', '2k'], atlasCaps: mmAtlasCaps('MiniMax-H3'),
@@ -2078,10 +2093,23 @@ export function modelOutputFormats(model: string): string[] {
 }
 // What to actually send. A stored choice only counts if THIS model offers it — switching
 // 2.5(mov) → 2.0 must not carry `mov` onto a model that never accepted the parameter.
-export function resolveOutputFormat(model: string, chosen?: string): string | undefined {
+// resolution 을 주면 4K 에서만 다른 형식(formats4k — HappyWan Prime 4K 는 mp4 만, 26.12.18~)을 본다. 안 주는 곳은 예전 그대로다.
+export function resolveOutputFormat(model: string, chosen?: string, resolution?: string): string | undefined {
+  const at4k = resolution === '4k' ? MODELS.find(m => m.id === model)?.formats4k : undefined;
+  if (at4k?.length) return chosen && at4k.includes(chosen) ? chosen : at4k[0];
   const offered = modelOutputFormats(model);
   if (chosen && offered.includes(chosen)) return chosen;
   return modelOutputFormat(model);
+}
+// 그 해상도에서 고를 수 있는 형식 — 패널이 4K 에서 안 되는 형식(HappyWan mov)을 잠글 때 쓴다. 4K 가 아니면 modelOutputFormats 그대로.
+export function modelOutputFormatsAt(model: string, resolution?: string): string[] {
+  const at4k = resolution === '4k' ? MODELS.find(m => m.id === model)?.formats4k : undefined;
+  return at4k?.length ? at4k : modelOutputFormats(model);
+}
+// 이 모델 · 해상도에서 HDR(dynamic_range)을 고를 수 있나 — HappyWan Prime 4K 만(26.12.18~, 문서: hdr 은 resolution 4K 일 때만).
+// Atlas 길은 4K 가 없어(atlasCaps.res) 보내기가 1080p 로 낮춘 뒤 이 답이 false 가 된다.
+export function modelHdrAt(model: string, resolution?: string): boolean {
+  return resolution === '4k' && !!MODELS.find(m => m.id === model)?.hdr4k && modelResolutions(model).includes('4k');
 }
 // Extension for a finished video. Reads it off the URL the API actually returned, and only
 // falls back to the model's declared format when the URL says nothing. Deriving beats
@@ -3794,6 +3822,8 @@ function patchLoadedProject(p: Project, resetStaleDraft: boolean): Project {
   // A format this model doesn't offer is dropped rather than carried — same rule
   // as the resolution clamp right below, and it keeps the send path honest.
   if (s.output_format && !modelOutputFormats(s.model).includes(s.output_format)) delete s.output_format;
+  // HDR 을 모르는 모델에 남은 값도 같은 규칙(26.12.18~ HappyWan Prime 만) — 4K 가 아니어도 그 모델이면 둔다(다시 4K 로 올리면 돌아온다).
+  if (s.dynamic_range && !MODELS.find(m => m.id === s.model)?.hdr4k) delete s.dynamic_range;
   // Clamp resolution to what THIS model supports (Fast/Mini: no 1080p) — 720p 가 없는 모델(MiniMax · MAGI-2)은 그 모델 기본값으로(fallbackResolution)
   if (!modelResolutions(s.model).includes(s.resolution)) s.resolution = fallbackResolution(s.model);
   // Same rule for the Omni task. A project saved on 1.1 with 'extend' that is then

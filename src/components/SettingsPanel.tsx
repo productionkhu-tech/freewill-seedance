@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
-import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn } from '../store';
+import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn } from '../store';
 import { fileBaseName, modelAudioAlways, modelNoAdaptive } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { Settings, Image as ImageIcon, Video, Music, Trash2, Plus, Upload, ChevronDown, GripVertical, RefreshCw, Layers, FolderOpen, PanelLeft, PanelRight, ShieldCheck, ShieldAlert, ShieldOff } from 'lucide-react';
@@ -676,7 +676,12 @@ export function SettingsPanel() {
   // available to you" instead of silently displaying the first option as if it were picked.
   // Formats this model offers, and which one is in effect right now.
   const outputFormats = modelOutputFormats(settings.model);
-  const currentOutputFormat = resolveOutputFormat(settings.model, settings.output_format);
+  const currentOutputFormat = resolveOutputFormat(settings.model, settings.output_format, settings.resolution);
+  // 이 해상도에서 되는 형식(26.12.18~ HappyWan Prime 4K 는 mp4 만) — 안 되는 버튼은 잠그고 까닭을 한 줄로. 고른 값(output_format)은 그대로 둔다(1080p 로 내리면 돌아온다).
+  const formatsNow = modelOutputFormatsAt(settings.model, settings.resolution);
+  // HDR(dynamic_range) — HappyWan Prime 4K 에서만(modelHdrAt). 보이는 값 = 보내는 값(send-request 가 같은 함수로 맞춘다).
+  const hdrShown = !isOmni && modelHdrAt(settings.model, settings.resolution);
+  const hdrOn = hdrShown && settings.dynamic_range === 'hdr';
   const modelPlaceholder = selectableModels.some(m => m.id === settings.model)
     ? undefined
     : !modelOnRoute(settings.model) ? `${modelLabel} (${routeBlockReason(settings.model)})`
@@ -1157,6 +1162,8 @@ export function SettingsPanel() {
                 // clamp above — otherwise 2.5's 'mov' rides along onto a model that never
                 // accepted the parameter.
                 if (settings.output_format && !modelOutputFormats(val).includes(settings.output_format)) patch.output_format = undefined;
+                // HDR 을 모르는 모델로 가면 HDR 값도 비운다(26.12.18~ HappyWan Prime 만) — 다시 Prime 4K 를 골라도 SDR 에서 시작한다.
+                if (settings.dynamic_range && !MODELS.find(m => m.id === val)?.hdr4k) patch.dynamic_range = undefined;
                 // Draft 는 모델을 바꾸면 '모델 기본값을 따름' 으로 돌아간다 — 2.5 를 고르면 Draft 로
                 // 시작하고, 2.0 으로 가면 아무 의미가 없어진다. 같은 모델을 다시 고른 것은 바꾼 게
                 // 아니므로 사용자가 끈 Draft 를 되살리지 않는다.
@@ -1408,10 +1415,11 @@ export function SettingsPanel() {
               <div className="grid grid-cols-2 gap-2">
                 {outputFormats.map(f => {
                   const on = currentOutputFormat === f;
+                  const locked = !formatsNow.includes(f);
                   return (
-                    <button key={f}
+                    <button key={f} disabled={locked} data-format-locked={locked ? f : undefined}
                       onClick={() => updateProjectSettings(project.id, { output_format: f })}
-                      className={`px-3 py-2 rounded-[10px] border-2 text-[13px] font-medium transition-colors ${on ? 'border-[#0071e3] bg-indigo-50/50 text-[#0071e3] dark:text-[#4da3ff]' : 'border-transparent bg-[#f5f5f7] dark:bg-[#242426] text-gray-600 hover:bg-[#ededf0] dark:hover:bg-[#2e2e31]'}`}>
+                      className={`px-3 py-2 rounded-[10px] border-2 text-[13px] font-medium transition-colors ${on ? 'border-[#0071e3] bg-indigo-50/50 text-[#0071e3] dark:text-[#4da3ff]' : locked ? 'border-transparent bg-[#f5f5f7] dark:bg-[#242426] text-gray-300 cursor-not-allowed' : 'border-transparent bg-[#f5f5f7] dark:bg-[#242426] text-gray-600 hover:bg-[#ededf0] dark:hover:bg-[#2e2e31]'}`}>
                       {OUTPUT_FORMAT_LABEL[f] || f.toUpperCase()}
                     </button>
                   );
@@ -1422,6 +1430,36 @@ export function SettingsPanel() {
               {modelProvider(settings.model) === 'alibaba' && currentOutputFormat === 'mov' && (
                 <p data-hw-mov-note className="text-[11px] text-amber-600 leading-snug">
                   HappyWan 의 mov 는 ProRes 4444 편집용 원본이에요 — 1080p 30초에 약 1GB. 받기 · 보관이 오래 걸리고, 앱에서는 재생용 사본{PERSONAL ? '이 없어 화면이 안 나와요(받아서 편집 프로그램으로)' : '이 생긴 뒤에 화면이 나와요'}. 편집 납품이 아니면 mp4 를 권해요.
+                </p>
+              )}
+              {/* HappyWan Prime 4K(26.12.18~, 문서 12/17): mp4 만(mov 아직 안 됨) · H.265 10비트. 크롬은 그래픽 카드가 HEVC 를 풀어야 화면이 나온다 —
+                  못 풀면 VideoPlayer 가 ProRes 와 같은 안내(noPicture)로 넘어가고, 회사판은 H.264 재생용 사본(ncp makePreview — H.264 가 아니면 만든다)이 생기면 보인다. */}
+              {modelProvider(settings.model) === 'alibaba' && settings.resolution === '4k' && formatsNow.length < outputFormats.length && (
+                <p data-hw-4k-note className="text-[11px] text-gray-500 leading-snug">
+                  4K 는 mp4(H.265 10비트)로만 나와요 — mov 는 알리바바가 아직 안 받아요. 파일이 크고, 그래픽 카드가 H.265 를 못 풀면 앱에서{PERSONAL ? ' 화면이 안 나올 수 있어요(받아서 재생 프로그램으로)' : '는 재생용 사본이 생긴 뒤에 화면이 나와요'}.
+                </p>
+              )}
+            </div>
+          )}
+          {/* HDR — HappyWan Prime 4K 만(26.12.18~). 알리바바 parameters.dynamic_range(sdr 기본 · hdr). 4K 가 아니면 숨기고 보내지 않는다(고른 값은 남겨 둔다). */}
+          {hdrShown && (
+            <div className="space-y-2" data-hw-hdr>
+              <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">다이내믹 레인지</label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['sdr', 'hdr'] as const).map(v => {
+                  const on = (v === 'hdr') === hdrOn;
+                  return (
+                    <button key={v} data-hw-hdr-option={v}
+                      onClick={() => updateProjectSettings(project.id, { dynamic_range: v })}
+                      className={`px-3 py-2 rounded-[10px] border-2 text-[13px] font-medium transition-colors ${on ? 'border-[#0071e3] bg-indigo-50/50 text-[#0071e3] dark:text-[#4da3ff]' : 'border-transparent bg-[#f5f5f7] dark:bg-[#242426] text-gray-600 hover:bg-[#ededf0] dark:hover:bg-[#2e2e31]'}`}>
+                      {v.toUpperCase()}
+                    </button>
+                  );
+                })}
+              </div>
+              {hdrOn && (
+                <p data-hw-hdr-note className="text-[11px] text-amber-600 leading-snug">
+                  HDR 은 HDR 모니터 · 편집 프로그램에서 제대로 보여요 — 일반 화면에서는 색이 다르게 보일 수 있어요. 생성 값이 4K SDR 보다 조금 더 들어요.
                 </p>
               )}
             </div>

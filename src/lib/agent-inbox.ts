@@ -15,7 +15,7 @@ import {
   modeRefCaps, omniTaskRefCaps, settingsDefaultsFor, defaultSettings, GenerationMode, GenerationSettings,
   modelModes, modelRefTotalMax, modelHasAutoDuration,
 } from '../store';
-import { PICKABLE_MODELS, useAppStore } from '../store';
+import { PICKABLE_MODELS, useAppStore, modelHdrAt, modelOutputFormatsAt } from '../store';
 import { kindOf, isPowerShellObject, POWERSHELL_HINT, AGENT_LIMITS } from './agent-input';
 import { resolveModelId } from './model-access';
 import { API_LIMITS, videoPxLabel } from './utils';
@@ -41,7 +41,7 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
   const has = (k: string) => req[k] !== undefined && req[k] !== null && req[k] !== '';
   // 글자 칸은 글자만 · 숫자 칸은 숫자만(26.11.1802~) — String() 으로 받던 때 객체가 '[object Object]' 로 바뀌어 BytePlus 까지 나가고 카드에
   // 남았다(ratio, 2026-11-18 격리 시험 minitestps-probe.ps1). 고쳐 받지 않고 거절 + 이유(src/lib/agent-input.ts).
-  for (const k of ['model', 'mode', 'omniTask', 'resolution', 'ratio', 'output_format']) {
+  for (const k of ['model', 'mode', 'omniTask', 'resolution', 'ratio', 'output_format', 'dynamic_range']) {
     if (has(k) && typeof req[k] !== 'string') return { error: `${k} 칸은 글자여야 합니다(받은 것: ${kindOf(req[k])}).${isPowerShellObject(req[k]) ? ' ' + POWERSHELL_HINT : ''}` };
     if (has(k) && (req[k] as string).length > AGENT_LIMITS.short) return { error: `${k} 칸이 너무 깁니다(${(req[k] as string).length}자 — ${AGENT_LIMITS.short}자까지).` };
   }
@@ -141,7 +141,18 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
     const f = String(req.output_format);
     const ok = modelOutputFormats(next.model);
     if (!ok.includes(f)) return { error: `이 모델에 없는 출력 형식입니다: ${f}${ok.length ? `\n(${ok.join(', ')})` : ''}` };
+    // 그 해상도에서 안 되는 형식(26.12.18~ HappyWan Prime 4K 는 mp4 만) — 보내기가 mp4 로 바꿔 나가므로 적은 값과 다르게 조용히 내지 않는다.
+    const okAt = modelOutputFormatsAt(next.model, next.resolution);
+    if (!okAt.includes(f)) return { error: `${next.model} 의 ${next.resolution} 는 출력 형식 ${okAt.join(' / ')} 만 됩니다: ${f}` };
     next.output_format = f;
+  }
+  // HDR(26.12.18~) — HappyWan Prime 4K 만(알리바바 dynamic_range: sdr 기본 · hdr). 다른 모델 · 4K 가 아닌 해상도에 hdr 을 적으면 거절(조용히 SDR 로 내지 않는다).
+  if (has('dynamic_range')) {
+    const v = String(req.dynamic_range);
+    if (v !== 'sdr' && v !== 'hdr') return { error: `dynamic_range 는 sdr · hdr 입니다: ${v}` };
+    if (!MODELS.find(m => m.id === next.model)?.hdr4k) return { error: `dynamic_range 는 HappyWan Prime 4K 에만 있습니다(${next.model})` };
+    if (v === 'hdr' && !modelHdrAt(next.model, next.resolution)) return { error: `HDR 은 resolution "4k" 일 때만 됩니다(지금 ${next.resolution}) — "resolution": "4k" 를 같이 적어 주세요.` };
+    next.dynamic_range = v;
   }
   // 초안이 기본인 모델에 해상도만 적으면 초안 해상도로 나간다 — 적은 값과 다른 결과를 조용히 내지 않는다(4K 를 낮추지 않는 것과 같은 규칙).
   if (has('resolution') && !has('draft') && draftEffective(next.model, undefined) && next.resolution !== DRAFT_RESOLUTION) {
@@ -166,6 +177,7 @@ const SETTING_DOCS: Record<string, string> = {
   draft: '초안 true/false — 초안이 있는 모델만. 안 적으면 모델 기본(초안이 기본인 모델에 해상도를 적으려면 draft 도 같이 적는다)',
   output_format: '출력 형식 — 고를 수 있는 모델만. 안 적으면 모델 기본',
   audio_mode: 'Kling 만 — 소리 native(만들기) · off(없음) · original(넣은 영상의 소리 유지). 고를 수 있는 값은 모델 · 모드 · 넣은 영상마다 다르다(Kling 규칙). 안 적으면 generate_audio 를 따르고, 그것도 없으면 off',
+  dynamic_range: 'HappyWan Prime 4K 만 — sdr(기본) · hdr. hdr 은 resolution "4k" 와 같이(4K 가 아니면 거절). HDR 은 값이 조금 더 든다',
   multi_shot: 'Kling 3.0 · 3.0 Omni 만 — 멀티샷 true/false. 안 적으면 true(3.0 Omni 는 참고 영상이 있으면 늘 true · 편집이면 늘 false)',
 };
 
@@ -204,7 +216,7 @@ const RULES = [
   '비율·길이·해상도·개수·오디오는 프롬프트에 쓰지 말고 설정으로 넘긴다.',
   '프롬프트 본문에 소수 길이 지시(예: "4.5초로")를 쓰지 않는다 — BytePlus 가 내부 오류로 실패한다.',
   '시댄스는 오디오 생성과 마지막 프레임 받기를 같이 못 켠다 — 마지막 프레임을 켜면 오디오는 꺼져서 나간다(HappyWan 은 둘 다 켜진다).',
-  'HappyWan(알리바바 · happywan / happywan-prime)은 팀에 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 알리바바 표기(Image N)로 바꿔 보낸다 — 똑같이 쓰면 된다. BytePlus 에셋(asset://) · 실사 얼굴 자동 인증 · 초안 · 4K 는 없다(에셋 ID 를 넘기면 보내지 않고 거절). 회사 전체에서 동시에 5개까지 돌고 넘치면 실패가 아니라 queued(알리바바 대기열)로 오래 기다린다 — 다시 보내지 말 것. 실패 · 취소는 과금이 없다(charged "none"). 생성 중 앱을 24시간 넘게 꺼 두면 결과를 잃는다(알리바바가 작업 기록을 24시간만 둔다). 출력 형식(output_format)은 mp4 로 보낸다 — mov 는 ProRes 4444 편집용 원본(1080p 30초 약 1GB · 받기 · 보관이 오래 걸리고 앱 미리보기는 재생용 사본이 생긴 뒤)이라, 사용자가 mov · 편집용 원본을 콕 집어 말했을 때만 mov(사용자 2026-12-13 — 시댄스 2.5 의 \'mov 기본\' 을 HappyWan 에 적용하지 않는다).',
+  'HappyWan(알리바바 · happywan / happywan-prime)은 팀에 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 알리바바 표기(Image N)로 바꿔 보낸다 — 똑같이 쓰면 된다. BytePlus 에셋(asset://) · 실사 얼굴 자동 인증 · 초안은 없다(에셋 ID 를 넘기면 보내지 않고 거절). 4K 는 happywan-prime 만(누구나 — 4K 권한 없음 · mp4 만 · H.265 10비트 · 파일이 크다) — dynamic_range "hdr" 로 HDR(4K 에서만, 기본 sdr). 4K 는 사용자가 4K 를 말했을 때만. 회사 전체에서 동시에 5개까지 돌고 넘치면 실패가 아니라 queued(알리바바 대기열)로 오래 기다린다 — 다시 보내지 말 것. 실패 · 취소는 과금이 없다(charged "none"). 생성 중 앱을 24시간 넘게 꺼 두면 결과를 잃는다(알리바바가 작업 기록을 24시간만 둔다). 출력 형식(output_format)은 mp4 로 보낸다 — mov 는 ProRes 4444 편집용 원본(1080p 30초 약 1GB · 받기 · 보관이 오래 걸리고 앱 미리보기는 재생용 사본이 생긴 뒤)이라, 사용자가 mov · 편집용 원본을 콕 집어 말했을 때만 mov(사용자 2026-12-13 — 시댄스 2.5 의 \'mov 기본\' 을 HappyWan 에 적용하지 않는다).',
   '과금 프로젝트(앱에서는 "프로젝트 코드", 비용이 가는 곳)는 앱 전체에 하나고 사람이 앱 설정 패널 맨 위에서 고른다 — 에이전트는 고르지 않는다. 어느 프로젝트로 보내든 그 코드로 과금된다. 코드가 없으면 앱은 요청을 가져가지 않고 기다린다(최대 10분, 작업 상태의 needsBilling) — 사람에게 시댄스의 "프로젝트 코드" 를 골라 달라고 할 것. 요청에 billing(코드 이름)을 적으면 지금 코드와 같을 때만 보낸다(다르면 실패 — 사람에게 확인).',
   '권한이 필요한 모델과 Seedance 2.5 · 2.6 의 4K 는 그 프로젝트 코드에 권한이 있어야 한다 — projects.list 의 allowedModels · fourK25(2.5 4K). 권한이 없으면 낮추거나 바꿔 보내지 않고 거절한다. Seedance 2.0 · Omni 의 4K 는 권한이 필요 없다(fourK 는 늘 true).',
   '비율은 앱이 미리 거르지 않는다 — 틀리면 BytePlus 가 과금 없이 거절한다.',

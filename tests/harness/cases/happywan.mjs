@@ -193,6 +193,52 @@ const swWhy = sw && !sw.note && sw.w > 0 ? null : { previewPuts: (await puts()).
 ok('7-2 사본이 올라오면(20초 늦춤) 15초 안쪽 확인으로 사본으로 바뀌어 화면이 나온다(videoWidth > 0)', sw && !sw.note && sw.w > 0, { sw, why: swWhy });
 await fakeSet({ previewPutDelayMs: 0 });
 
+// ── 9. HappyWan Prime 4K · HDR (26.12.18~, 문서 12/17 — 4K 는 prime 만 · mp4 만 · dynamic_range hdr 은 4K 에서만) ──
+const r9 = await S(`return JSON.stringify({ std: M.modelResolutions('happywan'), prime: M.modelResolutions('happywan-prime'), grant: M.fourKNeedsGrant('happywan-prime') });`).then(JSON.parse);
+ok('9-0 4K 는 prime 만 · 4K 권한(F열)을 묻지 않음(누구나)', !r9.std.includes('4k') && r9.prime.includes('4k') && r9.grant === false, r9);
+// 9-1 패널: prime 4K 면 mov 잠김 + 4K 안내 · HDR 칸이 보이고 누르면 저장
+await panelClear(); await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', duration: 5, output_format: 'mov', dynamic_range: undefined });
+await S(`S.getState().setCurrentProjectId(${JSON.stringify(pid)}); return 1;`);
+const p9 = await waitFor(() => main.ev(`({ hdr: !!document.querySelector('[data-hw-hdr]'), locked: (document.querySelector('[data-format-locked]') || {}).getAttribute ? document.querySelector('[data-format-locked]').getAttribute('data-format-locked') : '', note: (document.querySelector('[data-hw-4k-note]') || {}).textContent || '', mov: !!document.querySelector('[data-hw-mov-note]') })`), (v) => v && v.hdr && v.locked, 10000);
+ok('9-1 패널: prime 4K → HDR 칸 · mov 잠김 · 4K 는 mp4 안내 · ProRes 안내는 안 뜸', p9?.hdr && p9.locked === 'mov' && /mp4/.test(p9.note) && !p9.mov, p9);
+await main.ev(`(document.querySelector('[data-hw-hdr-option="hdr"]') || { click() {} }).click(), 1`);
+const hdrSaved = await waitFor(() => S(`return S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).settings.dynamic_range || '';`), (v) => v === 'hdr', 5000);
+const hdrNote = await waitFor(() => main.ev(`(document.querySelector('[data-hw-hdr-note]') || {}).textContent || ''`), (t) => /HDR/.test(t), 5000);
+ok('9-1 HDR 을 누르면 저장 · HDR 안내', hdrSaved === 'hdr' && /HDR/.test(hdrNote), { hdrSaved, hdrNote });
+const p9b = await (async () => { await setS({ model: 'happywan', mode: 'text_to_video', resolution: '1080p', output_format: 'mp4', dynamic_range: 'hdr' }); await sleep(400); return main.ev(`!!document.querySelector('[data-hw-hdr]')`); })();
+ok('9-1 표준판(happywan)에는 HDR 칸이 없음', p9b === false, p9b);
+// 9-2 4K HDR 요청 — 저장된 mov 여도 mp4 · dynamic_range hdr · 4K
+await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', duration: 5, output_format: 'mov', dynamic_range: 'hdr' });
+await send('HW-4KHDR 노을 진 바다');
+const q4h = (await waitFor(() => reqs('HW-4KHDR'), (r) => r.length >= 1, 20000))[0];
+ok('9-2 4K HDR: prime · 4K · mp4(저장값 mov 여도) · dynamic_range hdr', q4h?.model === 'happywan-prime' && q4h.parameters.resolution === '4K' && q4h.parameters.output_format === 'mp4' && q4h.parameters.dynamic_range === 'hdr', q4h?.parameters);
+// 9-3 4K SDR — dynamic_range 칸을 싣지 않음(API 기본)
+await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', duration: 4, output_format: 'mp4', dynamic_range: 'sdr' });
+await send('HW-4KSDR 눈 내리는 숲');
+const q4s = (await waitFor(() => reqs('HW-4KSDR'), (r) => r.length >= 1, 20000))[0];
+ok('9-3 4K SDR: 4K · mp4 · dynamic_range 칸 없음', q4s?.parameters?.resolution === '4K' && q4s.parameters.output_format === 'mp4' && !('dynamic_range' in q4s.parameters), q4s?.parameters);
+// 9-4 1080p 로 내리면 HDR 은 안 나가고 저장된 mov 가 돌아온다
+await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '1080p', duration: 3, output_format: 'mov', dynamic_range: 'hdr' });
+await send('HW-1080HDR 강가의 아침');
+const q1h = (await waitFor(() => reqs('HW-1080HDR'), (r) => r.length >= 1, 20000))[0];
+ok('9-4 1080p: dynamic_range 칸 없음 · 저장된 mov 그대로', q1h?.parameters?.resolution === '1080P' && !('dynamic_range' in q1h.parameters) && q1h.parameters.output_format === 'mov', q1h?.parameters);
+// 9-5 카드 · 시트: 4K HDR → '4k-hdr', 4K SDR → '4k'(정산이 값을 가른다 · 칸은 그대로 8개)
+const T9 = ['HW-4KHDR', 'HW-4KSDR', 'HW-1080HDR'];
+const e9 = {}; for (const t of T9) e9[t] = (await settle(t))[0];
+ok('9-5 세 카드 성공', T9.every((t) => e9[t]?.st === 'succeeded'), Object.fromEntries(T9.map((t) => [t, e9[t]?.st + (e9[t]?.err ? ' ' + e9[t].err : '')])));
+const us9 = await S(`const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); return JSON.stringify(Object.fromEntries(${JSON.stringify(T9)}.map(t => { const m = pr.messages.find(x => x.role === 'system' && (x.promptText || '').includes(t)); return [t, { dr: m?.usedSettings?.dynamic_range || '', fmt: m?.usedSettings?.output_format || '' }]; })));`).then(JSON.parse);
+ok('9-5 카드 기록(usedSettings)이 나간 값: HDR 카드 hdr · mp4 / 1080p 카드 HDR 없음', us9['HW-4KHDR']?.dr === 'hdr' && us9['HW-4KHDR'].fmt === 'mp4' && us9['HW-4KSDR']?.dr === 'sdr' && us9['HW-1080HDR']?.dr === '', us9);
+const ids9 = T9.map((t) => e9[t]?.task).filter(Boolean);
+const sh9 = await waitFor(() => hw(), (h) => ids9.every((id) => h.usage.some((u) => u.task_id === id)), 60000, 1000);
+const row9 = (t) => sh9.usage.find((u) => u.task_id === e9[t]?.task);
+ok('9-5 시트 해상도: 4K HDR → 4k-hdr · 4K SDR → 4k · 1080p → 1080p (모델 happywan-prime)', row9('HW-4KHDR')?.resolution === '4k-hdr' && row9('HW-4KSDR')?.resolution === '4k' && row9('HW-1080HDR')?.resolution === '1080p' && row9('HW-4KHDR')?.model === 'happywan-prime',
+  T9.map((t) => row9(t) && { t, res: row9(t).resolution, model: row9(t).model }));
+// 9-6 에이전트: 안 되는 조합은 이유와 함께 거절(조용히 바꿔 내지 않는다)
+const ag9 = await S(`const A = await import('/src/lib/agent-inbox.ts'); const f = (r) => { const x = A.agentSettings(r); return x.error ? 'ERR' : (x.next.dynamic_range || '-') + '/' + (x.next.output_format || '-'); };
+  return JSON.stringify({ hdr1080: f({ model: 'happywan-prime', resolution: '1080p', dynamic_range: 'hdr' }), mov4k: f({ model: 'happywan-prime', resolution: '4k', output_format: 'mov' }),
+    std: f({ model: 'happywan', resolution: '1080p', dynamic_range: 'sdr' }), std4k: f({ model: 'happywan', resolution: '4k' }), good: f({ model: 'happywan-prime', resolution: '4k', dynamic_range: 'hdr' }) });`).then(JSON.parse);
+ok('9-6 에이전트: 1080p HDR · 4K mov · 표준판 HDR · 표준판 4K 는 거절, prime 4K HDR 은 받음', ag9.hdr1080 === 'ERR' && ag9.mov4k === 'ERR' && ag9.std === 'ERR' && ag9.std4k === 'ERR' && ag9.good.startsWith('hdr/'), ag9);
+
 // ── 8. 화면 오류 0 ──
 const er = await main.ev(`JSON.stringify(window.__errs)`).then(JSON.parse);
 ok('8 시험 내내 화면의 잡히지 않은 오류 0', er.length === 0, er);

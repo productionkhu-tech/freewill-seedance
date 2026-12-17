@@ -1016,6 +1016,30 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **시험**: `cases/happywan` 7-2(ProRes 원본 → 안내 → 사본 20초 늦게 올라오면 바뀜) · 가짜 보관함은 ProRes 작업만 HEAD 에 답하고 사본을 담아 내준다
   (다른 작업은 예전처럼 보관이 실패하는 채로 — 기존 시험이 그 상태로 짜여 있다) · break-check 두 자리(둘 다 잡음).
 
+### 5-9-2. HappyWan Prime 4K · HDR (26.12.18~ — 가지 `release-26`, 진짜 키로 한 편도 안 만듦)
+
+- **문서(12/17 갱신 — guide · api-reference · model-pricing 다시 읽음)**: `resolution: "4K"`(대문자 — 앱은 `'4k'` 를 `toUpperCase`) 는 **happywan-prime 만**(표준판에 보내면 오류) ·
+  4K 는 **mp4 만**(`output_format` mov 는 '아직' 안 됨) · 4K 결과는 **H.265 10비트** · HDR 은 `parameters.dynamic_range: 'hdr'`(기본 `sdr`, **4K 에서만**) ·
+  조회 응답 `usage.SR` = 2160 · `usage.dynamic_range` = sdr/hdr. 4K 전용 비율 `UHD`(=16:9 3840×2160) · `DCI`(17:9 4096×2160, 첫 프레임 모드는 안 됨)는 **아직 안 넣음**.
+  색 공간(HLG/PQ) · 4K 전용 길이 한도 · 4K 전용 오류 코드는 문서에 없다. 값은 출력 초당 4K SDR < 4K HDR(넣은 영상 값은 같음 — 숫자는 정산 쪽, 저장소에 안 둔다).
+- **권한**: 사용자 12/18 "모두가 그냥 생성" — `FOUR_K_GRANTS`(F열)에 넣지 않았다. 화면 · 서버 `billingGate` 모두 묻지 않는다.
+- **앱**: MODELS `happywan-prime` 에 `res … '4k'` · `formats4k: ['mp4']` · `hdr4k: true` · Atlas 길(개인판)은 `atlasCaps.res` 로 4K 없음.
+  `resolveOutputFormat(model, chosen, resolution)` 이 4K 면 formats4k 를 본다(해상도를 안 주는 곳은 예전 그대로) · `modelHdrAt` 이 HDR 칸 · 보내기 · 에이전트의 한 기준.
+  보내기는 해상도를 정한 뒤 `output_format` · `dynamic_range` 를 실제로 나갈 값으로 맞춘다(카드 usedSettings · 태그 'HDR'). 고른 mov · hdr 은 저장값에 남아
+  1080p 로 내리면 mov 가 돌아오고 hdr 은 안 나간다. `hwPayload` 는 4K 면 mp4 고정 + hdr 일 때만 `dynamic_range` 를 싣는다(SDR 은 칸 없음 — API 기본).
+  서버 `/api/happywan/tasks` 도 한 번 더(4K → mp4 · 4K 가 아니면 dynamic_range 떼기).
+- **패널**: 4K 면 mov 버튼 잠금(`data-format-locked`) + 'mp4(H.265 10비트)만' 안내(`data-hw-4k-note`) · '다이내믹 레인지' SDR/HDR(`data-hw-hdr`) — HDR 을 고르면
+  'HDR 모니터 · 편집 프로그램 · 값이 조금 더' 안내. 표준판으로 바꾸면 hdr 값을 비운다.
+- **에이전트**: `dynamic_range` 칸(sdr/hdr) — prime 이 아니거나 4K 가 아닌데 hdr 이면 거절 · 4K 에 mov 면 거절(조용히 바꿔 내지 않는다). 설명서 HappyWan 줄에 4K 규칙.
+- **시트**: 칸은 그대로(usage_sec 8칸, GAS v79 — 받은 해상도 글자를 소문자로 적기만 하고 목록 검사 없음). 서버 `hwNormalize` 가 SR 2160 을 `'4k'` 로,
+  HDR 이면 `'4k-hdr'` 로 보낸다 — 4K HDR 은 값이 달라 정산 사이트가 해상도 글자로 가른다. ★ 정산 사이트 · 트래커 담당에게 `4k` · `4k-hdr` 두 값과 단가를 알릴 것
+  (`트래커_보고_규격.md` 3-1 의 HappyWan 해상도 목록도 그쪽이 고친다).
+- **재생**: 4K HEVC 10비트는 그래픽 카드가 풀어야 크롬(Electron 41)에서 화면이 나온다. 못 풀면 VideoPlayer `noPicture`(§5-9-1)로 넘어가고, 회사판은 H.264 재생용
+  사본(`ncp.ts makePreview` — H.264 가 아니면 만든다)이 생기면 보인다. 200MB 넘는 원본은 `MAX_CACHE_BYTES` 로 흘려 튼다. 개인판은 사본이 없다(안내 그대로).
+- **시험**: `cases/happywan` 9(가짜 알리바바가 4K · mp4 · hdr 규칙을 어기면 400 · SR 2160 · usage.dynamic_range) — prime 만 4K · 권한 안 물음 · 패널 잠금 · HDR 저장 ·
+  4K HDR / 4K SDR / 1080p 요청 모양 · 카드 기록 · 시트 `4k-hdr` · `4k` · 에이전트 거절 네 가지.
+- **남은 것**: 진짜 한 편(4K 는 비싸다 — 사용자 승인 뒤) · 실제 파일 크기 · 이 PC 의 HEVC 재생 · `UHD` · `DCI` 비율 · 4K 에서 편집 · 연장이 되는지(문서 예시는 720P 뿐).
+
 ### 5-10. Atlas Cloud 길 · MAGI-2 (개인판 전용, 26.12.9~)
 
 사용자 12/9 "개인용 시댄스 요청 — 직통 API 와 아틀라스 클라우드를 토글로 · 키와 세팅은 한 번 해 놓으면 저장 · MAGI-2 추가(비디오만)". 회사판에는 없다

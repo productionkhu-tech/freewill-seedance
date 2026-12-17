@@ -25,7 +25,7 @@ import {
   taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
   sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute, modelRefTotalMax,
 } from '../store';
-import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec } from '../store';
+import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHdrAt } from '../store';
 import {
   validateImageFile, validateImageDimensions, validateVideoFile, validateAudioFile, getMediaDurationSec, totalDurationError,
   createThumbnail, createVideoThumbnail, reuploadFromCache, reuploadFromPath, getFilePath, cacheFile, dataUrlToFile,
@@ -452,6 +452,12 @@ function hwPayload(cs: GenerationSettings, content: any[], outFmt: string | unde
   };
   if (cs.return_last_frame) parameters.return_last_frame = true;
   if (outFmt) parameters.output_format = outFmt;
+  // 4K(happywan-prime 만, 26.12.18~ 문서 12/17): mp4 만 — 보내기 앞에서 맞췄지만 몸통이 문서를 어기지 않게 여기서 한 번 더(서버도 본다).
+  // HDR 은 4K 에서 고른 때만 싣는다 — SDR 은 API 기본이라 칸을 안 실어 4K SDR 요청도 문서 예시와 같은 모양이다.
+  if (parameters.resolution === '4K') {
+    parameters.output_format = 'mp4';
+    if (modelHdrAt(cs.model, cs.resolution) && cs.dynamic_range === 'hdr') parameters.dynamic_range = 'hdr';
+  }
   return {
     model: cs.model,
     input: { prompt: text, ...(media.length ? { media } : {}) },
@@ -745,6 +751,11 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       else if (no4k) warn(`${MODELS.find(m => m.id === currentSettings.model)?.name || '이 모델'} 에는 4K 가 없어 ${clamped}로 전송합니다.`);
     }
   }
+  // HappyWan Prime 4K(26.12.18~) — 4K 는 mp4 만(formats4k) · HDR 은 4K 에서만(modelHdrAt). 해상도를 정한 뒤에 맞춘다 — 카드 기록(usedSettings ·
+  // 형식 태그 · 재사용)이 실제로 나간 것과 같게. 다른 모델은 resolveOutputFormat 이 예전 값을 그대로 돌려주고 dynamic_range 는 원래 없다.
+  if (currentSettings.output_format) currentSettings.output_format = resolveOutputFormat(currentSettings.model, currentSettings.output_format, currentSettings.resolution);
+  if (!modelHdrAt(currentSettings.model, currentSettings.resolution)) delete currentSettings.dynamic_range;
+  else currentSettings.dynamic_range = currentSettings.dynamic_range === 'hdr' ? 'hdr' : 'sdr';
   // 첫 · 끝 프레임은 늘 첫 프레임 항목을 먼저 보낸다(26.11.24~). BytePlus 는 역할(first_frame · last_frame)이 붙어 있어도 '앞에 온 사진' 으로
   // 영상을 시작했다 — 11/24 실측: [끝 프레임 B, 첫 프레임 A] 로 보내자 영상이 B 로 시작해 A 로 끝났다. 패널은 늘 Start → End 로 보여 주지만
   // (SettingsPanel FRAME_RANK) 스토어 순서는 넣은 순서라, 첫 프레임 칸을 지웠다 다시 넣으면 [끝, 첫] 이 되어 거꾸로 나갔다.
@@ -942,7 +953,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     content.push(...elementContent); // element-library mentions as extra reference images
     // HappyWan 은 아래 BytePlus 모양 대신 hwPayload(같은 content · 같은 설정에서 만든다)를 보낸다. content 는 그대로 둔다 — 카드의 에셋 수 ·
     // R2 붙잡기가 같은 목록을 읽는다.
-    const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format);
+    const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format, currentSettings.resolution);
     // Atlas 길(26.12.9~): 같은 content · 같은 설정에서 Atlas 모양으로(src/lib/atlas.ts — 원본 스키마 시험 tests/harness/atlas). 원천 길이 보냈을
     // omni_reference_task_type 도 같은 함수(refTaskTypeFor)로 구해 넘긴다. 못 보내는 조합이면(앞의 검사가 못 거른 것 — 예: HappyWan 편집 영상 여러 개)
     // 요청을 띄우지 않고, 이미 붙은 카드를 그 이유로 닫는다(나가지 않았으니 과금 없음). 작성 칸 잠금은 아래 finally 가 푼다.

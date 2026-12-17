@@ -3907,16 +3907,20 @@ async function startServer() {
       if (raw === 'FAILED' || raw === 'CANCELED') out.charged = 'none';
       if (raw === 'CANCELED') out.canceled = 'task';
     }
-    if (sr) out.resolution = `${sr}p`;
+    // 4K(26.12.18~ happywan-prime) — usage.SR 은 2160(문서). 카드 · 시트는 앱의 이름 '4k' 로(시댄스 · Kling 4k 와 같게 — '2160p' 로 두면 정산이 따로 안다).
+    // 시트에는 HDR 이면 '4k-hdr' — usage_sec 는 칸이 8개뿐이고 4K HDR 은 값이 달라(출력 초당) 해상도 글자로 가른다(시트는 받은 글자를 소문자로 적기만 한다 · v79).
+    const hdr = String(u.dynamic_range || '').toLowerCase() === 'hdr';
+    const resName = sr >= 2160 ? '4k' : sr ? `${sr}p` : '';
+    if (resName) out.resolution = resName;
     if (end) out.updated_at = Math.floor(end / 1000);
     if (submit) out.created_at = Math.floor(submit / 1000);
     out.usage = { duration: Number(u.duration) || 0, input_video_duration: Number(u.input_video_duration) || 0,
-      output_video_duration: Number(u.output_video_duration) || 0, fps: Number(u.fps) || 0, SR: sr, ratio: String(u.ratio || '') };
+      output_video_duration: Number(u.output_video_duration) || 0, fps: Number(u.fps) || 0, SR: sr, ratio: String(u.ratio || ''), ...(u.dynamic_range ? { dynamic_range: String(u.dynamic_range).toLowerCase() } : {}) };
     // 성공인데 사용량(나온 영상 초)이 아직 없으면 hw 를 싣지 않는다 — 0초 줄이 시트에 영구히 남지 않게. 다음 조회(서버 확인)가 다시 본다
     // (handleTaskStatus 는 성공을 '끝' 으로 표시하지 않아 보고할 때까지 묻는다). 시댄스가 total_tokens 없으면 미루는 것과 같다.
     const outSec = Number(u.output_video_duration ?? u.duration) || 0;
     if (status === 'succeeded' && outSec > 0) {
-      out.hw = { model, resolution: sr ? `${sr}p` : '', ratio: String(u.ratio || ''),
+      out.hw = { model, resolution: resName === '4k' && hdr ? '4k-hdr' : resName, ratio: String(u.ratio || ''),
         inSec: Number(u.input_video_duration) || 0, outSec, endAt: end } as HwUsage;
     }
     return out;
@@ -3965,6 +3969,11 @@ async function startServer() {
     if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
     // 워터마크는 늘 끔(API 기본값도 끔이지만 확실히). 나머지는 화면이 만든 그대로(검사는 화면 · 아래 알리바바가 한다).
     const send = { model, input: body.input || {}, parameters: { ...(body.parameters || {}), watermark: false } };
+    // 4K(happywan-prime 만, 26.12.18~ 문서 12/17): 4K 는 mp4 만(mov 아직 안 됨) · dynamic_range 'hdr' 은 4K 에서만. 화면이 맞춰 보내지만 길에서 한 번 더 —
+    // 오래된 화면 · 다른 길이 어겨도 알리바바가 받는 모양으로. 4K 가 아니면 dynamic_range 칸을 떼어 예전 요청과 바이트 그대로.
+    { const p: any = send.parameters; const is4k = String(p.resolution || '').toUpperCase() === '4K';
+      if (is4k) p.output_format = 'mp4';
+      if (!is4k || String(p.dynamic_range || '').toLowerCase() !== 'hdr') delete p.dynamic_range; else p.dynamic_range = 'hdr'; }
     try {
       const create = () => fetchUnlessSent(() => fetch(`${hwBase()}/api/v1/services/aigc/video-generation/video-synthesis`, {
         method: 'POST',
@@ -3998,7 +4007,7 @@ async function startServer() {
       taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: true, provider: 'happywan', model });
       taskProjectAt.set(taskId, Date.now());
       saveTaskProjects();
-      console.log(`[HappyWan] 만듦 ${taskId} (${model} · ${String(send.parameters?.resolution || '')} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
+      console.log(`[HappyWan] 만듦 ${taskId} (${model} · ${String(send.parameters?.resolution || '')}${(send.parameters as any)?.dynamic_range === 'hdr' ? ' HDR' : ''} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
       res.json({ id: taskId, status: 'queued', provider: 'happywan', request_id: j?.request_id });
     } catch (error: any) {
       console.error('[HappyWan] 만들기 오류:', error?.message || error);

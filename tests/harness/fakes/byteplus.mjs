@@ -36,7 +36,12 @@ function hwInvalid(p) {
   if (task === 'extend' && types.some((t) => t !== 'reference_video')) return 'extend: media.type must be reference_video';
   if ((task === 'edit' || task === 'extend') && par.ratio !== 'adaptive') return `${task}: ratio must be adaptive`;
   if (task === 'edit' && par.duration !== -1) return 'edit: duration must be -1';
-  if (par.resolution !== undefined && !['480P', '720P', '1080P'].includes(par.resolution)) return 'resolution';
+  if (par.resolution !== undefined && !['480P', '720P', '1080P', '4K'].includes(par.resolution)) return 'resolution';
+  // 4K(문서 12/17): happywan-prime 만 · mp4 만(mov 아직 안 됨) · dynamic_range 는 sdr/hdr, hdr 은 4K 에서만
+  if (par.resolution === '4K' && p.model !== 'happywan-prime') return '4K is supported only by happywan-prime';
+  if (par.resolution === '4K' && par.output_format !== undefined && par.output_format !== 'mp4') return 'When resolution is set to 4K, output_format must be set to mp4';
+  if (par.dynamic_range !== undefined && !['sdr', 'hdr'].includes(par.dynamic_range)) return 'dynamic_range';
+  if (par.dynamic_range === 'hdr' && par.resolution !== '4K') return 'You can select hdr only when resolution is set to 4K';
   if (par.ratio !== undefined && !['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(par.ratio)) return 'ratio';
   if (par.duration !== undefined && par.duration !== -1 && !(Number.isInteger(par.duration) && par.duration >= 2 && par.duration <= 45)) return 'duration';
   if (par.output_format !== undefined && !['mp4', 'mov'].includes(par.output_format)) return 'output_format';
@@ -283,7 +288,7 @@ const server = http.createServer(async (req, res) => {
         out.video_url = `http://127.0.0.1:${FAKE_PORT}/v/${tm[1]}.mp4?Expires=1&Signature=x`;
         const inSec = ((t.p.input && t.p.input.media) || []).some((m) => m.type === 'reference_video') ? 3 : 0;
         const outSec = par.duration > 0 ? par.duration : 5;
-        usage = { duration: inSec + outSec, input_video_duration: inSec, output_video_duration: outSec, SR: { '480P': 480, '720P': 720, '1080P': 1080 }[par.resolution] || 1080, ratio: par.ratio || 'adaptive', fps: 24, video_count: 1 };
+        usage = { duration: inSec + outSec, input_video_duration: inSec, output_video_duration: outSec, SR: { '480P': 480, '720P': 720, '1080P': 1080, '4K': 2160 }[par.resolution] || 1080, dynamic_range: par.resolution === '4K' ? (par.dynamic_range || 'sdr') : 'sdr', ratio: par.ratio || 'adaptive', fps: 24, video_count: 1 };
       }
       if (st === 'FAILED') { out.code = 'DataInspectionFailed'; out.message = 'Output data may contain inappropriate content.'; }
       return send(res, 200, { request_id: 'fake', output: out, ...(usage ? { usage } : {}) });
