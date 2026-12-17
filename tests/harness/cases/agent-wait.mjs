@@ -58,8 +58,9 @@ for (let i = 0; i < 160; i++) { s2 = await job(j2.id); const m = s2.messages?.[0
 ok('2 실사 얼굴: 기다리는 동안 waiting "certifying" → 같은 카드가 task(에셋)', seen2.has('certifying') && !!s2.messages?.[0]?.taskId && !s2.messages[0].waiting, { seen: [...seen2], job: s2 });
 
 // ── 3. 인증이 안 되는 칸(원본 없이 주소만 — 커넥터는 경로만 넘기므로 화면에서 만든다) — 실패 이유가 error 에
+//    (프로젝트 기본은 text_to_video — 사진을 넣으면 보낼 때 refFit 이 막는다(12/18~), 그래서 레퍼런스 모드로)
 await set({ faceKeys: ['noorigin'] });
-await S(`const R = await import('/src/lib/send-request.ts'); const pr = S.getState().projects.find((x) => x.id === '${pid}'); await R.sendRequest({ projectId: '${pid}', promptHtml: 'AW3 움직인다', settings: pr.settings, assets: [{ id: 'u3', type: 'image_url', url: 'https://example.com/noorigin.png', role: 'reference_image', file_name: 'noorigin.png' }] }, { warn: () => {} }); return 1;`);
+await S(`const R = await import('/src/lib/send-request.ts'); const pr = S.getState().projects.find((x) => x.id === '${pid}'); await R.sendRequest({ projectId: '${pid}', promptHtml: 'AW3 움직인다', settings: { ...pr.settings, mode: 'multimodal_reference' }, assets: [{ id: 'u3', type: 'image_url', url: 'https://example.com/noorigin.png', role: 'reference_image', file_name: 'noorigin.png' }] }, { warn: () => {} }); return 1;`);
 let l3 = null; for (let i = 0; i < 40; i++) { l3 = (await cmd('cards.list', { projectId: pid, limit: 1 }))?.result?.cards?.[0]; if (l3?.status === 'failed') break; await sleep(500); }
 ok('3 cards.list: 실패 + "[자동 인증 못 함] 이유" · waiting 없음', l3?.status === 'failed' && /\[자동 인증 못 함\]/.test(l3.error) && !l3.waiting, l3);
 await set({ faceKeys: [] });
