@@ -31,7 +31,8 @@ import {
   backfillPosters,
   posterDir, localPosterPath, savePosterLocal,
   putPoster, presignPoster, hasPoster,
-  presignPreview, previewState,
+  presignPreview, previewState, previewUsable, localPreviewPath,
+  archiveState, gaveUpSource, requeueGaveUp,
   lastNcpError, resetNcpBackoff,
   initC2paIndex, taskIdForC2pa,
   setSourceRefresher,
@@ -505,9 +506,14 @@ function signedTrackerUrl(base: string): string {
 //   디스크에 남긴다 — 시트 보고가 늦어져도(GAS 가 아직 안 나감 · 연결 끊김) 알리바바에 다시 묻지 않고 이 값으로 보낸다.
 // provider: 'minimax'(26.12.12~)도 같은 모양 — hw 에 MiniMax 사용량(나온 초 · 해상도 · 넣은 사진 수 images)을 남겨 같은 시트 탭(usage_sec)으로 보낸다.
 // provider: 'kling'(26.12.15~)도 같은 모양 — hw 에 소리(sound)를 더 남겨 시트 탭 usage_kl 로 보낸다. kl = 보낼 때 고른 값(길이 · 소리 — 조회 답에 없다).
-type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number; sound?: string };
-type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax' | 'kling'; model?: string; hw?: HwUsage; kl?: KlReq };
+// dr(26.12.18~): HappyWan 의 dynamic_range('sdr' · 'hdr') — 시트 usage_sec 에 싣는다. 조회 답에 없으면 보낼 때 고른 값(hdr)으로.
+type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number; sound?: string; dr?: string };
+// pair(26.12.18~): 같은 요청을 두 모델로 나란히 보낸 짝 표시(x-seedance-pair) — 시트 보고에 pair_id 로 싣는다. hdr: HappyWan 을 dynamic_range 'hdr' 로 보냄.
+type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax' | 'kling'; model?: string; hw?: HwUsage; kl?: KlReq; pair?: string; hdr?: boolean };
 const taskToProject = new Map<string, TaskProject>();
+// 짝 표시(x-seedance-pair) — 화면이 만든 값이라 모양만 믿는다. 맞지 않으면 없는 것으로(보내기는 막지 않는다).
+const PAIR_RE = /^pair-[a-z0-9-]{4,40}$/;
+const pairOf = (req: express.Request): string | undefined => { const v = req.headers['x-seedance-pair']; return typeof v === 'string' && PAIR_RE.test(v) ? v : undefined; };
 // Same directory CACHE_DIR resolves to further down (userData/media-cache in the packaged
 // app), resolved independently because that constant is declared inside startServer().
 const TASK_PROJECT_DIR = process.env.MEDIA_CACHE_DIR || path.join(process.cwd(), 'media-cache');
@@ -521,23 +527,25 @@ function loadTaskProjects() {
   try {
     // 옛 모양({ project, at })도 읽는다 — 업데이트 순간 진행 중이던 작업의 보고가 프로젝트를
     // 잃지 않게. 그때는 projectId 가 '' 이고, 트래커는 이름으로 찾는다.
-    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq }>;
+    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; pair?: string; hdr?: boolean }>;
     const now = Date.now();
     let kept = 0;
     for (const [id, v] of Object.entries(raw || {})) {
       // 보고한 표시는 프로젝트가 비어 있어도 남긴다 — 다시 보고하지 않는 것이 그 줄의 일이다.
-      if ((!v?.project && !v?.projectId && !v?.reported && v?.provider !== 'atlas' && v?.provider !== 'minimax' && v?.provider !== 'kling') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
+      if ((!v?.project && !v?.projectId && !v?.reported && !v?.pair && v?.provider !== 'atlas' && v?.provider !== 'minimax' && v?.provider !== 'kling') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
       const hw = v.hw && typeof v.hw === 'object' && Number.isFinite(Number(v.hw.outSec)) ? {
         model: String(v.hw.model || ''), resolution: String(v.hw.resolution || ''), ratio: String(v.hw.ratio || ''),
         inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0,
         ...(Number.isFinite(Number(v.hw.images)) && v.hw.images !== undefined ? { images: Number(v.hw.images) } : {}),
-        ...(typeof v.hw.sound === 'string' && v.hw.sound ? { sound: v.hw.sound } : {}) } : undefined;
+        ...(typeof v.hw.sound === 'string' && v.hw.sound ? { sound: v.hw.sound } : {}),
+        ...(typeof v.hw.dr === 'string' && v.hw.dr ? { dr: v.hw.dr } : {}) } : undefined;
       const kl = v.kl && typeof v.kl === 'object' ? { res: String(v.kl.res || ''), dur: Number(v.kl.dur) || 0, audio: String(v.kl.audio || ''),
         inSec: Number(v.kl.inSec) || 0, ...(typeof v.kl.ratio === 'string' && v.kl.ratio ? { ratio: v.kl.ratio } : {}) } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
         ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}),
-        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : v.provider === 'kling' ? { provider: 'kling' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}), ...(kl ? { kl } : {}) });
+        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : v.provider === 'kling' ? { provider: 'kling' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}), ...(kl ? { kl } : {}),
+        ...(typeof v.pair === 'string' && PAIR_RE.test(v.pair) ? { pair: v.pair } : {}), ...(v.hdr === true ? { hdr: true } : {}) });
       taskProjectAt.set(id, v.at);
       if (v.reported) reportedTasks.add(id);
       kept++;
@@ -551,10 +559,11 @@ function loadTaskProjects() {
 // a task created seconds before the app quits is precisely the one that needs the write.
 function saveTaskProjects() {
   try {
-    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq }> = {};
+    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; pair?: string; hdr?: boolean }> = {};
     for (const [id, t] of taskToProject) out[id] = { project: t.project, projectId: t.projectId, at: taskProjectAt.get(id) || Date.now(),
       ...(t.reported ? { reported: true } : {}), ...(t.done ? { done: true } : {}), ...(t.sweep ? { sweep: true } : {}),
-      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}), ...(t.kl ? { kl: t.kl } : {}) };
+      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}), ...(t.kl ? { kl: t.kl } : {}),
+      ...(t.pair ? { pair: t.pair } : {}), ...(t.hdr ? { hdr: true } : {}) };
     if (!fs.existsSync(TASK_PROJECT_DIR)) fs.mkdirSync(TASK_PROJECT_DIR, { recursive: true });
     fs.writeFileSync(TASK_PROJECT_FILE, JSON.stringify(out));
   } catch (e: any) {
@@ -895,6 +904,53 @@ async function startServer() {
     || klResultHostOk(h) || (!!klTestHost() && h === klTestHost())
     || (PERSONAL && (h === ATLAS_RESULT_DOMAIN || h.endsWith('.' + ATLAS_RESULT_DOMAIN) || atlasResultHosts.has(h)));
 
+  // ── 원격 응답을 손님에게 흘려 주기(26.12.18~ /api/download · /api/media · /preview 가 같이 쓴다) ──
+  // Readable.fromWeb(body).pipe(res) 는 ~70KB/s 로 막힌다(아래 /api/download 주석) — 1GB mov · 4K 를 그 길로 흘리던 /api/media 가
+  // 카드에서 '못 불러옴' 으로 끝나던 까닭 중 하나였다. 손으로 퍼 나르고, 그 밖에 —
+  //   · 손님이 끊으면(카드를 넘김 · <video> 가 다른 Range 로 옮김) 원격도 끊는다. 예전엔 원격이 끝까지 흘렀다.
+  //   · 원격이 도중에 끊기면 응답을 부순다 — 끝난 척 end() 하면 <video> · 받기가 잘린 파일을 다 받은 줄 안다. 예전 pipe 는 그 오류를
+  //     아무도 받지 않았다(응답은 영영 안 끝나고, 처리 안 된 오류).
+  //   · idleMs 동안 한 바이트도 안 오면(헤더를 기다리는 동안 포함) 멈춘 것으로 보고 같이 끊는다 — 화면이 다음 단으로 갈 수 있게.
+  type Upstream = { signal: AbortSignal; kick: () => void; stop: () => void };
+  function upstreamFor(res: express.Response, idleMs: number): Upstream {
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => clearTimeout(timer);
+    const kick = () => { stop(); timer = setTimeout(() => ac.abort(new Error(`원격이 ${idleMs / 1000}초 동안 멈춤`)), idleMs); };
+    res.on('close', () => { stop(); if (!res.writableEnded) ac.abort(new Error('손님이 끊음')); });
+    kick();
+    return { signal: ac.signal, kick, stop };
+  }
+  async function pumpBody(res: express.Response, body: ReadableStream<Uint8Array>, up: Upstream, label: string) {
+    const reader = body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        up.kick();
+        if (res.destroyed) { try { await reader.cancel(); } catch { /* 버림 */ } return; }
+        if (!res.write(Buffer.from(value))) {
+          // 손님이 끊긴 채 drain 을 기다리면 영영 안 온다 — close 도 같이 본다.
+          // 손님이 안 읽는 동안(멈춰 둔 <video> 는 버퍼가 차면 읽기를 쉰다)은 원격 멈춤이 아니다 — 시계를 세운다.
+          up.stop();
+          await new Promise<void>(resolve => {
+            const go = () => { res.off('drain', go); res.off('close', go); resolve(); };
+            res.on('drain', go); res.on('close', go);
+          });
+          up.kick();
+        }
+      }
+      up.stop();
+      if (!res.destroyed) res.end();
+    } catch (e: any) {
+      up.stop();
+      try { await reader.cancel(); } catch { /* 이미 끊김 */ }
+      if (!res.destroyed && !/손님이 끊음/.test(String(e?.message || e?.cause?.message || ''))) console.warn(`[${label}] 원격 끊김: ${e?.message || e}`);
+      if (!res.headersSent) { try { res.status(502).json({ error: `${label}: 원격이 끊겼어요` }); } catch { /* 닫힘 */ } }
+      else res.destroy();
+    }
+  }
+
   app.get('/api/download', async (req, res) => {
     const { url, filename, check } = req.query;
     if (!url || typeof url !== 'string') return res.status(400).json({ error: 'Missing url' });
@@ -914,28 +970,28 @@ async function startServer() {
       } catch { return res.status(502).end(); }
     }
 
-    const upstreamController = new AbortController();
+    // 받기는 느린 CDN 도 끝까지 기다린다 — 멈춤 판정은 보관 다운로드와 같은 60초.
+    const up = upstreamFor(res, 60_000);
     try {
-      let response = await fetch(url, { signal: upstreamController.signal });
+      let response = await fetch(url, { signal: up.signal });
       // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 그 작업을 다시 물어 새 주소로 한 번 더(26.12.12~). 이 실행에서 조회로 본 주소만(mmUrlTask).
       if (response.status === 403 || response.status === 410) {
         const tid = mmUrlTask.get(urlKeyOf(url)), ktid = tid ? '' : klUrlTask.get(urlKeyOf(url));
         const fresh = tid ? await mmFreshUrl(tid, true) : ktid ? await klFreshUrl(ktid, true) : '';
         if (fresh && fresh !== url) {
-          try { if (downloadHostOk(new URL(fresh).hostname)) { try { await response.body?.cancel(); } catch { /* 버림 */ } response = await fetch(fresh, { signal: upstreamController.signal }); } } catch { /* 주소가 아니면 처음 답 그대로 */ }
+          try { if (downloadHostOk(new URL(fresh).hostname)) { try { await response.body?.cancel(); } catch { /* 버림 */ } response = await fetch(fresh, { signal: up.signal }); } } catch { /* 주소가 아니면 처음 답 그대로 */ }
         }
       }
-      if (!response.ok) return res.status(response.status).json({ error: response.statusText });
+      if (!response.ok) { up.stop(); try { await response.body?.cancel(); } catch { /* 버림 */ } return res.status(response.status).json({ error: response.statusText }); }
 
       res.setHeader('Content-Type', response.headers.get('content-type') || 'application/octet-stream');
       res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent((filename as string) || 'download.mp4')}`);
       const cl = response.headers.get('content-length');
       if (cl) res.setHeader('Content-Length', cl);
 
-      if (!response.body) return res.status(500).end();
-      res.on('close', () => { if (!res.writableEnded) { try { upstreamController.abort(); } catch {} } });
+      if (!response.body) { up.stop(); return res.status(500).end(); }
 
-      // Pump the web-stream reader MANUALLY to the client. Two constraints must both hold:
+      // Pump the web-stream reader MANUALLY to the client (pumpBody). Two constraints must both hold:
       //  1) FULL SPEED — `Readable.fromWeb(response.body).pipe(res)` throttles to ~70KB/s (a
       //     pathology in the web-stream → http.ServerResponse backpressure adapter). Manual
       //     `reader.read()` + `res.write()` avoids that adapter entirely → ~4MB/s.
@@ -945,19 +1001,13 @@ async function startServer() {
       //     then arrived only at the very end, so `will-download` never fired early → no progress
       //     gauge, and large/slow videos timed out mid-wait → download silently failed.
       // Manual streaming satisfies both: full speed AND first byte out immediately.
-      const reader = response.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!res.write(Buffer.from(value))) {
-          await new Promise<void>(resolve => res.once('drain', () => resolve()));
-        }
-      }
-      res.end();
+      // 26.12.18~ 도중에 끊기면 end() 가 아니라 부순다(pumpBody) — 예전엔 잘린 파일이 '받기 완료' 로 남았다.
+      await pumpBody(res, response.body as any, up, 'Download');
     } catch (error: any) {
+      up.stop();
       console.error('[Download] fetch error:', error.message);
       if (!res.headersSent) res.status(500).json({ error: error.message });
-      else { try { res.end(); } catch {} }
+      else res.destroy();
     }
   });
 
@@ -1067,7 +1117,8 @@ async function startServer() {
       //      있을 수 있었다.
       if (st.isDirectory()) continue;
       const age = now - st.mtimeMs;
-      if (age > CACHE_MAX_AGE_MS) { fs.unlinkSync(fp); console.log(`[Cache] Deleted old file: ${f}`); }
+      // 하나를 못 지워도(재생 중인 사본 — 윈도우 EBUSY) 나머지는 계속 지운다.
+      if (age > CACHE_MAX_AGE_MS) { try { fs.unlinkSync(fp); console.log(`[Cache] Deleted old file: ${f}`); } catch { /* 다음 실행에 */ } }
     }
   } catch {};
 
@@ -1914,7 +1965,8 @@ async function startServer() {
         if (CONTROL_FILES.has(f)) continue; // 원장은 캐시가 아니다 — CONTROL_FILES 주석 참고
         const fp = path.join(CACHE_DIR, f);
         const st = fs.statSync(fp);
-        if (st.isFile()) { bytes += st.size; fs.unlinkSync(fp); deleted++; }
+        // 재생 중인 파일(윈도우 EBUSY) 하나 때문에 비우기가 통째로 500 이 되지 않게 — 하나씩 시도한다.
+        if (st.isFile()) { try { fs.unlinkSync(fp); bytes += st.size; deleted++; } catch { /* 쓰는 중 */ } }
       }
       // 썸네일 폴더는 30일 프루너가 안 건드린다. 사용자가 비우겠다고 할 때만 비운다.
       try {
@@ -2573,24 +2625,42 @@ async function startServer() {
   // 재생용 H.264 프록시. 생성 결과물이 전부 HEVC 라, 코덱 없는 PC 에서는 4K 는 물론
   // 1080p 도 재생되지 않는다 — 프록시가 있으면 코덱과 무관하게 어디서나 나온다.
   // 없으면 404 를 주고 클라이언트가 마스터로 넘어간다(원본이 이미 H.264 인 경우 포함).
+  // 사본은 한 번 생기면 바뀌지 않는다(같은 영상 · 같은 조리법 — 옛 조리법 사본은 previewUsable 이 내기 전에 걸러 다시 만든다).
+  // 오래 캐시해도 되고, 그래야 다시 볼 때 NCP 를 또 치지 않는다. 404(아직 없음)는 캐시하지 않는다 — 곧 생긴다.
+  const PREVIEW_CACHE = 'private, max-age=604800, immutable';
   app.get('/api/media/:taskId/preview', async (req, res) => {
     const taskId = String(req.params.taskId).replace(/[^A-Za-z0-9._-]/g, '');
     if (!taskId) return res.status(400).end();
     // 개인판(26.10.2006~)은 재생용 사본을 만들지 않는다(영상을 PC 에 받지 않으니) — 화면은 24시간 링크로 넘어간다.
     if (PERSONAL) return res.status(404).json({ error: 'no preview', state: null });
-    const url = await presignPreview(taskId);
-    if (!url) return res.status(404).json({ error: 'no preview', state: previewState(taskId) ?? null });
+    // 404 에는 까닭을 싣는다(26.12.18~) — 카드가 '사본 만드는 중' 으로 기다릴지(state 없음 · archive running/queued), 그만둘지
+    // (skipped = 원본이 그대로 재생됨 · false = 만들다 실패 · archive gave_up/dead/none) 가른다.
+    const none = () => res.status(404).setHeader('Cache-Control', 'no-store').json({ error: 'no preview', state: previewState(taskId) ?? null, archive: archiveState(taskId) });
     try {
-      const range = req.headers.range;
-      const up = await fetch(url, { headers: range ? { Range: range } : {} });
-      if (!up.ok && up.status !== 206) return res.status(502).end();
-      res.status(up.status);
-      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
-        const v = up.headers.get(h); if (v) res.setHeader(h, v);
+      // 1. 이 PC 에 남긴 사본(26.12.18~) — 디스크에서 바로(Range 는 express 가). 30일 정리 시계를 되돌린다.
+      const lp = localPreviewPath(taskId);
+      if (fs.existsSync(lp)) {
+        touchCache(lp);
+        return res.sendFile(lp, { headers: { 'Cache-Control': PREVIEW_CACHE } });
       }
-      if (!up.body) return res.end();
-      Readable.fromWeb(up.body as any).pipe(res);
-    } catch { res.status(502).end(); }
+      // 2. NCP 의 사본. 옛 조리법(26.12.18 전) 사본이면 처음 한 번 보고, 못 푸는 모양이면 다시 만들게 하고 404(기다림).
+      if (!(await previewUsable(taskId))) return none();
+      const url = await presignPreview(taskId);
+      if (!url) return none();
+      const range = req.headers.range;
+      const up = upstreamFor(res, 30_000);
+      const r = await fetch(url, { headers: range ? { Range: range } : {}, signal: up.signal });
+      if (!r.ok && r.status !== 206) { up.stop(); try { await r.body?.cancel(); } catch { /* 버림 */ } return res.status(502).end(); }
+      res.status(r.status);
+      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+        const v = r.headers.get(h); if (v) res.setHeader(h, v);
+      }
+      res.setHeader('Cache-Control', PREVIEW_CACHE);
+      if (!r.body) { up.stop(); return res.end(); }
+      await pumpBody(res, r.body as any, up, 'Preview');
+    } catch (e: any) {
+      if (!res.headersSent) res.status(502).end(); else res.destroy();
+    }
   });
 
   // 장면 캡처(26.10.2902~) — 영상 카드의 캡처 버튼. 화면에 도는 건 재생용 사본(H.264 · 4K 는 1080p)이라 그 장면을
@@ -2621,6 +2691,14 @@ async function startServer() {
     if (hasPoster(taskId)) return res.json({ ok: true, already: true, local: true });
     const ok = await putPoster(taskId, prov, proj, buf, projId);
     res.json({ ok });
+  });
+
+  // 카드의 '아직 보관하지 못했어요 — 다시 시도'(26.12.18~). 이번 실행에서 포기한 보관을 다시 줄 세운다(원본 주소가 아직 살아 있으면 된다).
+  app.post('/api/media/:taskId/rearchive', (req, res) => {
+    const raw = String(req.params.taskId), taskId = raw.replace(/[^A-Za-z0-9._-]/g, '');
+    if (!taskId) return res.status(400).json({ ok: false });
+    const queued = requeueGaveUp(raw) || (raw !== taskId && requeueGaveUp(taskId));
+    res.json({ ok: true, queued, archive: archiveState(raw) });
   });
 
   // 생성 결과물 재생. 클라이언트는 이 경로 하나만 보고, 서명 URL 은 절대 넘기지 않는다.
@@ -2658,9 +2736,20 @@ async function startServer() {
       return res.sendFile(local); // Range 는 express 가 처리한다
     }
 
-    // 2. 로컬에 없으면 NCP 에서. 색인이 없으면(재설치 등) 클라이언트가 들고 있던
-    //    project/ext 로 되찾아본다.
-    let url = await presignArchived(indexId);
+    // 2. 로컬에 없으면 NCP 에서. 썸네일 자리 줄(putPoster)은 보관본이 아니다 — 받거나 올리는 중이면 presignArchived 가 null 을 주고
+    //    아래 3(큐의 원본)으로 간다(26.12.18~ 예전엔 아직 없는 NCP 객체를 서명해 404 → '보관 기간이 지나').
+    let url = await presignArchived(indexId) || (rawId !== indexId ? await presignArchived(rawId) : null);
+    // 3. 아직 보관 중이라면(큐에 남아 있다면) 그동안은 원본에서 내보낸다. 생성 직후
+    //    다운로드를 누르면 보관 전이라 404 였고, 다운로드는 조용히 실패했다.
+    //    ★ 프록시로 내려가지 않는다 — 여기서도 받는 건 원본이다.
+    //    26.12.18~ 힌트로 NCP 를 찾아보기(4) 전에 본다 — 받는 중인 영상은 아직 NCP 에 없어 HEAD 만 헛돈다(<video> 는 Range 마다 온다).
+    let pendingExt = '';
+    if (!url) {
+      const p = pendingSource(indexId) || pendingSource(taskId);
+      if (p?.localPath && fs.existsSync(p.localPath)) { touchCache(p.localPath); return res.sendFile(p.localPath); }
+      if (p?.sourceUrl) { url = p.sourceUrl; pendingExt = p.ext || ''; }
+    }
+    // 4. 색인이 없으면(재설치 등) 클라이언트가 들고 있던 project/ext 로 되찾아본다.
     //    id 힌트가 있으면(26.9.2306~ 메시지) id 폴더를 먼저, 그다음 만들 때 이름 폴더를 본다.
     const hintProject = typeof req.query.project === 'string' ? req.query.project : '';
     const hintProjectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
@@ -2668,16 +2757,13 @@ async function startServer() {
       const prov = typeof req.query.provider === 'string' && req.query.provider ? req.query.provider : 'seedance';
       url = await recoverFromHints(taskId, prov, hintProject, ext, hintProjectId);
     }
-    // 3. 아직 보관 중이라면(큐에 남아 있다면) 그동안은 원본에서 내보낸다. 생성 직후
-    //    다운로드를 누르면 보관 전이라 404 였고, 다운로드는 조용히 실패했다.
-    //    ★ 프록시로 내려가지 않는다 — 여기서도 받는 건 원본이다.
-    let pendingExt = '';
+    // 5. 이번 실행에서 보관을 포기한 영상(26.12.18~) — 원본 주소가 아직 살아 있으면 거기서 낸다(재생 · 받기). 죽었으면 아래에서 409.
+    let gaveUpSrc = false;
     if (!url) {
-      const p = pendingSource(indexId) || pendingSource(taskId);
-      if (p?.localPath && fs.existsSync(p.localPath)) { touchCache(p.localPath); return res.sendFile(p.localPath); }
-      if (p?.sourceUrl) { url = p.sourceUrl; pendingExt = p.ext || ''; }
+      const g = gaveUpSource(indexId) || gaveUpSource(taskId);
+      if (g?.sourceUrl) { url = g.sourceUrl; pendingExt = g.ext || ''; gaveUpSrc = true; }
     }
-    // 4. MiniMax(26.12.12~) — 보관본 · 보관 전 원본이 없으면 MiniMax 에 다시 물어 새 결과 주소로(작업 기록 7일 안). 개인판은 보관하지 않으므로 늘 이 길이다.
+    // 6. MiniMax(26.12.12~) — 보관본 · 보관 전 원본이 없으면 MiniMax 에 다시 물어 새 결과 주소로(작업 기록 7일 안). 개인판은 보관하지 않으므로 늘 이 길이다.
     const mm = isMmTask(rawId, req.query.provider);
     // Kling(26.12.15~)도 같은 길 — 결과 보관 30일 안이면 다시 물어 새 주소로.
     const kl = !mm && isKlTask(rawId, req.query.provider);
@@ -2685,23 +2771,39 @@ async function startServer() {
     // MiniMax 주소가 죽었고 새 주소도 못 받음 — 404(화면은 404 를 '남아 있지 않음' 으로 읽는다)에 이유 글을 싣는다(받기 버튼이 토스트로 보인다).
     const mmGone = { error: 'MiniMax 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 작업 기록(7일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'mm_url_expired' };
     const klGone = { error: 'Kling 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 결과 보관(30일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'kl_url_expired' };
+    // 보관본이 없다. 이번 실행에서 보관을 포기한 것(원본을 끝내 못 받음)은 '보관 기간이 지남'(404)이 아니다 — 409 archive_gave_up 으로
+    // 가른다(26.12.18~). 카드는 '아직 보관하지 못했어요 — 다시 시도' 를 띄우고, 다시 시도는 /rearchive 로 다시 줄 세운다.
+    const notArchived = () => {
+      const st = archiveState(indexId) === 'gave_up' ? 'gave_up' : archiveState(taskId);
+      if (st === 'gave_up') return res.status(409).json({ error: '아직 보관하지 못했어요 — 원본을 끝내 받지 못했습니다. 다시 시도해 주세요.', code: 'archive_gave_up' });
+      return res.status(404).json({ error: 'not archived', code: 'not_archived', archive: st });
+    };
     if (!url && (mm || kl)) url = await freshOf();
-    if (!url) return res.status(404).json(mm ? mmGone : kl ? klGone : { error: 'not archived' });
+    if (!url) return mm ? res.status(404).json(mmGone) : kl ? res.status(404).json(klGone) : notArchived();
 
+    // 원격에서 흘려 준다(pumpBody — 손 펌프 · 손님이 끊으면 원격도 · 원격이 끊기면 응답을 부숨 · 30초 멈춤).
+    const up = upstreamFor(res, 30_000);
     try {
       const range = req.headers.range;
-      let upstream = await fetch(url, { headers: range ? { Range: range } : {} });
+      const get = (u: string) => fetch(u, { headers: range ? { Range: range } : {}, signal: up.signal });
+      let upstream = await get(url);
       // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 다시 물어 새 주소로 한 번 더.
       if ((mm || kl) && (upstream.status === 403 || upstream.status === 410)) {
         const fresh = await freshOf(true);
-        if (fresh && fresh !== url) { try { await upstream.body?.cancel(); } catch { /* 버림 */ } upstream = await fetch(fresh, { headers: range ? { Range: range } : {} }); }
-        if (upstream.status === 403 || upstream.status === 410) return res.status(404).json(mm ? mmGone : klGone);
+        if (fresh && fresh !== url) { try { await upstream.body?.cancel(); } catch { /* 버림 */ } upstream = await get(fresh); }
+        if (upstream.status === 403 || upstream.status === 410) { up.stop(); try { await upstream.body?.cancel(); } catch { /* 버림 */ } return res.status(404).json(mm ? mmGone : klGone); }
       }
       if (!upstream.ok && upstream.status !== 206) {
+        up.stop();
+        try { await upstream.body?.cancel(); } catch { /* 버림 */ }
+        // 포기한 영상의 원본 주소도 이제 죽었다(403 · 404 · 410) — 다시 시도해도 받을 곳이 없다: 만료(404)로. 그 밖(5xx 등)은 409(다시 시도).
+        if (gaveUpSrc) return [403, 404, 410].includes(upstream.status)
+          ? res.status(404).json({ error: '원본 링크가 만료돼 보관하지 못했어요 — 남은 것은 첫 장면 이미지예요.', code: 'archive_expired' })
+          : notArchived();
         // NCP(또는 보관 전 원본 주소)가 '없다'(404) — 30일 수명 규칙이 지운 보관본이다. 화면에도 404 로 넘긴다: 화면(VideoPlayer)은
         // 마스터 404 만 '보관 기간이 지남' 으로 읽고 첫 장면 '이미지 다운로드' 를 보여 준다. 502 로 감싸 넘기면 '지금 못 불러옴 ·
         // 보관본은 남아 있음 · 다시 시도' 로 잘못 나가고 이미지 받기가 안 떴다(26.12.08 사용자 캡처 — 10/7 카드, 색인은 남고 NCP 는 지움).
-        if (upstream.status === 404) return res.status(404).json({ error: 'archive gone (NCP 404 — 보관 기간 지남)' });
+        if (upstream.status === 404) return res.status(404).json({ error: 'archive gone (NCP 404 — 보관 기간 지남)', code: 'archive_expired' });
         return res.status(502).json({ error: `NCP ${upstream.status}` });
       }
       res.status(upstream.status);
@@ -2714,10 +2816,12 @@ async function startServer() {
       const sureExt = (pendingExt || (row || /^\.[A-Za-z0-9]{1,5}$/.test(qExt) ? ext : '')).toLowerCase();
       const sureType = ({ '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.webm': 'video/webm' } as Record<string, string>)[sureExt];
       if (sureType) res.setHeader('content-type', sureType);
-      if (!upstream.body) return res.end();
-      Readable.fromWeb(upstream.body as any).pipe(res);
+      if (!upstream.body) { up.stop(); return res.end(); }
+      await pumpBody(res, upstream.body as any, up, 'Media');
     } catch (e: any) {
-      res.status(502).json({ error: `NCP 재생 실패: ${e?.message || e}` });
+      up.stop();
+      if (!res.headersSent) res.status(502).json({ error: `NCP 재생 실패: ${e?.message || e}` });
+      else res.destroy();
     }
   });
 
@@ -3556,8 +3660,11 @@ async function startServer() {
 
       // Remember which billing project this task belongs to (read at report time).
       const projName = typeof billingProject === 'string' ? billingProject : '';
+      // 짝 표시(x-seedance-pair, 26.12.18~)는 프로젝트가 없어도 남긴다 — 보고(usage_log)에 pair_id 로. 서버 확인(sweep)은 예전처럼 프로젝트가 있을 때만.
+      const pair = pairOf(req);
+      if (!PERSONAL && response.ok && data?.id && !(projName || billingProjectId) && pair) { taskToProject.set(data.id, { project: '', projectId: '', pair }); taskProjectAt.set(data.id, Date.now()); saveTaskProjects(); }
       if (!PERSONAL && response.ok && data?.id && (projName || billingProjectId)) {   // 개인판은 시트에 보고하지 않으니 기록할 것도 없다
-        taskToProject.set(data.id, { project: projName, projectId: billingProjectId, sweep: true });
+        taskToProject.set(data.id, { project: projName, projectId: billingProjectId, sweep: true, ...(pair ? { pair } : {}) });
         taskProjectAt.set(data.id, Date.now());
         saveTaskProjects();   // 재시작을 넘겨야 하므로 만든 즉시 디스크에 남긴다
         console.log(`[Tracker] task ${data.id} → project "${projName}"${billingProjectId ? ` (${billingProjectId})` : ''}`);
@@ -3648,7 +3755,7 @@ async function startServer() {
       project_id: t.projectId || '',
       task_id: taskId,
       // MiniMax(26.12.12~)도 같은 탭 · 같은 칸 — provider 로 가른다. 넣은 사진 수(input_image_count)는 MiniMax 만(5장 넘으면 장당 값이 붙는다).
-      // Kling(26.12.15~)은 시트 탭 usage_kl — 소리(sound) 칸이 더 있다(트래커_보고_규격.md 3-2-1). HDR(dynamic_range)은 4.0 계열만이라 12/16 4.0 을 빼며 안 보낸다.
+      // Kling(26.12.15~)은 시트 탭 usage_kl — 소리(sound) 칸이 더 있다(트래커_보고_규격.md 3-2-1). HDR(dynamic_range)은 26.12.18~ HappyWan Prime 4K 로 다시 보낸다(아래).
       provider: t.provider === 'minimax' ? 'minimax' : t.provider === 'kling' ? 'kling' : 'alibaba',
       model: t.hw.model,
       resolution: t.hw.resolution,
@@ -3657,6 +3764,9 @@ async function startServer() {
       output_video_sec: t.hw.outSec,
       ...(t.provider === 'minimax' && t.hw.images !== undefined ? { input_image_count: t.hw.images } : {}),
       ...(t.provider === 'kling' ? { sound: t.hw.sound || 'off' } : {}),
+      // 26.12.18~ (덧붙임만 — 있던 칸은 그대로) HappyWan 은 dynamic_range(sdr · hdr — 조회 답에 없으면 보낸 값), 짝으로 보낸 것은 pair_id.
+      ...(t.provider === 'happywan' ? { dynamic_range: t.hw.dr || (t.hdr ? 'hdr' : 'sdr') } : {}),
+      ...(t.pair ? { pair_id: t.pair } : {}),
       source: 'app',
       // 끝난 시각으로 적는다(알리바바 end_time) — 늦게 보내도 그날 · 그 주에 들어가게. 모르면 지금.
       timestamp: t.hw.endAt > 0 ? t.hw.endAt : Date.now(),
@@ -3693,6 +3803,7 @@ async function startServer() {
         // both on the succeeded response — verified 2026-07-27.
         resolution: data.resolution || '',
         model: data.model || '',
+        ...(taskToProject.get(taskId)?.pair ? { pair_id: taskToProject.get(taskId)!.pair } : {}),   // 26.12.18~ 짝으로 보낸 것
         source: 'app',
         // 서버 확인(sweep)이 늦게 찾은 작업은 끝난 시각으로 — 지금 시각으로 적으면 다른 날 · 다른 주로 들어간다.
         timestamp: via === 'sweep' && Number(data.updated_at) > 0 ? Number(data.updated_at) * 1000 : Date.now(),
@@ -3888,7 +3999,8 @@ async function startServer() {
     const m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d):(\d\d)(?:\.(\d{1,3}))?$/.exec(String(s || '').trim());
     return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 8, +m[5], +m[6], Number((m[7] || '0').padEnd(3, '0'))) : 0;
   };
-  function hwNormalize(j: any, fallbackModel: string): any {
+  // sentHdr(26.12.18~): 보낼 때 dynamic_range 'hdr' 로 보냈는지(taskToProject.hdr) — 조회 답의 usage 에 dynamic_range 가 없을 때 그것으로.
+  function hwNormalize(j: any, fallbackModel: string, sentHdr = false): any {
     const o = j?.output || {};
     const raw = String(o.task_status || '').toUpperCase();
     // 모르는 상태는 '진행 중' 으로 — 끝난 것으로 잘못 닫으면 과금된 영상을 버린다. 끝나면 다음 조회가 알맞은 상태를 받는다.
@@ -3909,7 +4021,8 @@ async function startServer() {
     }
     // 4K(26.12.18~ happywan-prime) — usage.SR 은 2160(문서). 카드 · 시트는 앱의 이름 '4k' 로(시댄스 · Kling 4k 와 같게 — '2160p' 로 두면 정산이 따로 안다).
     // 시트에는 HDR 이면 '4k-hdr' — usage_sec 는 칸이 8개뿐이고 4K HDR 은 값이 달라(출력 초당) 해상도 글자로 가른다(시트는 받은 글자를 소문자로 적기만 한다 · v79).
-    const hdr = String(u.dynamic_range || '').toLowerCase() === 'hdr';
+    const drRaw = String(u.dynamic_range || '').toLowerCase();
+    const hdr = drRaw ? drRaw === 'hdr' : sentHdr;
     const resName = sr >= 2160 ? '4k' : sr ? `${sr}p` : '';
     if (resName) out.resolution = resName;
     if (end) out.updated_at = Math.floor(end / 1000);
@@ -3921,7 +4034,7 @@ async function startServer() {
     const outSec = Number(u.output_video_duration ?? u.duration) || 0;
     if (status === 'succeeded' && outSec > 0) {
       out.hw = { model, resolution: resName === '4k' && hdr ? '4k-hdr' : resName, ratio: String(u.ratio || ''),
-        inSec: Number(u.input_video_duration) || 0, outSec, endAt: end } as HwUsage;
+        inSec: Number(u.input_video_duration) || 0, outSec, endAt: end, dr: drRaw || (hdr ? 'hdr' : 'sdr') } as HwUsage;
     }
     return out;
   }
@@ -3940,7 +4053,7 @@ async function startServer() {
       if (r.status === 401 && Date.now() - hwRefreshAt > 10 * 60_000) { hwRefreshAt = Date.now(); refreshKeys('HappyWan 401').catch(() => {}); }
       const j: any = await r.json().catch(() => null);
       if (!r.ok || !j?.output) return { ok: false, status: r.status || 502, error: { code: String(j?.code || `http_${r.status}`), message: String(j?.message || '') } };
-      const data = hwNormalize(j, taskToProject.get(taskId)?.model || '');
+      const data = hwNormalize(j, taskToProject.get(taskId)?.model || '', taskToProject.get(taskId)?.hdr === true);
       // UNKNOWN 은 '24시간 지남 · 없는 작업' 인데, 만든 지 23시간이 안 됐으면 다른 까닭(키 · 워크스페이스가 바뀜 등)이다 — 닫으면 과금된 영상 ·
       // 보고를 잃고 R2 를 일찍 지운다. 진행 중으로 두고 계속 묻는다(23시간이 지나면 그때 만료로). 만든 때를 모르면(옛 기록) 만료로.
       const madeAt = taskProjectAt.get(taskId) || 0;
@@ -4004,7 +4117,9 @@ async function startServer() {
         for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
       }
       // 보낼 때의 과금 프로젝트 · 제공처 · 모델을 바로 디스크에 — 재시작을 넘겨 보고 · 보관 · 서버 확인이 알리바바에 묻게.
-      taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: true, provider: 'happywan', model });
+      // pair · hdr(26.12.18~) — 시트 보고의 pair_id · dynamic_range 용(알리바바 조회 답에 dynamic_range 가 빠져도 보낸 값으로).
+      { const pair = pairOf(req), hdr = (send.parameters as any)?.dynamic_range === 'hdr';
+        taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: true, provider: 'happywan', model, ...(pair ? { pair } : {}), ...(hdr ? { hdr: true } : {}) }); }
       taskProjectAt.set(taskId, Date.now());
       saveTaskProjects();
       console.log(`[HappyWan] 만듦 ${taskId} (${model} · ${String(send.parameters?.resolution || '')}${(send.parameters as any)?.dynamic_range === 'hdr' ? ' HDR' : ''} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
@@ -4129,7 +4244,8 @@ async function startServer() {
         taskToR2Keys.set(taskId, keys);
         for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
       }
-      taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'kling', model, kl: klReqOf(kind, model, settings, inSec) });
+      { const pair = pairOf(req);
+        taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'kling', model, kl: klReqOf(kind, model, settings, inSec), ...(pair ? { pair } : {}) }); }
       taskProjectAt.set(taskId, Date.now());
       saveTaskProjects();
       console.log(`[Kling] 만듦${recovered ? '(끊긴 답에서 되찾음)' : ''} ${taskId} (${model} · ${kind} · ${String(settings.resolution || '')} · ${settings.duration === undefined ? '자동' : `${String(settings.duration)}초`} · 소리 ${String(settings.audio ?? '-')} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
@@ -4261,7 +4377,8 @@ async function startServer() {
         for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
       }
       // 보낼 때의 과금 프로젝트 · 제공처 · 모델을 바로 디스크에 — 재시작을 넘겨 조회 · 보관 · 시트 보고 · 받기(/api/media)가 MiniMax 에 묻게(개인판도 — 시트는 안 보낸다).
-      taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'minimax', model });
+      { const pair = pairOf(req);
+        taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'minimax', model, ...(pair ? { pair } : {}) }); }
       taskProjectAt.set(taskId, Date.now());
       saveTaskProjects();
       console.log(`[MiniMax] 만듦 ${taskId} (${model} · ${String(send.resolution || '')} · ${String(send.duration || '')}초 · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
@@ -4432,7 +4549,8 @@ async function startServer() {
         for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
       }
       // 만든 때 · 모델을 디스크에 — 조회가 '끝났는데 결과가 없음' 을 '아직' 과 '만료' 로 가르고, 썸네일이 모델을 안다.
-      taskToProject.set(taskId, { project: '', projectId: '', provider: 'atlas', model: appModelOfAtlas(model) });
+      { const pair = pairOf(req);
+        taskToProject.set(taskId, { project: '', projectId: '', provider: 'atlas', model: appModelOfAtlas(model), ...(pair ? { pair } : {}) }); }
       taskProjectAt.set(taskId, Date.now());
       saveTaskProjects();
       console.log(`[Atlas] 만듦 ${taskId} (${model}${send.resolution ? ` · ${send.resolution}` : ''}${send.duration !== undefined ? ` · ${send.duration}s` : ''}${keys.length ? ` · R2 ${keys.length}` : ''}) request ${requestId || '-'}`);

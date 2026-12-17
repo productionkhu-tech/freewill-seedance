@@ -111,6 +111,55 @@ const serveFile = (req, res, file) => {
   res.writeHead(200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': size, 'Access-Control-Allow-Origin': '*' });
   fs.createReadStream(file).pipe(res);
 };
+// state.slowCut(26.12.18~) — 큰 결과를 느리게 주다 도중에 끊는다(보관 이어받기 · 서버 펌프의 끊김 처리 · 화면 멈춤 감시 시험).
+//   걸리는 작업: 프롬프트에 SLOWCUT 이 든 작업(BytePlus · HappyWan) 또는 작업 번호에 match 가 든 작업.
+//   { padMB: 뒤에 붙일 free 상자(MB — 재생 가능한 mp4 그대로 커진다), bps: 초당 바이트(0 = 제한 없음),
+//     cutAt: 한 응답에서 이만큼(바이트) 보낸 뒤 소켓을 끊음, cuts: 끊을 응답 수(기본 1 — 다 쓰면 끝까지 준다),
+//     noRange: true 면 Range 를 무시하고 처음부터 200(이어받기를 안 받는 원본 서버), match: 작업 번호 일부 }
+//   요청마다 state.slowCutLog 에 { path, range, status, sent, cut, at } — 시험이 이어받기(Range 시작 = 앞에서 받은 크기)를 본다.
+const serveSlow = (req, res, file, sc) => {
+  const body = fs.readFileSync(file);
+  const pad = Math.max(0, Math.round((Number(sc.padMB) || 0) * 1048576));
+  const padHead = Buffer.alloc(8);
+  if (pad >= 8) { padHead.writeUInt32BE(pad, 0); padHead.write('free', 4, 'latin1'); }
+  const size = body.length + (pad >= 8 ? pad : 0);
+  const slice = (a, b) => {   // [a, b) — 원본 바이트 + free 상자(머리 8바이트 + 0)
+    const parts = [];
+    if (a < body.length) parts.push(body.subarray(a, Math.min(b, body.length)));
+    for (let p = Math.max(a, body.length); p < b;) {
+      const o = p - body.length;
+      if (o < 8) { const n = Math.min(8 - o, b - p); parts.push(padHead.subarray(o, o + n)); p += n; }
+      else { parts.push(Buffer.alloc(b - p)); p = b; }
+    }
+    return Buffer.concat(parts);
+  };
+  const m = !sc.noRange && /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+  let s = 0, e = size - 1, status = 200;
+  if (m) {
+    s = m[1] ? +m[1] : 0; e = m[2] ? Math.min(+m[2], size - 1) : size - 1; status = 206;
+    if (s >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+  }
+  res.writeHead(status, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': e - s + 1, 'Access-Control-Allow-Origin': '*',
+    ...(status === 206 ? { 'Content-Range': `bytes ${s}-${e}/${size}` } : {}) });
+  const left = sc.cuts === undefined ? 1 : Number(sc.cuts) || 0;
+  const cut = Number(sc.cutAt) > 0 && left > 0;
+  if (cut) sc.cuts = left - 1;
+  const log = { path: req.url.split('?')[0], range: req.headers.range || '', status, sent: 0, cut: false, at: Date.now() };
+  (state.slowCutLog ||= []).push(log);
+  let pos = s;
+  const tick = () => {
+    if (res.destroyed) return;
+    if (pos > e) return res.end();
+    if (cut && log.sent >= sc.cutAt) { log.cut = true; return res.destroy(); }
+    let n = Math.min(64 * 1024, e - pos + 1);
+    if (cut) n = Math.min(n, sc.cutAt - log.sent);
+    const chunk = slice(pos, pos + n);
+    pos += n; log.sent += n;
+    const wait = Number(sc.bps) > 0 ? Math.round((n / Number(sc.bps)) * 1000) : 0;
+    if (res.write(chunk)) setTimeout(tick, wait); else res.once('drain', () => setTimeout(tick, wait));
+  };
+  tick();
+};
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');
   const raw = await read(req);
@@ -268,7 +317,7 @@ const server = http.createServer(async (req, res) => {
       // HWPRORES — 편집용 원본(ProRes 4444, HappyWan mov 와 같은 코덱)으로 끝난다(12/12 — 앱 플레이어가 화면을 못 푸는 경우).
       state.tasks[id] = { clip: prompt.includes('HWPRORES') ? '../prores.mov' : list[(++state.n - 1) % list.length], at: Date.now(), delay: 0, hw: true, p,
         pend: prompt.includes('HWPEND') ? 120000 : (state.hwPendMs ?? 1500), run: state.hwRunMs ?? 2500,
-        fail: prompt.includes('HWFAIL'), unk: prompt.includes('HWUNK'), canceled: false };
+        fail: prompt.includes('HWFAIL'), unk: prompt.includes('HWUNK'), canceled: false, slow: prompt.includes('SLOWCUT') };
       return send(res, 200, { output: { task_id: id, task_status: 'PENDING' }, request_id: 'fake' });
     }
     const tm = /^\/api\/v1\/tasks\/([^/]+)(\/cancel)?$/.exec(u.pathname);
@@ -337,7 +386,7 @@ const server = http.createServer(async (req, res) => {
     const list = clips();
     const clip = state.queue.length ? state.queue.shift() : list[(state.n - 1) % list.length];
     const dly = /DLY(\d+)/.exec(body);   // 시험용: 프롬프트에 DLY12 → 12초 · FAILTEST → 실패
-    state.tasks[id] = { queued: body.includes('QUEUEDTEST'), clip, at: Date.now(), delay: dly ? +dly[1] * 1000 : state.delayMs, fail: body.includes('FAILTEST') ? 'test' : body.includes('FACEFAIL') ? 'face' : false };
+    state.tasks[id] = { queued: body.includes('QUEUEDTEST'), clip, at: Date.now(), delay: dly ? +dly[1] * 1000 : state.delayMs, fail: body.includes('FAILTEST') ? 'test' : body.includes('FACEFAIL') ? 'face' : false, slow: body.includes('SLOWCUT') };
     mark('in');   // 작업이 정말 만들어진 것만
     return send(res, 200, { id });
   }
@@ -360,6 +409,8 @@ const server = http.createServer(async (req, res) => {
   if (vm) {
     const name = decodeURIComponent(vm[1]);
     const clip = state.tasks[name]?.clip || (name.startsWith('file/') ? name.slice(5) + '.mp4' : null);
+    const sc = state.slowCut;
+    if (clip && sc && (state.tasks[name]?.slow || (sc.match && name.includes(sc.match))) && fs.existsSync(path.join(DIR, clip))) return serveSlow(req, res, path.join(DIR, clip), sc);
     if (clip && fs.existsSync(path.join(DIR, clip))) return serveFile(req, res, path.join(DIR, clip));
     return send(res, 404, { error: 'no clip' });
   }

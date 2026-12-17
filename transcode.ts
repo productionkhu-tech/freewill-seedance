@@ -19,6 +19,11 @@
  *
  * ★ 원본은 손대지 않는다. 다운로드는 언제나 마스터를 받는다(서버의 /api/media/:taskId).
  *   프록시는 화면에 띄우기 위한 것뿐이다.
+ *
+ * ★ 사본은 언제나 8비트 4:2:0 High(26.12.18~). 번들 ffmpeg 의 libx264 는 10비트 · 4:4:4 도 만들 수 있어서, 예전처럼
+ *   -pix_fmt 없이 돌리면 원본 모양을 따라갔다 — ProRes 4444(yuv444p12le)는 High 4:4:4 Predictive, 4K HEVC Main10 은
+ *   High 10 으로 나왔다(실측 2026-12-18). 크롬은 둘 다 못 푼다. 사본이 있어도 화면이 안 나왔던 까닭이다.
+ * ★ HDR(PQ · HLG — HappyWan Prime 4K HDR, 26.12.18~)은 SDR bt709 로 톤매핑한다. 그대로 8비트로 자르면 물 빠진 회색이 된다.
  */
 import fs from 'fs';
 import path from 'path';
@@ -62,30 +67,113 @@ function run(args: string[], timeoutMs: number): Promise<void> {
   });
 }
 
-/** 영상의 코덱과 세로 해상도. 못 읽으면 null — 그때는 프록시를 만드는 쪽으로 간다. */
-export async function probe(file: string): Promise<{ codec: string; height: number } | null> {
+// 무거운 ffmpeg(포스터 · 재생용 사본)은 앱 전체에서 한 번에 하나(26.12.18~) — 보관 · 파생물 · 썸네일 구하기가 따로 줄을 서도
+// PC 가 인코딩 둘을 같이 돌리지 않게. 장면 캡처(한 장) · 정보 읽기는 가벼워서 줄 세우지 않는다.
+let heavyTail: Promise<unknown> = Promise.resolve();
+function runHeavy(args: string[], timeoutMs: number): Promise<void> {
+  const p = heavyTail.then(() => run(args, timeoutMs));
+  heavyTail = p.catch(() => { /* 다음 차례는 앞의 실패와 무관 */ });
+  return p;
+}
+
+/** 영상 스트림 정보. transfer 는 smpte2084(PQ) · arib-std-b67(HLG) · bt709 … 모르면 ''. */
+export type VideoInfo = {
+  codec: string; width: number; height: number; pixFmt: string;
+  matrix: string; primaries: string; transfer: string; fps: number;
+};
+
+// 괄호 밖 쉼표로만 나눈다 — 'yuv420p10le(tv, bt2020nc/bt2020/smpte2084, progressive)' 는 한 칸.
+function splitTop(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0, cur = '';
+  for (const ch of s) {
+    if (ch === '(' || ch === '[') depth++;
+    else if ((ch === ')' || ch === ']') && depth > 0) depth--;
+    if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+// 괄호 안에서 색이 아닌 낱말(범위 · 필드 순서 · 크로마 위치)
+const NOT_COLOR = /^(tv|pc|progressive|top first|bottom first|top coded first.*|bottom coded first.*|left|center|topleft|top|bottomleft|bottom|unknown)$/;
+
+/**
+ * ffmpeg 이 찍는 첫 영상 스트림 줄을 읽는다. 예:
+ *   Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, bt2020nc/bt2020/smpte2084, progressive), 3840x2160 [SAR 1:1 DAR 16:9], … 24 fps
+ *   Video: prores (4444) (ap4h / 0x68347061), yuv444p12le(tv, progressive), 1920x1080, …
+ * 세 값(행렬/원색/전달)이 같으면 ffmpeg 은 하나만 찍는다('bt709').
+ */
+export function parseVideoInfo(stderr: string): VideoInfo | null {
+  const line = String(stderr || '').split(/\r?\n/).find(l => /Stream #.*Video:/.test(l) && !/attached pic/.test(l));
+  if (!line) return null;
+  const parts = splitTop(line.slice(line.indexOf('Video:') + 6).trim());
+  const codec = (/^([a-z0-9_]+)/i.exec(parts[0] || '')?.[1] || '').toLowerCase();
+  let pixFmt = '', matrix = '', primaries = '', transfer = '';
+  const pm = /^([a-z0-9_]+)(?:\((.*)\))?$/i.exec(parts[1] || '');
+  if (pm && !/^\d+x\d+/.test(parts[1])) {
+    pixFmt = pm[1].toLowerCase();
+    for (const x of (pm[2] || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)) {
+      if (x.includes('/')) { [matrix = '', primaries = '', transfer = ''] = x.split('/'); }
+      else if (!NOT_COLOR.test(x)) { matrix = primaries = transfer = x; }
+    }
+  }
+  const dim = parts.map(p => /^(\d{2,5})x(\d{2,5})/.exec(p)).find(Boolean);
+  if (!codec || !dim) return null;
+  const fps = Number(/([\d.]+) fps/.exec(line)?.[1]) || 0;
+  return { codec, width: Number(dim[1]), height: Number(dim[2]), pixFmt, matrix, primaries, transfer, fps };
+}
+
+/** 영상의 코덱 · 크기 · 픽셀 형식 · 색 전달. 못 읽으면 null — 그때는 프록시를 만드는 쪽으로 간다. */
+export async function probe(file: string): Promise<VideoInfo | null> {
   const bin = ffmpegPath();
   if (!bin) return null;
   return new Promise((resolve) => {
     // ffprobe 를 따로 번들하지 않는다. ffmpeg 은 입력만 주면 stderr 에 스트림 정보를 찍고
     // 종료하므로(출력이 없어 에러로 끝나지만) 그걸 읽으면 된다 — 바이너리 하나로 충분하다.
     execFile(bin, ['-hide_banner', '-i', file], { timeout: 20000, windowsHide: true }, (_e, _o, stderr) => {
-      const s = String(stderr || '');
-      const m = s.match(/Video:\s*([a-z0-9]+).*?,\s*(\d{2,5})x(\d{2,5})/i);
-      if (!m) return resolve(null);
-      resolve({ codec: m[1].toLowerCase(), height: Number(m[3]) });
+      resolve(parseVideoInfo(String(stderr || '')));
     });
   });
 }
 
+/** HDR(PQ · HLG)인가 — 스트림 줄의 전달 특성으로 가른다. */
+export const isHdr = (v: VideoInfo | null | undefined) => !!v && (v.transfer === 'smpte2084' || v.transfer === 'arib-std-b67');
+
+/**
+ * HDR → SDR bt709 톤매핑(zscale + tonemap mobius — hable 은 100nit 흰색이 약 30% 어두워짐, 실측 12/18). 번들 ffmpeg(2018)의 zscale 은 출력 값을 안 주면 '입력 그대로' 가 아니라
+ * 비어 있는 값으로 가서 'no path between colorspaces' 로 멈춘다(실측) — 단마다 입력 · 출력을 다 적는다.
+ * HLG 도 같은 길(tin 만 다름) — npl 100 으로 SDR → HLG → SDR 을 돌려 평균 밝기가 맞는 것을 봤다.
+ * out 'yuv' = 영상 · 포스터(8비트 4:2:0 bt709 limited), 'rgb' = 장면 캡처 PNG.
+ */
+export function toneMapFilter(v: VideoInfo, out: 'yuv' | 'rgb'): string {
+  const tin = v.transfer === 'arib-std-b67' ? 'arib-std-b67' : 'smpte2084';
+  const min = /^(bt709|bt2020nc|bt2020c|bt470bg|smpte170m)$/.test(v.matrix) ? v.matrix : 'bt2020nc';
+  const pin = /^(bt709|bt2020|smpte432|smpte431)$/.test(v.primaries) ? v.primaries : 'bt2020';
+  const head = `zscale=tin=${tin}:min=${min}:pin=${pin}:rin=tv:t=linear:npl=100:p=${pin},format=gbrpf32le,`
+    + `zscale=tin=linear:pin=${pin}:t=linear:p=bt709,tonemap=mobius:desat=0,`;
+  return out === 'yuv'
+    ? head + 'zscale=tin=linear:pin=bt709:t=bt709:p=bt709:m=bt709:r=tv,format=yuv420p'
+    : head + 'zscale=tin=linear:pin=bt709:t=bt709:p=bt709,format=gbrp';
+}
+// 톤매핑 결과의 색 표시 — 브라우저가 bt709 로 그리게.
+const BT709_TAGS = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709'];
+
 /** 목록 썸네일. 1280 폭이면 카드(350~400px)의 2배 밀도에도 해상도가 남는다. */
 export async function makePoster(src: string, out: string): Promise<boolean> {
   try {
+    const info = await probe(src);
+    // 크기를 먼저 줄이고(4K 를 그대로 톤매핑하면 4배 느리다) HDR 이면 SDR 로.
+    const vf = isHdr(info) ? `scale=1280:-2,${toneMapFilter(info!, 'yuv')}` : 'scale=1280:-2';
     // 1초 지점을 쓴다 — 첫 프레임은 검거나 페이드인인 경우가 많다. 영상이 그보다 짧으면
     // ffmpeg 이 알아서 마지막 프레임을 잡는다.
-    await run(['-y', '-loglevel', 'error', '-ss', '1', '-i', src,
-      '-vframes', '1', '-vf', 'scale=1280:-2', '-c:v', 'libwebp', '-quality', '80', out], 60000);
-    return fs.existsSync(out) && fs.statSync(out).size > 256;
+    const grab = (ss: string) => runHeavy(['-y', '-loglevel', 'error', '-ss', ss, '-i', src,
+      '-vframes', '1', '-vf', vf, '-c:v', 'libwebp', '-quality', '80', out], 60000);
+    const made = () => fs.existsSync(out) && fs.statSync(out).size > 256;
+    await grab('1');
+    // 꼭 1초짜리 영상은 1초 지점에 프레임이 없어 빈 파일(8B)이 나온다(실측) — 그때는 첫 프레임으로.
+    if (!made()) await grab('0');
+    return made();
   } catch (e: any) {
     console.warn('[Transcode] 포스터 실패:', e?.message || e);
     return false;
@@ -93,24 +181,52 @@ export async function makePoster(src: string, out: string): Promise<boolean> {
 }
 
 /**
- * 재생용 프록시. 세로 1080 을 넘지 않게 줄이고 H.264 로 바꾼다.
- * 이미 H.264 면 만들지 않는다 — 그건 그대로 어디서나 재생된다.
+ * 사본이 필요 없는 원본인가 — H.264 8비트 4:2:0 · 짧은 변 1080 이하 · SDR. 그건 그대로 어디서나 재생된다.
+ * (예전엔 H.264 면 무엇이든 건너뛰어 10비트 H.264 도 사본 없이 남았다.)
+ */
+export function playableAsIs(v: VideoInfo | null): boolean {
+  return !!v && v.codec === 'h264' && /^yuvj?420p$/.test(v.pixFmt) && Math.min(v.width, v.height) <= 1080 && !isHdr(v);
+}
+
+/** 사본의 크기 · 형식 인자. 짧은 변 1080 을 넘으면 줄인다(세로 영상도 1080 폭으로 — 예전엔 세로 1080 에 맞춰 608 폭이 됐다). */
+export function previewArgs(src: string, out: string, info: VideoInfo | null): string[] {
+  const vf: string[] = [];
+  if (!info) vf.push("scale='if(gte(iw,ih),-2,min(1080,trunc(iw/2)*2))':'if(gte(iw,ih),min(1080,trunc(ih/2)*2),-2)'");
+  else if (Math.min(info.width, info.height) > 1080) vf.push(info.width >= info.height ? 'scale=-2:1080' : 'scale=1080:-2');
+  const hdr = isHdr(info);
+  vf.push(hdr ? toneMapFilter(info!, 'yuv') : 'format=yuv420p');
+  return ['-y', '-loglevel', 'error', '-i', src, '-vf', vf.join(','),
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+    // 8비트 4:2:0 High — 크롬 · 어느 하드웨어 디코더든 푼다. 레벨은 1080p 기준(30fps 넘으면 4.2).
+    '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-level:v', info && info.fps > 30 ? '4.2' : '4.1',
+    ...(hdr ? BT709_TAGS : []),
+    '-c:a', 'aac', '-b:a', '128k',
+    // moov 를 앞으로 — 브라우저가 꼬리부터 찾지 않아도 첫 프레임이 바로 나온다. 이름이 .part 여도 mp4 로.
+    '-movflags', '+faststart', '-f', 'mp4', out];
+}
+
+/**
+ * 재생용 프록시. 짧은 변 1080 을 넘지 않게 줄이고 8비트 H.264 High 로 바꾼다(HDR 은 SDR 로 톤매핑).
+ * 원본이 이미 그 모양이면 만들지 않는다 — 그건 그대로 어디서나 재생된다(playableAsIs).
+ * out 은 부르는 쪽이 정한다(.part 로 만들고 다 된 뒤에 이름을 바꾼다 — 반쯤 쓴 파일이 사본으로 나가지 않게).
  */
 export async function makePreview(src: string, out: string): Promise<'made' | 'skipped' | 'failed'> {
   const info = await probe(src);
-  if (info && info.codec === 'h264' && info.height <= 1080) return 'skipped';
+  if (playableAsIs(info)) return 'skipped';
   try {
-    const scale = info && info.height > 1080 ? ['-vf', 'scale=-2:1080'] : [];
-    await run(['-y', '-loglevel', 'error', '-i', src, ...scale,
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-      '-c:a', 'aac', '-b:a', '128k',
-      // moov 를 앞으로 — 브라우저가 꼬리부터 찾지 않아도 첫 프레임이 바로 나온다.
-      '-movflags', '+faststart', out], 10 * 60 * 1000);
+    await runHeavy(previewArgs(src, out, info), 10 * 60 * 1000);
     return fs.existsSync(out) && fs.statSync(out).size > 1024 ? 'made' : 'failed';
   } catch (e: any) {
     console.warn('[Transcode] 프록시 실패:', e?.message || e);
     return 'failed';
   }
+}
+
+/** 이미 있는 사본이 어디서나 풀리는 모양인가(8비트 4:2:0 H.264 · SDR). 26.12.18 전 사본은 High 10 · 4:4:4 일 수 있다. 못 읽으면 null. */
+export async function previewLooksPlayable(file: string): Promise<boolean | null> {
+  const info = await probe(file);
+  if (!info) return null;
+  return info.codec === 'h264' && /^yuvj?420p$/.test(info.pixFmt) && !isHdr(info);
 }
 
 /**
@@ -121,6 +237,7 @@ export async function makePreview(src: string, out: string): Promise<'made' | 's
  * 프레임 시각이 같다. -ss 를 입력 앞에 두면 그 시각 이상인 첫 프레임이 나오는데(정확 탐색), 시각을 반올림한 오차로
  * 다음 프레임으로 넘어가지 않게 8ms(60fps 의 반 프레임)를 당긴다.
  * 10비트 원본은 -pix_fmt 를 안 주면 16비트 PNG(4K 50MB)가 된다 — 8비트로. 색 변환은 원본 태그(bt709)를 따른다.
+ * HDR 원본(26.12.18~)은 화면의 사본과 같게 SDR 로 톤매핑해서 뜬다 — 그대로 뜨면 물 빠진 회색 PNG 가 된다.
  * src 는 파일 경로나 이 서버의 /api/media 주소(로컬 사본이 없으면 거기서 NCP 를 흘려준다).
  * ★ ffmpeg 은 bt709 원본이면 PNG 에 gAMA(0.51) · cHRM 을 적는다. 픽셀은 화면과 같은데 브라우저 · 포토샵이 그 표시를 보고
  *   더 밝게 그린다(실측 2026-10-29: 화면보다 RGB 평균 +6, 표시를 빼면 사본 캡처와 차이 1.4). 화면에서 본 색 그대로 보이게 뺀다.
@@ -137,13 +254,21 @@ function stripPngColorTags(png: Buffer): Buffer {
   }
   return Buffer.concat(parts);
 }
+// 같은 원본을 여러 장 뜰 때 정보를 다시 읽지 않는다(주소마다 · 최근 100개).
+const frameInfo = new Map<string, VideoInfo | null>();
 export async function extractFrame(src: string, t: number): Promise<Buffer | null> {
   const bin = ffmpegPath();
   if (!bin) return null;
+  let info = frameInfo.get(src);
+  if (info === undefined) {
+    info = await probe(src);
+    if (info) { frameInfo.set(src, info); if (frameInfo.size > 100) frameInfo.delete(frameInfo.keys().next().value as string); }
+  }
   const ss = Math.max(0, t - 0.008).toFixed(4);
+  const vf = isHdr(info) ? ['-vf', toneMapFilter(info!, 'rgb')] : [];
   return new Promise((resolve) => {
     execFile(bin, ['-hide_banner', '-loglevel', 'error', '-ss', ss, '-i', src,
-      '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'],
+      '-frames:v', '1', ...vf, '-pix_fmt', 'rgb24', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'],
     { timeout: 60000, windowsHide: true, encoding: 'buffer', maxBuffer: 96 * 1024 * 1024 }, (err, stdout) => {
       const out = stdout as unknown as Buffer;
       if (err || !out || out.length < 1024) {

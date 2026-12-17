@@ -25,7 +25,7 @@ import {
   taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
   sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute, modelRefTotalMax,
 } from '../store';
-import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHdrAt } from '../store';
+import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHdrAt, refFit } from '../store';
 import {
   validateImageFile, validateImageDimensions, validateVideoFile, validateAudioFile, getMediaDurationSec, totalDurationError,
   createThumbnail, createVideoThumbnail, reuploadFromCache, reuploadFromPath, getFilePath, cacheFile, dataUrlToFile,
@@ -477,7 +477,45 @@ export async function sendRequest(input: SendInput, io: SendIO): Promise<string[
   io.busy?.(true);
   try { return await sendRequestInner(input, io); } finally { io.busy?.(false); }
 }
+// 보내기 = 검사(prepareSend) → 보내기(executeSend). 둘로 나눈 것은 두 모델 같이 보내기(sendDual, 26.12.18~) 때문이다 —
+// 두 모델의 검사를 다 지난 뒤에만 어느 쪽이든 올리고 · 카드를 붙이고 · 보낸다. 한 모델 보내기는 예전과 같은 순서 · 같은 요청 · 같은 경고다.
 async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] | undefined> {
+  const p = await prepareSend(input, io);
+  if (!p) return;
+  if (p.kind === 'omni') return await p.run;
+  return await executeSend(p, io);
+}
+
+type Bill = NonNullable<ReturnType<typeof projectBilling>>;
+type Project = ReturnType<typeof useAppStore.getState>['projects'][number];
+// 검사를 지난 요청 — executeSend 가 이것만 보고 보낸다(설정 · 레퍼런스는 이미 맞춘 보내는 사본).
+type PreparedSend = {
+  kind: 'send';
+  input: SendInput; project: Project; bill: Bill; route: SendRoute;
+  isAtlas: boolean; isHw: boolean; isMm: boolean; isKl: boolean; offBp: boolean;
+  settings: GenerationSettings;            // 받은 설정(개수는 여기서 읽는다 — 예전과 같이)
+  currentSettings: GenerationSettings;     // 보내는 설정(작업 규칙 · 해상도 · 형식을 맞춘 사본)
+  currentAssets: Asset[];                  // 보내는 레퍼런스(프레임은 Start → End 로 줄 세운 사본)
+  mentionedElements: ElementAssetT[];
+  plainText: string; promptHtml: string;
+  writeBack?: string;                      // 둘 같이 보내기만 — 4K 를 낮춘 값(두 검사가 다 지나간 뒤 sendDual 이 되쓴다)
+};
+
+// 개인판 — 보낼 때마다 서버에 '보내는 길' · 키를 다시 묻는다(아래 prepareSend 주석). 못 물어보면 알리고 false.
+async function syncPersonalRoute(warn: (msg: string) => void): Promise<boolean> {
+  const ks = await refreshPersonalKeyStatus();
+  if (!ks || ks.pending) { warn('저장된 키 · 보내는 길을 아직 읽지 못했어요. 잠시 뒤 다시 보내 주세요.'); return false; }
+  useAppStore.getState().setPersonalRoute(ks.route === 'atlas' ? 'atlas' : 'direct', !!ks.atlas?.set);
+  useAppStore.getState().setHappywanOn(!!ks.happywan?.set);
+  useAppStore.getState().setMinimaxOn(!!ks.minimax?.set);
+  useAppStore.getState().setKlingOn(!!ks.kling?.set);
+  return true;
+}
+
+// 검사 — 처음부터 에셋 ID 막기까지. 막히면 알리고 undefined(그때는 올리기 · 카드 · 요청이 없다). 옴니는 { kind: 'omni', run: sendOmni(…) }.
+// 지나가면 잠금(io.busy(true))을 예전 자리에서 잡고 돌려준다 — 회사판은 누른 실행 안에서 잠근다(앞에 await 가 없다).
+// dual(sendDual): 개인판 길 묻기 · R2 확인은 sendDual 이 한 번만 하고, 4K 되쓰기는 writeBack 에 담아 돌려준다(io 에 busy 가 없다).
+async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<PreparedSend | { kind: 'omni'; run?: Promise<string[] | undefined> } | undefined> {
   const { warn } = io;
   // 프로젝트는 스토어에서 새로 읽는다(이름 · 코드 · 아직 있는지). 보낼 설정 · 레퍼런스 · 프롬프트는 input 의 것 —
   // 화면은 그 프로젝트의 지금 값을, 에이전트는 메모리에서 합친 값을 준다. 이 함수는 어느 쪽도 프로젝트에 쓰지 않는다
@@ -513,15 +551,8 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   // project back to 2.0. Same rule as the 4k hydration clamp in §5-2.
   // 개인판 보내는 길(26.12.9~) — 원천 API / Atlas Cloud. 이 함수 안에서는 처음 읽은 길로 끝까지 간다(보내기 직전에 다시 확인).
   // 길의 원본은 서버 '내 키' 파일이다 — 켤 때 상태를 못 받았으면 화면 값이 '원천' 으로 남아 Atlas 를 고른 사람의 요청이 원천(본인 BytePlus)으로
-  // 나갈 수 있다(12/9 검수). 그래서 보낼 때마다 서버에 다시 묻고 그 값으로 간다. 못 물어보면 보내지 않는다.
-  if (PERSONAL) {
-    const ks = await refreshPersonalKeyStatus();
-    if (!ks || ks.pending) { warn('저장된 키 · 보내는 길을 아직 읽지 못했어요. 잠시 뒤 다시 보내 주세요.'); return; }
-    useAppStore.getState().setPersonalRoute(ks.route === 'atlas' ? 'atlas' : 'direct', !!ks.atlas?.set);
-    useAppStore.getState().setHappywanOn(!!ks.happywan?.set);
-    useAppStore.getState().setMinimaxOn(!!ks.minimax?.set);
-    useAppStore.getState().setKlingOn(!!ks.kling?.set);
-  }
+  // 나갈 수 있다(12/9 검수). 그래서 보낼 때마다 서버에 다시 묻고 그 값으로 간다. 못 물어보면 보내지 않는다. 둘 같이 보내기는 sendDual 이 한 번만 묻는다.
+  if (PERSONAL && !dual && !(await syncPersonalRoute(warn))) return;
   const route = sendRoute();
   const isAtlas = route === 'atlas';
   if (!modelOnRoute(settings.model)) {
@@ -573,7 +604,8 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
 
   // Gemini Omni = separate provider → its own send path (no BytePlus payload).
   // (Success reporting to the sheet is Seedance-only; Omni still requires the gate above.)
-  if (modelProvider(settings.model) === 'gemini') { return await sendOmni(input, bill, io); }
+  // 한 모델 보내기는 여기서 바로 시작한다(예전처럼 같은 실행 안에서 — 옴니도 잠금 앞에 await 가 없는 길이 있다). 둘 같이 보내기에는 옴니가 없다.
+  if (modelProvider(settings.model) === 'gemini') { return { kind: 'omni', run: dual ? undefined : sendOmni(input, bill, io) }; }
   // HappyWan(알리바바, 26.12.08~)은 시댄스 길을 그대로 탄다 — 검사 · 카드 · 보내기 직전 확인 · 폴링 · 보관 · 시트가 같다.
   // 다른 것만 isHw 로 가른다: BytePlus 에셋(asset://) · 자동 인증 · 대기열 줄 서기를 건너뛰고, R2 서명은 24시간,
   // 요청은 알리바바 모양(input.media · parameters)으로 /api/happywan/tasks 에 보낸다(서버가 응답을 BytePlus 모양으로 바꿔 준다).
@@ -705,6 +737,19 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     if (total > cap) { warn(`레퍼런스 합계 ${total}개 — 이 모델은 이미지 · 영상 · 오디오를 합쳐 ${cap}개까지만 보낼 수 있습니다.\n레퍼런스를 줄여 주세요.`); return; }
     if (isMm && total === 0) { warn('레퍼런스 모드인데 레퍼런스가 없어요 — 넣거나 Text to Video 로 바꿔 주세요.'); return; }
   }
+  // 레퍼런스가 이 모델 · 모드에 맞나 다시 본다(26.12.18~, store refFit — 패널이 칸을 거르는 것과 같은 규칙). 둘 같이 보내기는 같은 레퍼런스를
+  // 두 모델에 보내므로 모델마다 여기서 걸러진다. 위 검사가 먼저다(같은 일은 예전 문구로). 비BytePlus 길의 에셋 ID(asset://)는 아래 막기가
+  // 예전 문구로 말하게 둔다. 맞지 않는 것이 있으면 하나도 빼지 않고 멈춘다 — 조용히 빼고 보내면 사람이 고른 것과 다른 요청이 과금된다.
+  {
+    const fit = refFit(settings.model, settings, assets, { mentionedElementImages: mentionedElements.reduce((n, e) => n + e.images.length, 0) });
+    const assetIdBlock = offBp && assets.some(a => isAssetUri(a.url) && !a.cacheId && !a.originalPath);
+    if ((fit.drop.length || fit.blockers.length) && !assetIdBlock) {
+      const kindOf = (a: Asset) => a.type === 'image_url' ? '사진' : a.type === 'video_url' ? '영상' : '오디오';
+      const lines = [...fit.drop.map(d => `· ${d.asset.file_name || kindOf(d.asset)} — ${d.reason}`), ...fit.blockers.map(b => `· ${b}`)];
+      warn(`이 모델에 맞지 않는 레퍼런스가 있어 보내지 않았습니다.\n${lines.join('\n')}\n레퍼런스를 고치거나 모델 · 모드를 바꿔 주세요.`);
+      return;
+    }
+  }
 
   // ★ Task-type constraints BEFORE anything reads these settings, so the payload, the
   // stored usedSettings and the card tag all show what was actually sent. Getting this
@@ -719,6 +764,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   // back because the permission really did change; this one must not, because nothing
   // about the user's choice changed. usedSettings below still records what was SENT.
   const currentSettings = applyTaskConstraints(settings.model, settings.mode, { ...settings });
+  let writeBack: string | undefined;
   // 소리가 늘 들어가고 마지막 프레임이 없는 모델(MAGI-2 · Atlas 길의 MiniMax) — 카드 기록(usedSettings · 태그 · 재사용)이 실제로 나간 것과 같게
   { const mm = MODELS.find(m => m.id === currentSettings.model); if (modelAudioAlways(currentSettings.model)) currentSettings.generate_audio = true; if (mm?.noLastFrame) currentSettings.return_last_frame = false; }
   // Clamp resolution up-front so the payload, the stored usedSettings, the card tag,
@@ -746,7 +792,8 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       currentSettings.resolution = clamped;
       // Write back ONLY now, so the panel visibly returns to the allowed tier once the
       // user actually sends — never while they're still composing.
-      if (input.writeBack4k) useAppStore.getState().updateProjectSettings(project.id, { resolution: clamped });
+      // 둘 같이 보내기는 두 모델 검사가 다 지나간 뒤에 되쓴다(sendDual — 한쪽이 막히면 프로젝트를 바꾸지 않게).
+      if (input.writeBack4k) { if (dual) writeBack = clamped; else useAppStore.getState().updateProjectSettings(project.id, { resolution: clamped }); }
       if (was4k) warn(`이 프로젝트 코드는 4K 권한이 없어 ${clamped}로 전송합니다.`);
       else if (no4k) warn(`${MODELS.find(m => m.id === currentSettings.model)?.name || '이 모델'} 에는 4K 가 없어 ${clamped}로 전송합니다.`);
     }
@@ -777,8 +824,8 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   }
 
   // 개인판(26.10.2005~): 레퍼런스는 사용자의 R2 로 올린다. R2 를 안 넣었으면 아래 실패 문구('원본이 지워졌을 수 있다')
-  // 대신 R2 가 필요하다고 말한다 — 레퍼런스 없는 텍스트 → 영상은 R2 없이 그대로 간다.
-  if (PERSONAL && (currentAssets.some(a => a.cacheId || a.originalPath) || mentionedElements.some(el => el.images.length > 0))
+  // 대신 R2 가 필요하다고 말한다 — 레퍼런스 없는 텍스트 → 영상은 R2 없이 그대로 간다. 둘 같이 보내기는 sendDual 이 한 번만 본다.
+  if (!dual && PERSONAL && needsR2(currentAssets, mentionedElements)
       && !(await personalR2Ready())) {
     warn(R2_NEEDED_MSG);
     return;
@@ -793,7 +840,46 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     warn(`${isAtlas ? 'Atlas Cloud' : isMm ? 'MiniMax' : isKl ? 'Kling' : 'HappyWan'} 에는 BytePlus 에셋 ID(asset://…)를 보낼 수 없어요.\n그 칸을 사진 · 영상 파일로 다시 넣거나 지운 뒤 보내 주세요.`);
     return;
   }
+  // 잠금은 예전 자리(검사 끝 바로 뒤, 회사판은 누른 그 실행 안에서 — 앞에 await 가 없다)에서 잡는다. 푸는 것은 executeSend. 둘 같이 보내기는 io 에 busy 가 없다.
   io.busy?.(true);
+  return {
+    kind: 'send', input, project, bill, route, isAtlas, isHw, isMm, isKl, offBp,
+    settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml,
+    ...(writeBack !== undefined ? { writeBack } : {}),
+  };
+}
+
+// 개인판 — 레퍼런스가 있으면(원본이 있는 칸 · @이름 사진) R2 가 있어야 한다.
+const needsR2 = (currentAssets: Asset[], mentionedElements: ElementAssetT[]) =>
+  currentAssets.some(a => a.cacheId || a.originalPath) || mentionedElements.some(el => el.images.length > 0);
+
+// 두 모델 같이 보내기(sendDual)가 두 executeSend 에 같이 넘기는 것 — 같은 파일은 한 번만 올리고(같은 열쇠 = 같은 약속), 서명은 24시간(두 길 다에 맞게).
+// BytePlus 쪽의 에셋 바꾸기(asset://)는 모델마다 그대로 — 그 칸이 필요한 쪽(HappyWan · MiniMax …)만 원본을 올린다(늦게, 필요할 때).
+type SendShared = {
+  pair: { id: string; models: [string, string] };   // 카드마다 굽는 짝(usedSettings 밖) · 만들기 요청 헤더 x-seedance-pair
+  r2: Map<string, Promise<unknown>>;                // 패널 칸 — c:캐시id → R2 주소 · p:원본경로|캐시id → { url, cacheId }
+  el: Map<string, Promise<unknown>>;                // @이름 사진 — libId|cacheId|data 주소 → R2 주소
+  once: Map<string, Promise<unknown>>;              // BytePlus 쪽 기다림(같은 사진 확인 · 프로젝트 이름) — 둘 다 BytePlus 여도 한 번
+  ready: (urls: string[], recheck: () => string) => Promise<boolean>;   // 두 모델이 다 올리기를 마칠 때까지 기다린다 — false 면 보내지 않는다
+};
+function shareOn<T>(m: Map<string, Promise<unknown>>, key: string, make: () => Promise<T>): Promise<T> {
+  let p = m.get(key) as Promise<T> | undefined;
+  if (!p) { p = make(); m.set(key, p); }
+  return p;
+}
+
+// 보내기 — 레퍼런스 올리기 · 카드 · 요청 · 자동 고치기 · 대기열. 잠금은 prepareSend 끝에서 잡았고 여기서 푼다(예전 그대로).
+// shared 는 둘 같이 보내기만(그때 io 에는 busy 가 없다 — 잠금은 sendDual 이 처음 · 끝 한 번씩).
+async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared): Promise<string[] | undefined> {
+  const { warn } = io;
+  const { input, project, bill, route, isAtlas, isHw, isMm, isKl, offBp, settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml } = prep;
+  // R2 올리기 — 한 모델이면 예전 그대로(BytePlus 12시간 · 나머지 24시간), 둘 같이면 같은 파일을 한 번만 24시간으로.
+  const hours = offBp ? 24 : undefined;
+  const fromCache = (cacheId: string) => shared ? shareOn(shared.r2, `c:${cacheId}`, () => reuploadFromCache(cacheId, 24)) : reuploadFromCache(cacheId, hours);
+  const fromPath = (originalPath: string, cacheId?: string) => shared
+    ? shareOn(shared.r2, `p:${originalPath}|${cacheId || ''}`, () => reuploadFromPath(originalPath, cacheId, 24)) : reuploadFromPath(originalPath, cacheId, hours);
+  const fromElement = (img: ElementImage) => shared
+    ? shareOn(shared.el, `${img.libId || ''}|${img.cacheId || ''}|${img.libId || img.cacheId ? '' : img.url || ''}`, () => resolveElementImageUrl(img, 24)) : resolveElementImageUrl(img, hours);
   // BytePlus 에셋으로 등록된(Active) 사진은 올리지 않고 asset://id 로 보낸다(26.11.2301~, lib/bp-assets.ts) — 실사 얼굴 차단을 받지 않는다.
   //   ① @이름 으로 부른 라이브러리 인물(아래 elementContent)
   //   ② 패널 · 첫/끝 프레임 칸에 그대로 넣은 같은 사진(바로 아래 — 바이트가 같으면, 26.11.24~)
@@ -802,11 +888,12 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   // 기다릴 까닭이 없다). 켤 때 App 이 미리 물어 두므로 보통은 바로 나온다. 옴니 길(sendOmni)은 여기를 지나지 않는다.
   // 화면에 안 떠 있던 칸(다른 프로젝트 · 에이전트)도 여기서 — 화소가 같은 등록 사진이 있으면 아래가 그 에셋을 고른다. 등록한 것이 없으면 바로 지나가고, 3초를 넘기지 않는다.
   if (!PERSONAL && !offBp) {
-    const ask = currentAssets.filter(a => a.type === 'image_url' && a.cacheId && !certifiedAnywhere(a.cacheId)).map(a => checkSamePhoto(a.cacheId));
+    const ask = currentAssets.filter(a => a.type === 'image_url' && a.cacheId && !certifiedAnywhere(a.cacheId))
+      .map(a => shared ? shareOn(shared.once, `same:${a.cacheId}`, () => checkSamePhoto(a.cacheId)) : checkSamePhoto(a.cacheId));
     if (ask.length) await Promise.race([Promise.all(ask), new Promise(r => setTimeout(r, 3000))]);
   }
   const bpScopeNow = !offBp && (currentAssets.some(a => (a.type === 'image_url' && certifiedAnywhere(a.cacheId)) || (a.type === 'video_url' && videoKnown(a.cacheId))) || mentionedElements.some(el => hasActiveBp(el.images)))
-    ? await bpScopeQuick(3000) : null;
+    ? await (shared ? shareOn(shared.once, 'scope', () => bpScopeQuick(3000)) : bpScopeQuick(3000)) : null;
   for (let i = 0; i < currentAssets.length; i++) {
     const a = currentAssets[i];
     if (!a.cacheId && !a.originalPath) continue;
@@ -825,7 +912,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     let done = false;
     if (a.cacheId) {
       try {
-        const newUrl = await reuploadFromCache(a.cacheId, offBp ? 24 : undefined);
+        const newUrl = await fromCache(a.cacheId);
         currentAssets[i] = { ...a, url: newUrl };
         done = true;
       } catch { /* fall through to originalPath */ }
@@ -834,7 +921,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       try {
         // 첨부 때의 cacheId 로 '패널에 보이는 그 파일' 인지 확인한다. 같은 이름의 수정본이
         // 덮어써져 있으면 패널 썸네일과 다른 것이 나가므로, 대신 보내지 않고 멈춘다.
-        const result = await reuploadFromPath(a.originalPath, a.cacheId, offBp ? 24 : undefined);
+        const result = await fromPath(a.originalPath, a.cacheId);
         currentAssets[i] = { ...a, url: result.url, cacheId: result.cacheId };
         done = true;
       } catch (err: any) {
@@ -865,7 +952,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
       const asAsset = offBp ? null : assetUrlFor(img, bpScopeNow);
       if (asAsset) { elementContent.push({ type: 'image_url', image_url: { url: asAsset }, role: 'reference_image' }); elementSrc.push({ elementId: el.id, imageId: img.id, name: el.name }); continue; }
       try {
-        const url = await resolveElementImageUrl(img, offBp ? 24 : undefined);
+        const url = await fromElement(img);
         elementContent.push({ type: 'image_url', image_url: { url }, role: 'reference_image' });
         elementSrc.push({ elementId: el.id, imageId: img.id, name: el.name });
       } catch {
@@ -914,6 +1001,18 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   // 카드 칸(message)에 둔다: usedAssets 칸마다 적으면 재사용이 그 값까지 패널로 되살린다. 썸네일은 그대로 사진이다.
   const bpAssetRefs = currentAssets.filter(a => isAssetUri(a.url)).length + elementContent.filter(c => isAssetUri(c?.image_url?.url)).length;
 
+  // 둘 같이 보내기 — 두 모델이 다 여기까지(올리기 끝) 와야 둘 다 카드를 붙이고 보낸다. 다른 쪽이 올리기에서 멈췄거나 보내기 직전 확인에
+  // 걸렸으면 이쪽도 보내지 않는다(한쪽만 나가 과금되지 않게). 기다림은 여기까지 — 아래 확인부터 요청까지는 예전처럼 await 가 없다.
+  if (shared) {
+    const recheck = () => recheckBeforePost(project.id, bill.key, currentSettings.model, currentSettings.resolution, route);
+    const urls = [...currentAssets.map(a => a.url), ...elementContent.map(c => c?.image_url?.url)].filter((u): u is string => typeof u === 'string' && /^https?:\/\//.test(u));   // R2 주소만 셈(서버가 거른다) — 옛 data: 는 싣지 않는다
+    if (!(await shared.ready(urls, recheck))) {
+      warn(recheck() || '함께 보내는 모델이 보내기 전에 멈춰 이 모델도 보내지 않았습니다(과금 없음).');
+      io.busy?.(false);
+      return;
+    }
+  }
+
   // 보내기 직전 — 위의 기다림(업로드) 사이에 프로젝트가 지워졌거나 프로젝트 코드가 바뀌었으면(종료로 비워졌으면) 보내지 않는다.
   // 여기부터 요청을 띄울 때까지는 await 가 없다 — 확인한 코드 그대로 카드 · 요청에 찍힌다.
   {
@@ -925,7 +1024,7 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     systemMessageIds.push(id);
     // 보낼 때의 프로젝트 코드를 메시지에 굽는다. 프로젝트의 코드는 나중에 바뀔 수 있고 시트에서 이름이
     // 바뀔 수도 있다 — 이 카드가 어디로 찍혔는지 · NCP 폴더를 되찾는 힌트다.
-    useAppStore.getState().addMessage(project.id, { id, role: 'system', content: `영상 생성 시작... (${i + 1}/${outputCount})`, status: 'queued', promptText: plainText, promptHtml, usedSettings: currentSettings, usedAssets: thumbAssets, usedElementImages, usedCollection: boundCollectionOf(project.id), videoStorage: { project: bill.project, projectId: bill.id, projectKey: bill.key }, ...(bpAssetRefs ? { bpAssetRefs } : {}), ...(isAtlas ? { via: 'atlas' } : {}) } as any);
+    useAppStore.getState().addMessage(project.id, { id, role: 'system', content: `영상 생성 시작... (${i + 1}/${outputCount})`, status: 'queued', promptText: plainText, promptHtml, usedSettings: currentSettings, usedAssets: thumbAssets, usedElementImages, usedCollection: boundCollectionOf(project.id), videoStorage: { project: bill.project, projectId: bill.id, projectKey: bill.key }, ...(bpAssetRefs ? { bpAssetRefs } : {}), ...(isAtlas ? { via: 'atlas' } : {}), ...(shared ? { pair: shared.pair } : {}) } as any);
   }
   io.sent?.();
 
@@ -1028,7 +1127,8 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
 
     // charged: BytePlus 가 거절이라고 답했으면(4xx · 코드) 생성 전 거절이라 none, 서버가 끊김을 알려 왔으면 그 값(store ChatMessage.charged)
     const post = async (): Promise<{ taskId?: string; error?: string; busy?: boolean; charged?: 'none' | 'unknown' }> => {
-      const res = await fetch(isAtlas ? '/api/atlas/tasks' : taskApiBase(currentSettings.model), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      // 둘 같이 보내기는 짝 id 를 헤더로만 싣는다(서버 시트 보고용) — 몸통에 넣지 않는다(BytePlus 몸통은 그대로 넘어갈 수 있다).
+      const res = await fetch(isAtlas ? '/api/atlas/tasks' : taskApiBase(currentSettings.model), { method: 'POST', headers: { 'Content-Type': 'application/json', ...(shared ? { 'x-seedance-pair': shared.pair.id } : {}) }, body: JSON.stringify(payload) });
       const text = await res.text();
       let data; try { data = JSON.parse(text); } catch { return { error: res.status === 413 ? '파일 크기 초과 (이미지 개당 30MB, 전체 64MB 이하)' : `서버 응답 오류 (${res.status})`, ...(res.status === 413 ? { charged: 'none' as const } : {}) }; }
       if (!res.ok || (data.code !== undefined && data.code !== 0)) {
@@ -1238,6 +1338,100 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
   } finally { io.busy?.(false); }
   // 만든 카드 id — 에이전트 작업함이 진행을 따라가는 데 쓴다. 위에서 멈춘 경우는 undefined.
   return systemMessageIds;
+}
+
+/* ─── 두 모델 같이 보내기(26.12.18~) ─── */
+// 글 하나 · 레퍼런스 한 벌을 두 모델(예: Seedance 2.6 + HappyWan · Seedance + MiniMax)에 한 번에 보낸다. 요청은 모델마다 한 모델 보내기와 똑같이
+// 만든다(prepareSend → executeSend). sendRequest 를 두 번 부르지 않는 까닭: 잠금이 따로 놀고 · A 가 나가 과금된 뒤 B 가 검사에 걸리고 ·
+// 4K 되쓰기에 B 값이 들어가고 · 같은 파일을 두 번 올리고 · 먼저 끝난 쪽이 같이 쓰는 R2 파일을 지우고 · 길 묻기 · R2 확인을 두 번 한다.
+// 순서: ① 개인판 길 · 키 한 번 → ② 두 모델 검사(하나라도 막히면 아무것도 하지 않는다) → ③ 개인판 R2 한 번 → ④ 둘을 같이 — 올리기는 한 번 ·
+// 24시간 서명, 둘 다 올리기를 마치면 R2 를 붙잡고 둘 다 보내기 직전 확인 → A 카드 · 요청 → B 카드 · 요청 → ⑤ 첫 요청이 다 끝나면 붙잡기를 놓는다.
+// 잠금(io.busy)은 처음 · 끝 한 번씩(부르는 쪽 sendLock) — 안쪽은 건드리지 않는다. 4K 되쓰기는 A 만. 카드는 모델마다 N개(A 의 출력 개수) — 모든 카드에 pair.
+// 한쪽 요청이 거절되면 그쪽 카드만 실패로 닫힌다(과금 칸은 평소대로). 옴니는 빠진다. settingsB 는 부르는 쪽이 settingsForModel 로 맞춘 B 설정.
+export async function sendDual(inA: SendInput, settingsB: GenerationSettings, io: SendIO): Promise<{ ids: string[]; pairId: string } | undefined> {
+  io.busy?.(true);
+  try {
+    if (modelProvider(inA.settings.model) === 'gemini' || modelProvider(settingsB.model) === 'gemini') {
+      io.warn('Omni(구글)는 두 모델 같이 보내기를 할 수 없어요 — 한 모델로 보내 주세요.');
+      return;
+    }
+    const inB: SendInput = { ...inA, settings: { ...settingsB, output_count: inA.settings.output_count }, writeBack4k: false };
+    const sides = [inA, inB] as const;
+    const named = (i: 0 | 1, msg: string) => `${MODELS.find(m => m.id === sides[i].settings.model)?.name || sides[i].settings.model}: ${msg}`;
+
+    // ① 개인판 — 보내는 길 · 키를 한 번만 묻는다(두 검사가 같은 길을 본다)
+    if (PERSONAL && !(await syncPersonalRoute(io.warn))) return;
+
+    // ② 두 모델 검사. 알림은 모아 두었다가 — 막힌 쪽 것만 알리거나(그때는 아무것도 하지 않았다), 둘 다 지나가면 다 알린다(예: 4K 를 낮춰 보냄).
+    const notes: string[][] = [[], []];
+    const prepIo = (i: 0 | 1): SendIO => ({ warn: (msg) => notes[i].push(named(i, msg)) });
+    const pA = await prepareSend(inA, prepIo(0), true);
+    if (!pA || pA.kind !== 'send') { notes[0].forEach(n => io.warn(n)); return; }
+    const pB = await prepareSend(inB, prepIo(1), true);
+    if (!pB || pB.kind !== 'send') { notes[1].forEach(n => io.warn(n)); return; }
+
+    // ③ 개인판 R2 — 한 번만
+    if (PERSONAL && (needsR2(pA.currentAssets, pA.mentionedElements) || needsR2(pB.currentAssets, pB.mentionedElements)) && !(await personalR2Ready())) {
+      io.warn(R2_NEEDED_MSG);
+      return;
+    }
+    [...notes[0], ...notes[1]].forEach(n => io.warn(n));
+    if (pA.writeBack !== undefined) useAppStore.getState().updateProjectSettings(pA.project.id, { resolution: pA.writeBack });
+
+    // ④ 둘을 같이
+    const pairId = `pair-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const pair = { id: pairId, models: [pA.settings.model, pB.settings.model] as [string, string] };
+    // R2 붙잡기(server /api/r2-hold — 자동 고치기 · 대기열의 hold 와 같은 길). 먼저 나간 쪽 작업이 빨리 끝나 같이 쓰는 파일을 지우면 뒤에 나가는 쪽이
+    // '파일을 못 받음' 으로 실패한다. 서버가 열쇠 하나에 64개까지 받으니 나눠 붙잡는다. 보내기 전에 서버에 닿아야 해서 기다린다(3초까지).
+    const holdIds: string[] = [];
+    const r2Hold = (body: { id: string; urls: string[]; release?: 'end' }) =>
+      fetch('/api/r2-hold', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { /* 놓쳐도 하루 뒤 저절로 지워진다 */ });
+    const holdAll = async (urls: string[]) => {
+      const uniq = [...new Set(urls)];
+      const jobs: Promise<unknown>[] = [];
+      for (let k = 0; k * 64 < uniq.length; k++) {
+        const id = `${pairId}-${k}`;
+        holdIds.push(id);
+        jobs.push(r2Hold({ id, urls: uniq.slice(k * 64, k * 64 + 64) }));
+      }
+      if (jobs.length) await Promise.race([Promise.all(jobs), new Promise(r => setTimeout(r, 3000))]);
+    };
+    // 문 — 둘 다 올리기를 마치고 오면 붙잡고 · 둘 다 보내기 직전 확인을 한 뒤 A 를 연다. B 는 A 가 카드를 붙인 뒤에 연다(카드 순서 A → B).
+    // 한쪽이 문에 오지 않고 끝나면(올리기 실패 등) 다른 쪽도 열지 않는다.
+    const at: ({ urls: string[]; recheck: () => string } | undefined)[] = [undefined, undefined];
+    let goA!: (go: boolean) => void, goB!: (go: boolean) => void;
+    const gate = [new Promise<boolean>(r => { goA = r; }), new Promise<boolean>(r => { goB = r; })];
+    const ready = (i: 0 | 1) => async (urls: string[], recheck: () => string): Promise<boolean> => {
+      at[i] = { urls, recheck };
+      const [a, b] = at;
+      if (a && b) {
+        await holdAll([...a.urls, ...b.urls]);
+        if (a.recheck() || b.recheck()) { goA(false); goB(false); } else goA(true);
+      }
+      return gate[i];
+    };
+    const r2 = new Map<string, Promise<unknown>>(), el = new Map<string, Promise<unknown>>(), once = new Map<string, Promise<unknown>>();
+    let sentOnce = false;
+    const said = new Set<string>();   // 같이 쓰는 파일이 못 올라가면 두 쪽이 같은 글을 낸다 — 한 번만
+    const runIo = (i: 0 | 1): SendIO => ({
+      warn: (msg) => { if (said.has(msg)) return; said.add(msg); io.warn(named(i, msg)); },
+      sent: () => { if (i === 0) goB(true); if (!sentOnce) { sentOnce = true; io.sent?.(); } },
+    });
+    const runs = [
+      executeSend(pA, runIo(0), { pair, r2, el, once, ready: ready(0) }).finally(() => goB(false)),   // A 가 카드 없이 끝났으면 B 도 보내지 않는다
+      executeSend(pB, runIo(1), { pair, r2, el, once, ready: ready(1) }).finally(() => goA(false)),   // B 가 문에 오지 않고 끝났으면 A 도
+    ];
+    const done = await Promise.allSettled(runs);
+    // ⑤ 첫 요청이 다 끝났다 — 만들어진 작업은 서버가 따로 세고, 대기열 · 자동 고치기로 간 카드는 제 것을 붙잡았다. 놓기는 1분 뒤 지우는 쪽('end')으로 —
+    // 카드의 붙잡기 요청보다 먼저 닿아도 파일이 남게.
+    for (const id of holdIds) void r2Hold({ id, urls: [], release: 'end' });
+    const ids: string[] = [];
+    done.forEach((r, i) => {
+      if (r.status === 'fulfilled') ids.push(...(r.value || []));
+      else io.warn(named(i as 0 | 1, r.reason?.message || String(r.reason)));
+    });
+    return ids.length ? { ids, pairId } : undefined;
+  } finally { io.busy?.(false); }
 }
 
 /* ─── Gemini Omni Flash send (separate provider, sync) ─── */

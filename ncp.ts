@@ -29,7 +29,7 @@ import {
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { makePoster, makePreview, ffmpegPath } from './transcode';
+import { makePoster, makePreview, ffmpegPath, previewLooksPlayable } from './transcode';
 
 const GATEWAY_URL = process.env.SEEDANCE_GATEWAY_URL || 'https://seedance-gateway.production-khu.workers.dev';
 // 개인판(26.10.2005~)은 NCP 를 쓰지 않는다 — 회사 보관소다. 영상도 PC 에 받지 않고 썸네일 한 장만 남긴다(keepPosterOnly, 26.10.2006~).
@@ -230,10 +230,20 @@ function hintKeysFor(provider: Provider, project: string, projectId: string | un
 type IndexRow = { key: string; bucket: string; size: number; at: number; project: string; projectId?: string; local?: string;
   /** 목록 썸네일이 NCP 에 있는가. 없으면 카드가 볼 때 만들어 올린다. */
   poster?: boolean;
-  /** 재생용 H.264 프록시가 있는가. 원본이 이미 H.264 면 'skipped' — 원본을 그대로 쓴다. */
-  preview?: boolean | 'skipped' };
+  /** 재생용 H.264 프록시가 있는가. 원본이 이미 8비트 H.264 · 1080 이하 · SDR 이면 'skipped' — 원본을 그대로 쓴다. false = 예전 판이 적은 실패(26.12.18~ 실패는 이번 실행에만 — previewFailedNow). */
+  preview?: boolean | 'skipped';
+  /** 사본 조리법 판(PREVIEW_V). 없으면 26.12.18 전 사본 — High 10 · 4:4:4 일 수 있어 처음 낼 때 한 번 본다(previewUsable). */
+  pv?: number;
+  /** 썸네일 자리만 있는 줄(putPoster) — 영상은 아직 · 영영 안 올라갔다. 재생 · 받기는 이 줄을 보관본으로 보지 않는다. */
+  stub?: boolean };
 let INDEX_FILE = '';
 const mediaIndex = new Map<string, IndexRow>();
+// 썸네일 자리 줄인가(26.12.18~). 예전 판이 만든 자리 줄은 표시가 없다 — 크기 0 · 로컬 사본 없음으로 알아본다(진짜 보관본은 늘 1KB 넘는다).
+// ★ 보관 도중 카드가 썸네일을 올리면 이 줄이 먼저 생겼고, /api/media 가 이걸 보관본으로 알고 아직 없는 NCP 객체(.mp4 — mov 여도)를
+//   서명해 404 → 카드가 '보관 기간이 지나' 를 띄웠다. 큐도 이 줄을 보고 그 영상의 보관을 건너뛰었다(소급 보관).
+const isStub = (r: IndexRow | undefined) => !!r && (r.stub === true || (!r.size && !r.local));
+// 사본 조리법 판 — 8비트 4:2:0 High · HDR 톤매핑(26.12.18, transcode.ts). 판이 오르면 옛 사본은 처음 낼 때 다시 본다.
+const PREVIEW_V = 2;
 
 export function initNcpIndex(cacheDir: string) {
   INDEX_FILE = path.join(cacheDir, 'media-index.json');
@@ -335,8 +345,15 @@ export function savePosterLocal(taskId: string, body: Buffer): boolean {
   } catch { return false; }
 }
 
+/** 보관본 줄. 썸네일 자리 줄(isStub)은 보관본이 아니라 없는 것으로 답한다 — 확장자 · 로컬 사본 찾기를 그 줄로 하지 않게. */
 export function lookupArchived(taskId: string): IndexRow | undefined {
-  return mediaIndex.get(taskId);
+  const row = mediaIndex.get(taskId);
+  return row && !isStub(row) ? row : undefined;
+}
+
+/** 로컬 재생용 사본 자리(26.12.18~ 올린 뒤에도 지우지 않는다 — 다시 볼 때 NCP 를 안 타게). media-cache 바로 아래라 30일 정리 · 캐시 비우기를 같이 탄다. */
+export function localPreviewPath(taskId: string): string {
+  return path.join(CACHE_DIR, `${String(taskId).replace(/[^A-Za-z0-9._-]/g, '') || 'unknown'}.preview-v${PREVIEW_V}.mp4`);
 }
 
 // ── 아카이브 ────────────────────────────────────────────────────────────────
@@ -367,6 +384,10 @@ async function freshSource(job: Job): Promise<string> {
 // 소급 보관이 히스토리 전체를 다시 보내는데, 이게 없으면 죽은 링크 수백 개를 매 실행
 // 새 작업으로 받아 3번씩 다시 두드린다(포기하면 큐에서 빠지므로 tries 가 0 으로 리셋된다).
 const gaveUp = new Set<string>();
+// 이번 실행에서 포기한 작업(원본 주소째, 26.12.18~). 카드는 이것을 '보관 기간이 지남' 이 아니라 '아직 보관하지 못함 — 다시 시도' 로
+// 말하고(/api/media 409 archive_gave_up), 다시 시도하면 다시 줄 세운다(requeueGaveUp). 디스크에는 안 남긴다 — 다음 실행에서 포기한
+// 것은 예전처럼 '없음' 이다(그땐 링크도 죽었다).
+const gaveUpNow = new Map<string, Job>();
 let QUEUE_FILE = '';
 let DEAD_FILE = '';
 let CACHE_DIR = '';
@@ -400,6 +421,21 @@ export function initNcpQueue(cacheDir: string) {
       }
     }
   } catch { /* best-effort */ }
+
+  // 파생물(썸네일 · 재생용 사본)을 못 만들고 꺼진 보관본 — 사본 줄은 메모리라 끄면 사라진다. 사흘 안쪽 · 로컬 사본이 남은 것만 다시.
+  if (!PERSONAL) setTimeout(() => {
+    try {
+      const now = Date.now();
+      let n = 0;
+      for (const [taskId, row] of mediaIndex) {
+        if (isStub(row) || row.preview !== undefined || now - row.at > 3 * 24 * 3600_000) continue;
+        if (!row.local || !fs.existsSync(row.local)) continue;
+        enqueueDerivatives(taskId, row.local);
+        n++;
+      }
+      if (n) console.log(`[NCP] 파생물 못 만든 보관본 ${n}건 — 다시 줄 세움`);
+    } catch { /* best-effort */ }
+  }, 30000).unref?.();
 }
 
 function saveQueue() {
@@ -422,7 +458,8 @@ function saveDead() {
  */
 export function enqueueArchive(job: Omit<Job, 'tries'>) {
   if (!job.taskId) return;
-  if (mediaIndex.has(job.taskId) || running.has(job.taskId)) return;
+  // 썸네일 자리 줄(isStub)은 보관본이 아니다 — 그 줄 때문에 보관을 건너뛰면 영상이 영영 안 올라간다.
+  if (lookupArchived(job.taskId) || running.has(job.taskId)) return;
   // 포기한 건 다시 받지 않는다. 단 로컬 사본이 딸려 왔다면 이야기가 다르다 —
   // 링크가 죽었어도 파일이 있으면 올릴 수 있다.
   if (gaveUp.has(job.taskId) && !(job.localPath && fs.existsSync(job.localPath))) return;
@@ -496,6 +533,81 @@ function stallGuard(ms: number, what: string) {
   return { signal: ac.signal, tap, done: () => clearTimeout(timer) };
 }
 const STALL_MS = 60 * 1000;
+// 한 번 시도 안에서 이어받기 몇 번까지(진척이 있을 때만 — 0바이트로 멈추면 바로 실패로 센다).
+const RESUME_MAX = 6;
+// 원본 주소가 죽었다(403 · 404 · 410) — failArchive 가 이것만 '링크 만료' 로 센다. 멈춤 · 끊김은 일시적인 것.
+const deadError = (status: number) => Object.assign(new Error(`원본 다운로드 실패 (HTTP ${status})`), { dead: [403, 404, 410].includes(status) });
+
+/**
+ * 원본을 .part 로 받고 다 받은 뒤 rename 한다(26.12.18~ 멈추면 이어받기).
+ * 예전엔 60초 멈춤 감시자가 끊으면 처음부터 다시였다 — HappyWan mov(30초 ≈ 1GB)는 느린 회선에서 몇 번을 끊겨도 0 부터라 세 번 만에
+ * 포기했고, 그동안 다른 영상의 보관 · 사본이 줄에 막혔다. 이제 받은 만큼(.part 크기)부터 Range 로 잇는다. 서버가 Range 를
+ * 무시하고 200 으로 처음부터 주면 그 답으로 덮어쓴다(시작 위치가 다른 206 이면 버리고 처음부터).
+ * .part 는 도중에 죽어도 남는다 — 다음 시도(10분 뒤 · 다시 켬)가 거기서 잇는다(1시간 넘은 것은 initNcpQueue 가 치운다).
+ */
+async function downloadOriginal(job: Job, local: string) {
+  const part = `${local}.part`;
+  let resumes = 0;
+  for (;;) {
+    const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
+    const g = stallGuard(STALL_MS, '원본 다운로드');
+    const get = (u: string) => fetch(u, { signal: g.signal, ...(have > 0 ? { headers: { Range: `bytes=${have}-` } } : {}) });
+    let r: Response;
+    try {
+      r = await get(job.sourceUrl!);
+      if (!r.ok) {
+        // 죽은 주소(403 · 410)면 그 회사에 다시 물어 새 주소로 한 번 더(freshSource — MiniMax 만 단다). 없으면 예전처럼 실패.
+        if (r.status === 403 || r.status === 410) {
+          const fresh = await freshSource(job);
+          if (fresh) {
+            try { await r.body?.cancel(); } catch { /* 버림 */ }
+            r = await get(fresh);
+          }
+        }
+      }
+    } catch (e) { g.done(); throw e; }
+    // 이어받을 자리가 이미 끝(416) · 엉뚱한 자리의 206 — .part 를 버리고 처음부터(한 번).
+    const start = Number(/^bytes (\d+)-/.exec(r.headers.get('content-range') || '')?.[1] ?? -1);
+    if (have > 0 && (r.status === 416 || (r.status === 206 && start !== have))) {
+      g.done();
+      try { await r.body?.cancel(); } catch { /* 버림 */ }
+      fs.rmSync(part, { force: true });
+      if (++resumes > RESUME_MAX) throw new Error(`이어받기 자리가 맞지 않습니다 (HTTP ${r.status})`);
+      continue;
+    }
+    if (!r.ok || !r.body) { g.done(); throw deadError(r.status); }
+    const append = have > 0 && r.status === 206;
+    if (have > 0 && !append) console.log(`[NCP] ${job.taskId} 원본 서버가 이어받기를 안 받아 처음부터 (HTTP ${r.status})`);
+    const total = append
+      ? Number(/\/(\d+)$/.exec(r.headers.get('content-range') || '')?.[1] || 0)
+      : Number(r.headers.get('content-length') || 0);
+    const ws = fs.createWriteStream(part, { flags: append ? 'a' : 'w' });
+    try {
+      await pipeline(Readable.fromWeb(r.body as any), g.tap, ws);
+    } catch (e: any) {
+      g.done();
+      // 파일이 다 닫힌 뒤에 크기를 잰다 — 늦게 내려간 쓰기가 다음 이어받기 뒤에 붙으면 바이트가 겹친다.
+      if (!ws.closed) await new Promise<void>(res => { const t = setTimeout(res, 5000); ws.once('close', () => { clearTimeout(t); res(); }); });
+      const now = fs.existsSync(part) ? fs.statSync(part).size : 0;
+      // 이번에 조금이라도 받았으면 그 자리부터 잇는다. 0바이트로 멈췄으면 실패로 센다(다음 사이클에 다시 — .part 는 남는다).
+      if (now > (append ? have : 0) && ++resumes <= RESUME_MAX) {
+        console.log(`[NCP] ${job.taskId} 원본 받기 끊김 — ${(now / 1048576).toFixed(1)}MB 부터 이어받기 (${resumes}/${RESUME_MAX}): ${e?.message || e}`);
+        continue;
+      }
+      throw e;
+    }
+    g.done();
+    const got = fs.statSync(part).size;
+    if (got < 1024) { fs.rmSync(part, { force: true }); throw new Error(`받은 파일이 너무 작습니다 (${got}B)`); }
+    // 끝까지 왔는데 모자라다(본문이 조용히 끝남) — 남은 만큼 잇는다.
+    if (total > 0 && got < total) {
+      if (++resumes <= RESUME_MAX) continue;
+      throw new Error(`받은 크기가 모자랍니다 (${got}/${total}B)`);
+    }
+    fs.renameSync(part, local);
+    return;
+  }
+}
 
 // 1. 로컬 사본을 확보한다. 이게 있어야 (a) 프리뷰가 즉시 뜨고 (b) 업로드가 실패해도 원본 URL 이 죽은 뒤에 재시도할 수 있다.
 //    (개인판은 쓰지 않는다 — keepPosterOnly.)
@@ -509,29 +621,7 @@ async function ensureLocalCopy(job: Job): Promise<string> {
       const safeName = String(job.taskId).replace(/[^A-Za-z0-9._-]/g, '') || 'unknown';
       const safeExt = /^\.[A-Za-z0-9]{1,5}$/.test(job.ext) ? job.ext : '.mp4';
       local = path.join(CACHE_DIR, `${safeName}${safeExt}`);
-      if (!fs.existsSync(local)) {
-        const g = stallGuard(STALL_MS, '원본 다운로드');
-        let r: Response;
-        try { r = await fetch(job.sourceUrl, { signal: g.signal }); }
-        catch (e) { g.done(); throw e; }
-        // 죽은 주소(403 · 410)면 그 회사에 다시 물어 새 주소로 한 번 더(freshSource — MiniMax 만 단다). 없으면 예전처럼 실패.
-        if (r.status === 403 || r.status === 410) {
-          const fresh = await freshSource(job);
-          if (fresh) {
-            try { await r.body?.cancel(); } catch { /* 버림 */ }
-            try { r = await fetch(fresh, { signal: g.signal }); } catch (e) { g.done(); throw e; }
-          }
-        }
-        if (!r.ok || !r.body) { g.done(); throw new Error(`원본 다운로드 실패 (HTTP ${r.status})`); }
-        // .part 로 받고 나서 rename 한다. 도중에 죽으면 잘린 파일이 남는데, 그게
-        // 최종 이름을 갖고 있으면 다음에 "이미 있다"고 판단해 그대로 영상으로 쓰인다.
-        const part = `${local}.part`;
-        try { await pipeline(Readable.fromWeb(r.body as any), g.tap, fs.createWriteStream(part)); }
-        finally { g.done(); }
-        const got = fs.statSync(part).size;
-        if (got < 1024) { fs.rmSync(part, { force: true }); throw new Error(`받은 파일이 너무 작습니다 (${got}B)`); }
-        fs.renameSync(part, local);
-      }
+      if (!fs.existsSync(local)) await downloadOriginal(job, local);
       job.localPath = local;
       saveQueue();
     }
@@ -548,11 +638,15 @@ function failArchive(job: Job, label: string, e: any) {
     // 않는다. 반대로 소스가 URL 뿐인데 세 번 실패했다면 그 링크는 이미 만료된 것이고
     // 더 해볼 수 있는 게 없다 — 큐에 남겨두면 10분마다 죽은 링크를 영원히 두드린다.
     // (앱 실행 시 소급 보관에서 24시간 지난 옛 영상들이 여기로 들어온다.)
-    if (job.tries >= 3 && !(job.localPath && fs.existsSync(job.localPath))) {
+    // 26.12.18~ 링크가 죽었다고 답한 것(403 · 404 · 410 — e.dead)만 세 번에 포기한다. 멈춤 · 끊김은 이어받기(.part)가 있어 여섯 번까지 —
+    // 큰 원본을 느린 회선으로 받다 세 번 끊겼다고 살아 있는 링크를 버리지 않게(24시간이 지나면 링크가 죽어 그때 dead 로 끝난다).
+    if (job.tries >= (e?.dead ? 3 : 6) && !(job.localPath && fs.existsSync(job.localPath))) {
       queue.delete(job.taskId);
       gaveUp.add(job.taskId);
+      // 링크가 죽어서 포기한 것은 다시 시도해도 같다 — '보관 기간이 지남' 쪽(archiveState 'dead')으로 둔다.
+      if (!e?.dead) gaveUpNow.set(job.taskId, { ...job });
       saveDead();
-      console.warn(`[NCP] 포기 ${label} — 원본 링크가 만료된 것으로 보입니다`);
+      console.warn(`[NCP] 포기 ${label} — ${e?.dead ? '원본 링크가 만료된 것으로 보입니다' : '원본을 끝내 받지 못했습니다'}`);
     }
     saveQueue();
 }
@@ -647,14 +741,19 @@ async function archiveOne(job: Job) {
       throw new Error(`업로드 크기 불일치 (보낸 ${size}B / 저장된 ${head.ContentLength}B)`);
     }
 
-    mediaIndex.set(job.taskId, { key, bucket: ncp.bucket, size, at: Date.now(), project: job.project, ...(pid ? { projectId: pid } : {}), local });
+    // 썸네일 자리 줄(putPoster)이 같은 자리에 썸네일을 이미 올렸으면 그 표시는 이어받는다(다시 만들지 않게).
+    const prev = mediaIndex.get(job.taskId);
+    const keepPoster = !!prev?.poster && prev.key.replace(/\.[A-Za-z0-9]+$/, '') === key.replace(/\.[A-Za-z0-9]+$/, '');
+    mediaIndex.set(job.taskId, { key, bucket: ncp.bucket, size, at: Date.now(), project: job.project, ...(pid ? { projectId: pid } : {}), local, ...(keepPoster ? { poster: true } : {}) });
     saveIndex();
     queue.delete(job.taskId);
+    gaveUpNow.delete(job.taskId);
     saveQueue();
     console.log(`[NCP] 보관 완료 ${key} — ${(size / 1048576).toFixed(1)}MB, ${((Date.now() - t0) / 1000).toFixed(1)}초`);
 
     // 파생물은 마스터가 안전해진 뒤에 만든다. 실패해도 원본은 이미 올라가 있다.
-    await makeDerivatives(job.taskId, local, key);
+    // 26.12.18~ 따로 줄을 선다 — 예전엔 여기서 기다려서, 1GB mov 의 사본을 만드는 몇 분 동안 다음 영상의 보관(과 그 사본)이 다 막혔다.
+    enqueueDerivatives(job.taskId, local);
   } catch (e: any) {
     failArchive(job, key, e);
   }
@@ -672,11 +771,61 @@ export function pendingSource(taskId: string): { localPath?: string; sourceUrl?:
   const j = queue.get(taskId);
   return j ? { localPath: j.localPath, sourceUrl: j.sourceUrl, ext: j.ext } : null;
 }
+/** 이번 실행에서 보관을 포기한 작업의 원본 주소(26.12.18~) — 링크가 아직 살아 있으면 재생 · 받기는 거기서 한다. */
+export function gaveUpSource(taskId: string): { sourceUrl?: string; ext?: string } | null {
+  const j = gaveUpNow.get(taskId);
+  return j ? { sourceUrl: j.sourceUrl, ext: j.ext } : null;
+}
+/**
+ * 보관 상태(26.12.18~) — /api/media · /preview 가 '없음' 의 까닭을 카드에 알린다.
+ *   archived 보관됨 · running 지금 받는 · 올리는 중 · queued 줄에 있음 · gave_up 이번 실행에서 포기(다시 시도 가능)
+ *   dead 예전에 포기(링크 만료) · none 모름(색인 없음 — 재설치 · 아주 옛 영상)
+ */
+export type ArchiveState = 'archived' | 'running' | 'queued' | 'gave_up' | 'dead' | 'none';
+export function archiveState(taskId: string): ArchiveState {
+  if (lookupArchived(taskId)) return 'archived';
+  if (running.has(taskId)) return 'running';
+  if (queue.has(taskId)) return 'queued';
+  if (gaveUpNow.has(taskId)) return 'gave_up';
+  if (gaveUp.has(taskId)) return 'dead';
+  return 'none';
+}
+/** 카드의 '다시 시도' — 이번 실행에서 포기한 보관을 다시 줄 세운다. 다시 세웠으면 true. */
+export function requeueGaveUp(taskId: string): boolean {
+  const job = gaveUpNow.get(taskId);
+  if (!job || lookupArchived(taskId)) return false;
+  gaveUpNow.delete(taskId);
+  gaveUp.delete(taskId);
+  saveDead();
+  queue.set(taskId, { ...job, tries: 0 });
+  saveQueue();
+  console.log(`[NCP] 포기했던 보관을 다시 줄 세움 ${taskId}`);
+  void drain();
+  return true;
+}
+// 썸네일 자리 줄의 영상이 NCP 에 없던 때 — 잠깐은 다시 묻지 않는다(<video> 는 Range 요청마다 온다).
+const stubMiss = new Map<string, number>();
 export async function presignArchived(taskId: string): Promise<string | null> {
   const row = mediaIndex.get(taskId);
   if (!row) return null;
   const ncp = await ensureNcp();
   if (!ncp) return null;
+  if (isStub(row)) {
+    // 썸네일만 먼저 올라간 줄(26.12.18~). 아직 받거나 올리는 중이면 보관본이 아니다 — 부르는 쪽이 큐의 원본으로 간다.
+    // 큐에 없으면 다른 PC 가 올렸을 수 있다: 그 자리에 정말 있으면(HEAD) 진짜 줄로 고친다.
+    if (queue.has(taskId) || running.has(taskId)) return null;
+    if ((stubMiss.get(taskId) || 0) > Date.now()) return null;
+    try {
+      const head = await ncp.client.send(new HeadObjectCommand({ Bucket: row.bucket, Key: row.key }));
+      const size = Number(head.ContentLength) || 0;
+      if (size < 1024) throw new Error('빈 객체');
+      row.size = size; delete row.stub; saveIndex();
+      stubMiss.delete(taskId);
+    } catch {
+      stubMiss.set(taskId, Date.now() + 60_000);
+      return null;
+    }
+  }
   return getSignedUrl(ncp.client, new GetObjectCommand({ Bucket: row.bucket, Key: row.key }), {
     expiresIn: ncp.presignExpires,
   });
@@ -823,7 +972,7 @@ export function archiveStats() {
   return {
     ready: Boolean(cur),
     bucket: cur?.bucket || null,
-    archived: mediaIndex.size,
+    archived: [...mediaIndex.values()].filter(r => !isStub(r)).length,   // 썸네일 자리 줄은 빼고
     pending: queue.size,
     failing: [...queue.values()].filter(j => j.tries > 0).length,
     gaveUp: gaveUp.size, // 링크가 만료돼 되살릴 수 없다고 판단한 건수
@@ -874,9 +1023,11 @@ export async function putPoster(
     if (row) { row.poster = true; saveIndex(); }
     else {
       // 영상 보관이 아직/영영 안 된 경우에도 포스터는 남을 수 있다. 그 자리를 만들어 둔다.
+      // ★ 자리 줄(stub)이다 — 재생 · 받기 · 보관 큐는 이 줄을 보관본으로 보지 않는다(isStub). 예전엔 보관 도중 이 줄이 생기면
+      //   /api/media 가 아직 없는 NCP 객체를 서명해 404 → 카드가 '보관 기간이 지나' 를 띄웠다(26.12.18 HappyWan 큰 영상).
       mediaIndex.set(taskId, {
         key: objectKeyFor(provider, archiveFolder(project, projectId), taskId, '.mp4'),
-        bucket: ncp.bucket, size: 0, at: Date.now(), project, ...(projectId ? { projectId } : {}), poster: true,
+        bucket: ncp.bucket, size: 0, at: Date.now(), project, ...(projectId ? { projectId } : {}), poster: true, stub: true,
       });
       saveIndex();
     }
@@ -916,8 +1067,11 @@ export async function presignPoster(
 }
 
 /** 재생용 프록시가 준비돼 있는가. 'skipped' 는 원본이 이미 H.264 라 만들 필요가 없던 경우. */
+// 이번 실행에서 사본 만들기가 실패한 작업(26.12.18~) — 카드가 기다리기를 멈추게 false 로 답한다. 색인에는 안 적는다(다음 실행의
+// 다시 줄 세우기가 한 번 더 해 본다 — 바쁜 PC 의 시간 초과 같은 일시적 실패를 영구로 굳히지 않게).
+const previewFailedNow = new Set<string>();
 export function previewState(taskId: string): boolean | 'skipped' | undefined {
-  return mediaIndex.get(taskId)?.preview;
+  return mediaIndex.get(taskId)?.preview ?? (previewFailedNow.has(taskId) ? false : undefined);
 }
 
 /** 프록시 서명 URL. 없으면 null — 호출부는 마스터로 넘어간다. */
@@ -930,6 +1084,91 @@ export async function presignPreview(taskId: string): Promise<string | null> {
   return getSignedUrl(ncp.client, new GetObjectCommand({ Bucket: ncp.bucket, Key: key }), {
     expiresIn: ncp.presignExpires,
   });
+}
+
+/**
+ * 사본을 내도 되나(26.12.18~). 26.12.18 전 사본은 원본 모양을 따라 High 10(4K HEVC Main10) · High 4:4:4(ProRes 4444)로
+ * 나와 크롬이 못 풀었다 — 사본이 있어도 화면이 안 나온 까닭. 판(pv)이 없는 사본은 처음 낼 때 한 번 머리만 읽어 보고
+ * (로컬이면 디스크, 아니면 NCP — ffmpeg 이 moov 만 읽는다), 못 푸는 모양이면 지우고 다시 만들게 줄 세운 뒤 false 를 준다.
+ * 그동안 카드는 '사본 만드는 중' 으로 기다린다. 읽지 못하면 예전처럼 낸다(true).
+ */
+const previewChecks = new Map<string, Promise<boolean>>();
+export function previewUsable(taskId: string): Promise<boolean> {
+  const row = mediaIndex.get(taskId);
+  if (!row || row.preview !== true) return Promise.resolve(false);
+  if (row.pv === PREVIEW_V) return Promise.resolve(true);
+  const running0 = previewChecks.get(taskId);
+  if (running0) return running0;
+  const p = (async () => {
+    const lp = localPreviewPath(taskId);
+    const src = fs.existsSync(lp) ? lp : await presignPreview(taskId);
+    if (!src) return true;
+    const ok = await previewLooksPlayable(src);
+    const cur = mediaIndex.get(taskId);
+    if (ok === null || !cur) return true;
+    if (ok) { cur.pv = PREVIEW_V; saveIndex(); return true; }
+    cur.preview = undefined; delete cur.pv; saveIndex();
+    try { fs.rmSync(lp, { force: true }); } catch { /* 다음에 */ }
+    console.log(`[NCP] 옛 재생용 사본이 크롬이 못 푸는 모양(10비트 · 4:4:4)이라 다시 만듭니다 ${taskId}`);
+    enqueueDerivatives(taskId, '', true);
+    return false;
+  })().catch(() => true).finally(() => previewChecks.delete(taskId));
+  previewChecks.set(taskId, p);
+  return p;
+}
+
+// ── 파생물 줄(26.12.18~) ──────────────────────────────────────────────────────
+// 보관 줄과 따로 돈다 — 보관은 다음 영상을 받으러 가고, 사본은 여기서 하나씩. ffmpeg 은 transcode.ts 가 앱 전체에서 한 번에 하나만
+// 돌린다(runHeavy) — 줄이 둘이어도 PC 가 인코딩 둘을 같이 돌리지 않는다. 메모리 줄이다(끄면 사라짐 — 켤 때 initNcpQueue 가 다시 줄 세운다).
+type DerivJob = { taskId: string; local: string; fetchMaster: boolean };
+const derivQueue: DerivJob[] = [];
+let derivRunning = false;
+function enqueueDerivatives(taskId: string, local: string, fetchMaster = false) {
+  if (PERSONAL) return;
+  if (derivQueue.some(j => j.taskId === taskId)) return;
+  derivQueue.push({ taskId, local, fetchMaster });
+  void runDerivatives();
+}
+async function runDerivatives() {
+  if (derivRunning) return;
+  derivRunning = true;
+  try {
+    for (let job; (job = derivQueue.shift());) {
+      try {
+        const row = mediaIndex.get(job.taskId);
+        if (!row || isStub(row)) continue;
+        let local = job.local && fs.existsSync(job.local) ? job.local : (row.local && fs.existsSync(row.local) ? row.local : '');
+        if (!local && job.fetchMaster && row.preview === undefined) local = await fetchMasterToCache(job.taskId, row);
+        if (!local) continue;
+        await makeDerivatives(job.taskId, local, row.key);
+      } catch (e: any) { console.warn(`[NCP] 파생물 실패 ${job.taskId}: ${e?.message || e}`); }
+    }
+  } finally { derivRunning = false; }
+}
+
+/** 옛 사본을 다시 만들 원본 — 이 PC 에 사본이 없으면 NCP 에서 media-cache 로 받아 로컬 사본으로 삼는다(30일 정리를 같이 탄다). */
+async function fetchMasterToCache(taskId: string, row: IndexRow): Promise<string> {
+  const url = await presignArchived(taskId);
+  if (!url) return '';
+  const safe = String(taskId).replace(/[^A-Za-z0-9._-]/g, '') || 'unknown';
+  const ext = (row.key.match(/\.[A-Za-z0-9]{1,5}$/) || ['.mp4'])[0];
+  const local = path.join(CACHE_DIR, `${safe}${ext}`);
+  if (fs.existsSync(local)) return local;
+  const part = `${local}.part`;
+  const g = stallGuard(STALL_MS, '보관본 받기');
+  try {
+    const r = await fetch(url, { signal: g.signal });
+    if (!r.ok || !r.body) return '';   // 404 = 보관 기간이 이미 끝났다
+    await pipeline(Readable.fromWeb(r.body as any), g.tap, fs.createWriteStream(part));
+  } catch (e: any) {
+    try { fs.rmSync(part, { force: true }); } catch { /* 임시 */ }
+    console.warn(`[NCP] 보관본 받기 실패 ${taskId}: ${e?.message || e}`);
+    return '';
+  } finally { g.done(); }
+  fs.renameSync(part, local);
+  const cur = mediaIndex.get(taskId);
+  if (cur) { cur.local = local; saveIndex(); }
+  return local;
 }
 
 /**
@@ -963,22 +1202,35 @@ async function makeDerivatives(taskId: string, local: string, key: string) {
   }
 
   if (row?.preview === undefined) {
-    const out = `${base}.preview.mp4`;
+    // 26.12.18~ 사본은 media-cache 에 남긴다(localPreviewPath — /preview 가 디스크에서 바로 낸다). .part 로 만들고, NCP 에 올린 뒤에
+    // 이름을 바꾼다 — 화면이 '사본 있음' 을 보는 때가 색인(preview: true)과 같게. 올리기가 실패해도 이름은 바꾼다(이 PC 에서는 튼다).
+    const final = localPreviewPath(taskId), part = `${final}.part`;
     try {
-      const r0 = await makePreview(local, out);
+      // 지난번에 만들고 못 올린 사본이 있으면 다시 만들지 않고 올리기만.
+      const r0 = fs.existsSync(final) ? 'made' : (fs.rmSync(part, { force: true }), await makePreview(local, part));
+      const r = mediaIndex.get(taskId);
       if (r0 === 'skipped') {
-        const r = mediaIndex.get(taskId); if (r) { r.preview = 'skipped'; saveIndex(); }
-        console.log('[NCP] 프록시 불필요 (원본이 이미 H.264)');
-      } else if (r0 === 'made') {
-        const size = fs.statSync(out).size;
-        await ncp.client.send(new PutObjectCommand({
-          Bucket: ncp.bucket, Key: key.replace(/\.[A-Za-z0-9]+$/, '.preview.mp4'),
-          Body: fs.readFileSync(out), ContentType: 'video/mp4',
-        }));
-        const r = mediaIndex.get(taskId); if (r) { r.preview = true; saveIndex(); }
-        console.log(`[NCP] 프록시 ${(size / 1048576).toFixed(1)}MB (H.264 · 어디서나 재생)`);
+        if (r) { r.preview = 'skipped'; saveIndex(); }
+        console.log('[NCP] 프록시 불필요 (원본이 이미 8비트 H.264 · 1080 이하 · SDR)');
+      } else if (r0 === 'failed') {
+        previewFailedNow.add(taskId);   // 카드는 '사본 없음' 으로 기다리기를 멈춘다(색인은 그대로 — 다음 실행에 다시)
+      } else {
+        const file = fs.existsSync(part) ? part : final;
+        const size = fs.statSync(file).size;
+        let uploaded = false;
+        try {
+          await ncp.client.send(new PutObjectCommand({
+            Bucket: ncp.bucket, Key: key.replace(/\.[A-Za-z0-9]+$/, '.preview.mp4'),
+            Body: fs.readFileSync(file), ContentType: 'video/mp4',
+          }));
+          uploaded = true;
+        } catch (e: any) { console.warn('[NCP] 프록시 업로드 실패:', e?.message); }
+        if (file === part) fs.renameSync(part, final);
+        const cur = mediaIndex.get(taskId);
+        if (cur && uploaded) { cur.preview = true; cur.pv = PREVIEW_V; saveIndex(); }
+        console.log(`[NCP] 프록시 ${(size / 1048576).toFixed(1)}MB (8비트 H.264 High · 어디서나 재생)${uploaded ? '' : ' — 이 PC 에만'}`);
       }
-    } catch (e: any) { console.warn('[NCP] 프록시 업로드 실패:', e?.message); }
-    finally { try { fs.rmSync(out, { force: true }); } catch {} }
+    } catch (e: any) { console.warn('[NCP] 프록시 실패:', e?.message); }
+    finally { try { fs.rmSync(part, { force: true }); } catch {} }
   }
 }

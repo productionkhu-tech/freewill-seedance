@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalS
 import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn } from '../store';
 import { fileBaseName, modelAudioAlways, modelNoAdaptive } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
+import { settingsForModel, refFit, ensureAssetMeta, type GenerationSettings } from '../store';
+import { dualFit, dualCommon, applyTaskConstraints } from '../store';
 import { Settings, Image as ImageIcon, Video, Music, Trash2, Plus, Upload, ChevronDown, GripVertical, RefreshCw, Layers, FolderOpen, PanelLeft, PanelRight, ShieldCheck, ShieldAlert, ShieldOff } from 'lucide-react';
 import { PERSONAL } from '../lib/edition';
 import { certifiedAssetUrl, checkSamePhoto, knownBpScope, panelBpState, registeredPhotos } from '../lib/bp-assets';
@@ -251,7 +253,27 @@ function AssetRow({ asset, name, locked, bpOk, onReplaceFile, onRemove, dragOver
 
 const MODES = GENERATION_MODES;   // store.ts (위 주석)
 
-function CustomSelect({ value, options, onChange, placeholder }: { value: string, options: {id: string, name: string}[], onChange: (val: string) => void, placeholder?: string }) {
+// 모델 바꾸기 안내(26.12.18~) — Model 칸 바로 아래. 바꾼 설정 · 뺀 레퍼런스와 까닭, 빼도 안 풀리는 것(빨강). 되돌리기는 바꾸기 전 모델 ·
+// 설정 통째 · 레퍼런스 목록 그대로(id · 순서 · 역할 · 주소 · 모양 — 다시 올리지 않는다). 닫힘: 확인 · 다음 모델 바꾸기 · 보내기 · 초기화.
+type SwitchNote = {
+  projectId: string;
+  title: string;
+  lines: string[];
+  blockers: string[];
+  // dual: 바꾸면서 동시 생성을 맞바꾸거나 껐으면 그 전 값(되돌리기가 같이 되살린다). 안 건드렸으면 없음.
+  undo: { settings: GenerationSettings; assets: Asset[]; dual?: { model: string | undefined } };
+  lastMsgId: string;   // 이 값이 바뀌면(보냄) 닫는다
+};
+// 작성 칸 알약(26.12.18~) — 모델을 바꾸며 뺀 레퍼런스의 알약을 되돌리기에서 다시 살린다. ChatArea 가 듣는다:
+// before = 바꾸기 직전 작성 칸을 적어 둠 · undo = 그 뒤로 작성 칸을 안 고쳤으면 적어 둔 것으로 · dismiss = 버림.
+const modelSwitchEvent = (projectId: string, phase: 'before' | 'undo' | 'dismiss') =>
+  window.dispatchEvent(new CustomEvent('seedance:model-switch', { detail: { projectId, phase } }));
+const ROLE_LABEL: Record<string, string> = {
+  first_frame: '시작 프레임', last_frame: '끝 프레임', reference_image: '이미지 레퍼런스', reference_video: '영상 레퍼런스', reference_audio: '오디오 레퍼런스',
+};
+
+// disabled(26.12.18~ 동시 생성의 비율): 그 값을 못 고르는 까닭 — 흐리게 · 누를 수 없음 · 까닭은 마우스를 올리면.
+function CustomSelect({ value, options, onChange, placeholder }: { value: string, options: {id: string, name: string, disabled?: string}[], onChange: (val: string) => void, placeholder?: string }) {
   const [isOpen, setIsOpen] = useState(false);
   // With a placeholder, an unmatched value (e.g. '') shows the greyed placeholder text
   // instead of silently falling back to the first option (which would look "selected").
@@ -277,7 +299,12 @@ function CustomSelect({ value, options, onChange, placeholder }: { value: string
               transition={{ duration: 0.15, ease: "easeOut" }}
               className="absolute z-50 w-full mt-1 bg-white dark:bg-[#1c1c1e] border border-gray-200 rounded-[11px] shadow-xl overflow-hidden"
             >
-              {options.map(opt => (
+              {options.map(opt => opt.disabled ? (
+                <div key={opt.id} aria-disabled data-option-disabled={opt.id} title={opt.disabled}
+                  className={`w-full text-left px-3 py-2 text-[14px] text-gray-300 cursor-not-allowed select-none ${value === opt.id ? 'bg-[#f0f0f2] dark:bg-[#2e2e31] font-medium' : ''}`}>
+                  {opt.name}
+                </div>
+              ) : (
                 <button
                   key={opt.id}
                   onClick={() => { onChange(opt.id); setIsOpen(false); }}
@@ -318,13 +345,16 @@ function SoonBadge() {
 // 모델이 열 개를 넘어 목록이 길다 — 열 때 버튼 아래(모자라면 위)에 남은 높이만큼만 펴고 안에서 굴린다. 고른 모델이 가운데 오게.
 // 회사가 하나만 보여도 머리줄은 그린다(목록 모양이 늘 같게).
 // soon(26.12.17~) — 출시 예정 모델: 목록에 흐리게 보이고 누를 수 없다(고른 칸으로도 안 보임 — 저장값이 그 모델이면 placeholder).
-function ModelSelect({ value, options, onChange, placeholder }: { value: string, options: { id: string, name: string, provider?: string, soon?: boolean }[], onChange: (val: string) => void, placeholder?: string }) {
+// 동시 생성의 두 번째 모델 칸(26.12.18~, dual): 칸 · 줄 표시가 data-dual-select · data-dual-option 이다(첫 모델 칸과 안 섞이게). blocked = 지금 설정 · 레퍼런스로
+// 같이 못 보내는 까닭 — 흐리게 · 누를 수 없음 · 이름 아래 회색 한 줄. 고른 값이면 칸에는 그대로 보인다(빨간 줄은 패널이 그린다). defaultOpen = 처음 그릴 때 연다.
+function ModelSelect({ value, options, onChange, placeholder, dual, defaultOpen }: { value: string, options: { id: string, name: string, provider?: string, soon?: boolean, blocked?: string }[], onChange: (val: string) => void, placeholder?: string, dual?: boolean, defaultOpen?: boolean }) {
   const [isOpen, setIsOpen] = useState(false);
   const [drop, setDrop] = useState({ up: false, max: 360 });
   const btnRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const selected = options.find(o => o.id === value && !o.soon) || (placeholder ? null : options.find(o => !o.soon) || null);
   const groups = groupModelsByCompany(options);
+  const optAttr = dual ? 'data-dual-option' : 'data-model-option';
   const open = () => {
     const r = btnRef.current?.getBoundingClientRect();
     if (r) {
@@ -334,11 +364,12 @@ function ModelSelect({ value, options, onChange, placeholder }: { value: string,
     }
     setIsOpen(true);
   };
+  useEffect(() => { if (defaultOpen) open(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   // 열자마자 고른 모델을 목록 가운데로(그리기 전에 — 굴러가는 게 보이지 않게. 전역 smooth 스크롤은 이 목록만 끈다)
   useLayoutEffect(() => {
     const list = listRef.current;
     if (!isOpen || !list) return;
-    const el = [...list.querySelectorAll<HTMLElement>('[data-model-option]')].find(e => e.dataset.modelOption === value);
+    const el = [...list.querySelectorAll<HTMLElement>(`[${optAttr}]`)].find(e => e.getAttribute(optAttr) === value);
     if (el) list.scrollTop = Math.max(0, el.offsetTop - (list.clientHeight - el.offsetHeight) / 2);
   }, [isOpen]);
 
@@ -347,7 +378,8 @@ function ModelSelect({ value, options, onChange, placeholder }: { value: string,
       <button
         ref={btnRef}
         type="button"
-        data-model-select
+        data-model-select={dual ? undefined : true}
+        data-dual-select={dual ? true : undefined}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         onClick={() => (isOpen ? setIsOpen(false) : open())}
@@ -396,13 +428,30 @@ function ModelSelect({ value, options, onChange, placeholder }: { value: string,
                         <span className="truncate">{opt.name}</span>
                         <SoonBadge />
                       </div>
+                    ) : opt.blocked ? (
+                      <div
+                        key={opt.id}
+                        role="option"
+                        aria-selected={value === opt.id}
+                        aria-disabled
+                        {...{ [optAttr]: opt.id }}
+                        data-dual-blocked={dual ? true : undefined}
+                        title={opt.blocked}
+                        className={`w-full flex flex-col items-start text-left pl-5 pr-3 py-1.5 cursor-not-allowed select-none ${value === opt.id ? 'bg-[#f0f0f2] dark:bg-[#2e2e31]' : ''}`}
+                      >
+                        <span className="max-w-full flex items-center gap-1.5 text-[14px] text-gray-400">
+                          <span className="truncate">{opt.name}</span>
+                          {isSotaModel(opt.id) && <SotaBadge />}
+                        </span>
+                        <span className="block text-[11px] leading-4 text-gray-400 break-keep">{opt.blocked}</span>
+                      </div>
                     ) : (
                       <button
                         key={opt.id}
                         type="button"
                         role="option"
                         aria-selected={value === opt.id}
-                        data-model-option={opt.id}
+                        {...{ [optAttr]: opt.id }}
                         onClick={() => { onChange(opt.id); setIsOpen(false); }}
                         className={`w-full flex items-center gap-1.5 text-left pl-5 pr-3 py-1.5 text-[14px] hover:bg-[#f5f5f7] dark:hover:bg-[#2e2e31] transition-colors ${value === opt.id ? 'bg-[#f0f0f2] dark:bg-[#2e2e31] font-medium text-[#0071e3] dark:text-[#4da3ff]' : 'text-gray-700'}`}
                       >
@@ -422,8 +471,30 @@ function ModelSelect({ value, options, onChange, placeholder }: { value: string,
 }
 
 
+// 동시 생성 요약 한 줄(26.12.18~) — 그 모델로 실제로 나갈 값. 보낼 때와 같은 함수(clampResolution · applyTaskConstraints · resolveOutputFormat ·
+// modelHdrAt · klAudioFor)로 센다. k = 칸 이름 — 두 줄을 칸끼리 맞대어 다른 값만 칠한다. 소리(audio)는 두 줄이 다를 때만 보인다.
+function dualSummaryOf(s: GenerationSettings, allow4k: boolean, videos: number): { k: string; v: string }[] {
+  const meta = MODELS.find(m => m.id === s.model);
+  const eff = applyTaskConstraints(s.model, s.mode, { ratio: s.ratio, duration: s.duration, resolution: clampResolution(s.model, s.resolution, allow4k), draft: s.draft });
+  const res = eff.resolution || s.resolution;
+  const out = [
+    { k: 'model', v: meta?.name || s.model },
+    { k: 'res', v: eff.draft ? 'Draft 480p' : res === '4k' ? '4K' : res === '2k' ? '2K' : res },
+    { k: 'dur', v: durationLockedFor(s.model, s.mode) ? '원본 길이' : eff.duration === -1 ? 'Auto' : `${eff.duration}초` },
+    { k: 'ratio', v: ratioLockedFor(s.model, s.mode) ? '원본 비율' : eff.ratio },
+    { k: 'fmt', v: resolveOutputFormat(s.model, s.output_format, res) || 'mp4' },
+  ];
+  if (modelHdrAt(s.model, res) && s.dynamic_range === 'hdr') out.push({ k: 'hdr', v: 'HDR' });
+  const kl = modelProvider(s.model) === 'kling' ? klAudioFor(s.model, s.mode, klHasOf(s.mode, videos), s.audio_mode) : undefined;
+  // 마지막 프레임을 받으면 소리를 끄는 규칙은 BytePlus 쪽만(send-request · atlas 와 같게) — HappyWan 은 둘 다 된다.
+  const sound = kl ? kl !== 'off'
+    : modelAudioAlways(s.model) || (!!s.generate_audio && !(s.return_last_frame && !meta?.noLastFrame && modelProvider(s.model) !== 'alibaba'));
+  out.push({ k: 'audio', v: kl === 'original' ? '원본 소리' : sound ? '소리' : '무음' });
+  return out;
+}
+
 export function SettingsPanel() {
-  const { projects, currentProjectId, updateProjectSettings, addAsset, removeAsset, replaceAsset, setAssetOrder, assetCollections, projectCollectionId, mentionedElementImages, billingProjects, billingProjectKey, setBillingProjectKey, trackerReachable, split, paneFocus, agentWaitingBilling } = useAppStore();
+  const { projects, currentProjectId, updateProjectSettings, addAsset, removeAsset, replaceAsset, replaceAllAssets, setAssetOrder, assetCollections, projectCollectionId, mentionedElementImages, billingProjects, billingProjectKey, setBillingProjectKey, trackerReachable, split, paneFocus, agentWaitingBilling, setDualModel } = useAppStore();
   const [assetIdInput, setAssetIdInput] = useState('');
   const [assetIdType, setAssetIdType] = useState<'image_url' | 'video_url' | 'audio_url'>('image_url');
   const [dragOverAssetId, setDragOverAssetId] = useState<string | null>(null);
@@ -465,6 +536,25 @@ export function SettingsPanel() {
   const project = projects.find((p) => p.id === currentProjectId);
   // 레퍼런스 주소 입력 칸은 그 프로젝트 것 — 칸을 바꾸면 비운다(26.10.2004 감사: A 에서 친 주소가 B 패널에 남았다).
   useEffect(() => { setAssetIdInput(''); }, [currentProjectId]);
+
+  // 모델 바꾸기 안내(26.12.18~, 위 SwitchNote). 훅이라 아래 'if (!project) return null' 보다 위에 둔다.
+  const [switchNote, setSwitchNote] = useState<SwitchNote | null>(null);
+  // 보내면(카드가 생기면) 닫는다 — 되돌리기가 보낸 뒤의 상태를 뒤집지 않게. 다른 프로젝트를 보는 동안은 그 프로젝트로 돌아왔을 때 본다.
+  const lastMsgId = project?.messages?.[project.messages.length - 1]?.id ?? '';
+  useEffect(() => {
+    setSwitchNote(n => (n && n.projectId === project?.id && n.lastMsgId !== lastMsgId ? null : n));
+  }, [project?.id, lastMsgId]);
+  // 초기화(설정 · 레퍼런스를 비움)도 닫는다 — 그 뒤 되돌리기는 엉뚱한 것을 되살린다.
+  useEffect(() => {
+    const onReset = () => setSwitchNote(null);
+    window.addEventListener('seedance:reset', onReset);
+    return () => window.removeEventListener('seedance:reset', onReset);
+  }, []);
+  // 동시 생성(26.12.18~) — '+ 동시 생성'을 눌러 둘째 모델을 고르는 중(아직 project.dualModel 없음). 프로젝트를 바꾸면 접는다.
+  const [dualPicking, setDualPicking] = useState(false);
+  useEffect(() => { setDualPicking(false); }, [currentProjectId]);
+  // 레퍼런스 파일 모양(가로 · 세로 · 용량 · 형식 · 길이)을 비어 있는 칸만 한 번 잰다 — 모델을 바꿀 때 refFit 이 새 한도로 대 본다(store ensureAssetMeta).
+  useEffect(() => { if (project?.id) void ensureAssetMeta(project.id); }, [project?.id, project?.assets]);
 
   // 프로젝트마다 보던 자리(26.10.2001~). 작업창을 나눠 칸을 오가면 설정 패널이 그 칸의 프로젝트로 바뀌는데, 스크롤은
   // 픽셀 그대로 남아 다른 프로젝트의 엉뚱한 칸을 보여 줬다. 돌아오면 그 프로젝트에서 보던 자리로, 처음이면 맨 위로.
@@ -687,6 +777,39 @@ export function SettingsPanel() {
     : !modelOnRoute(settings.model) ? `${modelLabel} (${routeBlockReason(settings.model)})`
     : soonIds.has(settings.model) || (modelProvider(settings.model) === 'kling' && !klingOpen) ? `${modelLabel} (출시 예정)`
     : keyOff(settings.model) ? `${modelLabel} (${PERSONAL ? '키 없음' : '팀 키 없음'})` : `${modelLabel} (권한 없음)`;
+  // ── 동시 생성(26.12.18~) — 둘째 모델(project.dualModel)로 같은 프롬프트 · 레퍼런스를 한 번에 보낸다(send-request sendDual) ──
+  // 후보 = 위 Model 목록(권한 · 길 · 키) − 첫 모델 − Omni − 출시 예정. 같이 못 보내는 후보는 까닭(dualFit 첫 줄)과 함께 흐리게.
+  // 고른 뒤 설정 · 레퍼런스 · 프롬프트 멘션이 바뀌어 안 맞게 되면 빨간 줄 + 끄기 버튼 — 보내기도 같은 dualFit 으로 막는다(ChatArea handleSend).
+  const dualModel = project.dualModel;
+  const dualCtx = { allow4k, mentionedElementImages };
+  const tryDualFit = (b: string) => {
+    try { return dualFit(settings, b, assets, dualCtx); } catch (e) { console.warn('[동시 생성] 확인 실패', e); return { settings: { ...settings, model: b }, reasons: ['동시 생성 확인에 실패했어요'] }; }
+  };
+  const dualShown = !!dualModel || (!isOmni && dualPicking);
+  const dualOptions = dualShown && !isOmni
+    ? modelOptions.filter(m => !('soon' in m && m.soon) && m.id !== settings.model && modelProvider(m.id) !== 'gemini')
+        .map(m => ({ id: m.id, name: m.name, provider: m.provider, blocked: tryDualFit(m.id).reasons[0] || undefined }))
+    : [];
+  const dualName = dualModel ? (MODELS.find(m => m.id === dualModel)?.name || dualModel) : '';
+  const dualNow = dualModel && !isOmni && dualModel !== settings.model ? tryDualFit(dualModel) : null;
+  const dualBad = !dualModel ? ''
+    : isOmni ? 'Omni(구글)는 동시 생성을 할 수 없어요'
+    : dualModel === settings.model ? '첫 모델과 같은 모델이에요'
+    : !dualOptions.some(o => o.id === dualModel) ? `${dualName} 은(는) 지금 고를 수 없어요 — 권한 · 키 · 보내는 길을 확인해 주세요`
+    : dualNow?.reasons[0] || '';
+  const dualReady = !!dualModel && !dualBad && !!dualNow;
+  // 비율 · 길이 칸이 받을 수 있는 값 — 둘 다 되는 것만(dualCommon: 그 값으로 바꿔 dualFit 과 같은 판정을 대 본다).
+  const dualCom = dualNow ? (() => { try { return dualCommon(settings, dualNow.settings.model, { allow4k }, [durMin, durMax]); } catch { return null; } })() : null;
+  const [durLo, durHi] = dualCom?.dur ?? [durMin, durMax];
+  const dualSummary = dualReady ? (() => {
+    const videos = assets.filter(a => a.type === 'video_url').length;
+    const a = dualSummaryOf(settings, allow4k, videos), b = dualSummaryOf(dualNow!.settings, allow4k, videos);
+    const val = (l: typeof a, k: string) => l.find(t => t.k === k)?.v;
+    const sameAudio = val(a, 'audio') === val(b, 'audio');
+    return [a, b].map((line, i) => line.filter(t => t.k !== 'audio' || !sameAudio)
+      .map(t => ({ ...t, diff: t.k !== 'model' && val(i ? a : b, t.k) !== t.v })));
+  })() : null;
+  const dualOff = () => { setDualPicking(false); setDualModel(project.id, undefined); };
   // Single store write on slider release (no-op if nothing is in flight).
   // Omni 길이 — 범위는 모델에서(1.2: 3~15s, 연장은 붙일 길이 3~10s). 보이는 값 = 보내는 값(send-request 도 같은 범위로 자른다).
   // 첫·끝 프레임 · 참조 영상 수는 길이에 따라 막히므로 슬라이더 밑에 바로 말한다(보낼 때도 같은 문구로 멈춘다).
@@ -753,6 +876,105 @@ export function SettingsPanel() {
       setAssetIdType(availableTypes[0] as any);
     }
   }, [availableTypes, assetIdType]);
+
+  // 모델 바꾸기(26.12.18~). 설정은 settingsForModel, 레퍼런스는 refFit(store.ts) — 새 모델이 못 받는 것만 빼고 역할을 새 모드에 맞춘다.
+  // 예전엔 회사가 바뀌거나 모드 · Omni 작업이 강제되면 레퍼런스를 통째로 지웠고, 같은 회사 안에서는 지우기 전 목록으로 한도 토스트를 띄웠다.
+  // 남은 칸은 id 그대로(프롬프트 알약이 그 id 로 붙어 있다). 바꾼 것 · 뺀 것과 까닭은 Model 칸 아래 안내로 — 되돌리기가 있다.
+  // 레퍼런스 종류 칸(assetIdType)은 위 availableTypes 효과가 새 모드에 맞춘다.
+  const refLabel = (a: Asset, i: number) => {
+    const n = a.file_name ? fileBaseName(a.file_name) : namedAssets.find(x => x.id === a.id)?.name;
+    return n || `${i + 1}번째`;
+  };
+  const handleModelChange = (val: string) => {
+    const before = { settings: { ...settings }, assets: [...assets] };
+    // Omni 의 Image to Video 는 첫 · 첫+끝 둘 다다 — 끝 프레임이 있으면 시댄스 쪽 첫+끝으로 이어 간다(settingsForModel 은 남은 모드로 안다).
+    const curTask = isOmni ? resolveOmniTask(settings.model, settings.omniTask) : '';
+    const prev: GenerationSettings = curTask === 'image_to_video' && modelProvider(val) !== 'gemini' && assets.some(a => a.role === 'last_frame')
+      ? { ...settings, mode: 'image_to_video_first_last' } : settings;
+    let next: ReturnType<typeof settingsForModel>;
+    try {
+      next = settingsForModel(prev, val, { allow4k });
+    } catch (e) {
+      // 정리가 실패해도 모델은 바꾼다 — 남은 값은 보낼 때 검사가 본다.
+      console.warn('[모델 바꾸기] 설정 정리 실패', e);
+      setSwitchNote(null);
+      updateProjectSettings(project.id, { model: val });
+      if (dualModel && (val === dualModel || modelProvider(val) === 'gemini')) dualOff();
+      return;
+    }
+    let fit: ReturnType<typeof refFit>;
+    try {
+      fit = refFit(val, next.settings, assets, { mentionedElementImages });
+    } catch (e) {
+      console.warn('[모델 바꾸기] 레퍼런스 정리 실패 — 레퍼런스는 그대로 둔다', e);
+      fit = { keep: assets, drop: [], blockers: [] };
+    }
+    const roleMoved = fit.keep.filter(a => assets.find(x => x.id === a.id)?.role !== a.role);
+    const assetsChanged = fit.drop.length > 0 || roleMoved.length > 0;
+    // 동시 생성: 첫 모델을 둘째 모델로 바꾸면 둘을 맞바꾼다(옛 첫 모델이 새 설정 · 남은 레퍼런스로 같이 나갈 수 있을 때) — 안 되면 끈다. Omni 로 가면 끈다.
+    let dualNext = dualModel, dualLine = '';
+    if (dualModel) {
+      const oldName = MODELS.find(m => m.id === settings.model)?.name || settings.model;
+      if (modelProvider(val) === 'gemini') { dualNext = undefined; dualLine = '동시 생성 끔 — Omni(구글)는 동시 생성을 할 수 없어요'; }
+      else if (val === dualModel) {
+        let why = !selectableModels.some(m => m.id === settings.model) || soonIds.has(settings.model) || modelProvider(settings.model) === 'gemini'
+          ? `${oldName} 은(는) 두 번째 모델로 고를 수 없어요` : '';
+        if (!why) { try { why = dualFit(next.settings, settings.model, fit.keep, dualCtx).reasons[0] || ''; } catch { why = '확인 실패'; } }
+        dualNext = why ? undefined : settings.model;
+        dualLine = why ? `동시 생성 끔 — ${why}` : `동시 생성 모델을 맞바꿈 — 두 번째 모델은 이제 ${oldName}`;
+      }
+    }
+    // 작성 칸 알약 — 레퍼런스를 빼면 ChatArea 가 그 알약을 지운다. 되돌리기에서 되살리게 바꾸기 직전 작성 칸을 적어 두라고 알린다.
+    // 안 빼면 지울 알약이 없다 — 지난 바꾸기의 기억만 버리게 한다(ChatArea 는 'before' 다음 첫 레퍼런스 변화를 이 바꾸기로 본다).
+    modelSwitchEvent(project.id, fit.drop.length ? 'before' : 'dismiss');
+    // 한 이벤트 안의 두 set() 은 React 가 한 번에 그린다.
+    updateProjectSettings(project.id, next.settings);
+    if (assetsChanged) replaceAllAssets(project.id, fit.keep);
+    if (dualNext !== dualModel) { setDualModel(project.id, dualNext); if (!dualNext) setDualPicking(false); }
+    const lines = next.changes.map(c => `${c.label} ${c.from} → ${c.to} — ${c.reason}`);
+    if (dualLine) lines.push(dualLine);
+    for (const d of fit.drop) lines.push(`레퍼런스 '${refLabel(d.asset, assets.indexOf(d.asset))}' 뺌 — ${d.reason}`);
+    if (roleMoved.length) {
+      const names = roleMoved.slice(0, 3).map(a => {
+        const old = assets.find(x => x.id === a.id);
+        return `'${refLabel(a, old ? assets.indexOf(old) : 0)}' ${ROLE_LABEL[old?.role || ''] || old?.role} → ${ROLE_LABEL[a.role] || a.role}`;
+      });
+      lines.push(`레퍼런스 역할을 새 모드에 맞춤 — ${names.join(', ')}${roleMoved.length > 3 ? ` 외 ${roleMoved.length - 3}개` : ''}`);
+    }
+    if (!lines.length && !fit.blockers.length) { setSwitchNote(null); return; }
+    const name = MODELS.find(m => m.id === val)?.name || val;
+    setSwitchNote({
+      projectId: project.id,
+      title: lines.length ? `${name} 으로 바꾸며 정리했어요` : `${name} 으로 바꿨어요 — 보내기 전에 확인해 주세요`,
+      lines,
+      blockers: fit.blockers,
+      undo: dualNext !== dualModel ? { ...before, dual: { model: dualModel } } : before,
+      lastMsgId,
+    });
+  };
+  // 되돌리기 — 바꾸기 전 모델 · 설정 통째 · 레퍼런스 목록 그대로(같은 id · 순서 · 역할 · 주소 · 모양, 다시 올리지 않는다).
+  // 바꾼 뒤에 새로 넣은 레퍼런스는 버리지 않고 뒤에 붙인다 — 사용자가 한 일이다.
+  const undoModelSwitch = () => {
+    const n = switchNote;
+    setSwitchNote(null);
+    if (!n) return;
+    try {
+      const cur = useAppStore.getState().projects.find(p => p.id === n.projectId);
+      if (!cur) return;
+      // 바꾼 뒤에 생긴 키(Omni 작업 등)도 비운다 — 병합(updateProjectSettings)이 남기지 않게.
+      const restore: Partial<GenerationSettings> = { ...n.undo.settings };
+      for (const k of Object.keys(cur.settings) as (keyof GenerationSettings)[]) if (!(k in restore)) (restore as any)[k] = undefined;
+      const had = new Set(n.undo.assets.map(a => a.id));
+      const added = cur.assets.filter(a => !had.has(a.id));
+      updateProjectSettings(n.projectId, restore);
+      replaceAllAssets(n.projectId, [...n.undo.assets, ...added]);
+      if (n.undo.dual) setDualModel(n.projectId, n.undo.dual.model);
+      // 뺐던 레퍼런스의 알약 — ChatArea 가 바꾼 뒤로 작성 칸을 안 고쳤으면 적어 둔 작성 칸으로 되돌린다.
+      modelSwitchEvent(n.projectId, 'undo');
+    } catch (e) {
+      console.warn('[모델 바꾸기] 되돌리기 실패', e);
+    }
+  };
 
   const handleModeChange = (newMode: GenerationMode) => {
     if (newMode === settings.mode) return;
@@ -1142,7 +1364,7 @@ export function SettingsPanel() {
         <div className="bg-white dark:bg-[#1c1c1e] p-4 rounded-[12px] shadow-[0_3px_15px_rgba(0,0,0,0.03)] space-y-4">
           <div className="flex items-center justify-between border-b border-gray-100 pb-2">
             <h3 className="text-[14px] font-semibold text-[#1d1d1f] dark:text-gray-900 tracking-tight">Generation Settings</h3>
-            <button onClick={() => { updateProjectSettings(project.id, { ...defaultSettings, model: settings.model, ...magiLike(settings.model) }); assets.forEach(a => removeAsset(project.id, a.id)); window.dispatchEvent(new CustomEvent('seedance:reset', { detail: { projectId: project.id } })); }} className="text-[11px] text-gray-400 hover:text-red-500 px-2 py-1 rounded-md hover:bg-red-50 active:scale-95 transition-all">
+            <button onClick={() => { updateProjectSettings(project.id, { ...defaultSettings, model: settings.model, ...magiLike(settings.model) }); assets.forEach(a => removeAsset(project.id, a.id)); dualOff(); window.dispatchEvent(new CustomEvent('seedance:reset', { detail: { projectId: project.id } })); }} className="text-[11px] text-gray-400 hover:text-red-500 px-2 py-1 rounded-md hover:bg-red-50 active:scale-95 transition-all">
               초기화
             </button>
           </div>
@@ -1151,91 +1373,60 @@ export function SettingsPanel() {
             <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">Model</label>
             <ModelSelect
               value={settings.model}
-              onChange={(val) => {
-                // Switching model may drop the current resolution (Fast/Mini have no
-                // 1080p, and 4k is flagship-only) — clamp it in the SAME update so the
-                // two never disagree. Steps down one tier at a time, so 4k → Fast lands
-                // on 720p via 1080p rather than snapping straight to a hardcoded value.
-                const res = clampResolution(val, settings.resolution, allow4k);
-                const patch: any = { model: val, resolution: res };
-                // Drop a format the new model doesn't offer, same reason as the resolution
-                // clamp above — otherwise 2.5's 'mov' rides along onto a model that never
-                // accepted the parameter.
-                if (settings.output_format && !modelOutputFormats(val).includes(settings.output_format)) patch.output_format = undefined;
-                // HDR 을 모르는 모델로 가면 HDR 값도 비운다(26.12.18~ HappyWan Prime 만) — 다시 Prime 4K 를 골라도 SDR 에서 시작한다.
-                if (settings.dynamic_range && !MODELS.find(m => m.id === val)?.hdr4k) patch.dynamic_range = undefined;
-                // Draft 는 모델을 바꾸면 '모델 기본값을 따름' 으로 돌아간다 — 2.5 를 고르면 Draft 로
-                // 시작하고, 2.0 으로 가면 아무 의미가 없어진다. 같은 모델을 다시 고른 것은 바꾼 게
-                // 아니므로 사용자가 끈 Draft 를 되살리지 않는다.
-                if (val !== settings.model) patch.draft = undefined;
-                // Duration ranges differ per model (2.0: 4–15, 2.5: 4–30, Omni: 3–10), so a
-                // switch can strand an out-of-range value — 2.5@30s → 2.0 stayed at 30 and got
-                // rejected by the API at send. Clamp on EVERY switch, not just the Omni one.
-                // -1 = Auto is valid on both Seedance generations (verified on 2.5), so it is
-                // preserved here; only Omni (which has no Auto) rewrites it just below.
-                if (settings.duration !== -1) {
-                  const [dLo, dHi] = modelDurationRange(val);
-                  const dClamped = Math.max(dLo, Math.min(dHi, settings.duration));
-                  if (dClamped !== settings.duration) patch.duration = dClamped;
-                }
-                // 모드 · 비율 · 자동 길이가 따로 적힌 모델(MAGI-2, 26.12.9~) — 없는 모드면 글→영상으로(레퍼런스는 아래 '회사가 바뀜' 이 비운다),
-                // 목록 밖 비율은 그 모델 기본으로, 자동 길이(-1)는 기본 길이로. 안 적은 모델은 지나간다.
-                {
-                  const nm = MODELS.find(m => m.id === val);
-                  // 글→영상이 없는 모델(Kling 3.0 Omni)은 그 모델의 첫 모드로.
-                  if (nm?.modes && !nm.modes.includes(settings.mode)) { patch.mode = nm.modes.includes('text_to_video') ? 'text_to_video' : nm.modes[0]; patch.return_last_frame = false; }
-                  // 소리가 늘 들어가고 마지막 프레임이 없는 모델 — 남은 '소리 끔 · 마지막 프레임' 이 카드 태그에 거짓으로 찍히지 않게
-                  if (modelAudioAlways(val) && !settings.generate_audio) patch.generate_audio = true;
-                  if (nm?.noLastFrame && settings.return_last_frame) patch.return_last_frame = false;
-                  if (nm?.ratios && !nm.ratios.includes(settings.ratio)) patch.ratio = nm.defaults?.ratio ?? nm.ratios[0];
-                  if (nm?.noAutoDuration && settings.duration === -1) patch.duration = nm.defaults?.duration ?? 5;
-                }
-                // Omni only accepts 16:9/9:16 and has no Auto — the range itself was clamped just above (1.2: 3–15s).
-                if (modelProvider(val) === 'gemini') {
-                  if (settings.ratio !== '16:9' && settings.ratio !== '9:16') patch.ratio = '16:9';
-                  if (settings.duration === -1) patch.duration = 5;
-                  // Task is always explicit — normalize any empty/legacy value to a real task,
-                  // and against the INCOMING model (`val`), not the outgoing one. 1.1 → the
-                  // Flash preview with 'extend' selected is the case that matters: the preview
-                  // has no Extend, and the API would not reject the task if it were sent.
-                  const nextTask = resolveOmniTask(val, settings.omniTask);
-                  if (nextTask !== settings.omniTask) patch.omniTask = nextTask;
-                }
-                // Provider switch (Seedance ↔ Omni) → clear assets. The two have different
-                // asset semantics (roles/types/limits); stale refs otherwise error or block
-                // the new provider (e.g. leftover Seedance images make Omni Edit reject).
-                // A forced task change does the same thing for the same reason: 1.1/Extend
-                // holds a source clip, and landing on the preview's Text to Video would leave
-                // that clip attached to a task that accepts no assets at all — invisible in
-                // the panel (availableTypes is empty) but still in the project.
-                if (modelProvider(val) !== modelProvider(settings.model) || patch.omniTask || patch.mode) {
-                  assets.forEach(a => removeAsset(project.id, a.id));
-                  setAssetIdType('image_url');
-                }
-                // Stepping DOWN in reference capacity is the quiet one. Element mentions live
-                // in the prompt, not the panel, so nothing here can see or clear them — a 2.5
-                // prompt with 14 mentioned images stays intact when you pick 2.0 (cap 9) and
-                // only fails when the user finally hits send. Say it now, and say the number.
-                // Warn only — never delete: those references are the user's work, and which
-                // ones to drop is their call.
-                {
-                  const imgs = assets.filter(a => a.type === 'image_url').length + mentionedElementImages;
-                  const vids = assets.filter(a => a.type === 'video_url').length;
-                  const auds = assets.filter(a => a.type === 'audio_url').length;
-                  const over: string[] = [];
-                  if (imgs > modelImageMax(val)) over.push(`이미지 ${imgs}장 (최대 ${modelImageMax(val)})`);
-                  if (vids > modelVideoMax(val)) over.push(`비디오 ${vids}개 (최대 ${modelVideoMax(val)})`);
-                  if (auds > modelAudioMax(val)) over.push(`오디오 ${auds}개 (최대 ${modelAudioMax(val)})`);
-                  if (over.length) {
-                    window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { ok: false,
-                      msg: `${MODELS.find(m => m.id === val)?.name} 한도를 넘습니다 — ${over.join(' · ')}. 줄여야 전송됩니다.` } }));
-                  }
-                }
-                updateProjectSettings(project.id, patch);
-              }}
+              onChange={handleModelChange}
               options={modelOptions}
               placeholder={modelPlaceholder}
             />
+            {switchNote && switchNote.projectId === project.id && (
+              <div data-model-switch-note className="text-[11px] leading-snug text-amber-700 bg-amber-50 ring-1 ring-inset ring-amber-100 rounded-lg px-3 py-2 space-y-1">
+                <p className="font-semibold">{switchNote.title}</p>
+                {switchNote.lines.map((l, i) => <p key={i} data-model-switch-line className="break-keep">{l}</p>)}
+                {switchNote.blockers.map((b, i) => <p key={`b${i}`} data-model-switch-blocker className="break-keep text-red-600">{b}</p>)}
+                <div className="flex justify-end gap-1 pt-0.5">
+                  <button type="button" data-model-switch-undo onClick={undoModelSwitch}
+                    className="px-2 py-1 rounded-md text-[11px] font-medium text-amber-700 hover:bg-amber-100 active:scale-95 transition-all">되돌리기</button>
+                  <button type="button" data-model-switch-dismiss onClick={() => { setSwitchNote(null); modelSwitchEvent(switchNote.projectId, 'dismiss'); }}
+                    className="px-2 py-1 rounded-md text-[11px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-200 hover:bg-amber-100 active:scale-95 transition-all">확인</button>
+                </div>
+              </div>
+            )}
+            {/* 동시 생성(26.12.18~) — 둘째 모델 칸. 막힌 후보는 흐리게 + 까닭. 고른 모델이 안 맞게 되면 빨간 줄 + 끄기, 맞으면 두 모델이 실제로 나갈 값 한 줄씩. */}
+            {dualShown ? (
+              <div data-dual-row data-dual-invalid={dualBad ? true : undefined}
+                className={`rounded-lg px-3 py-2 space-y-1.5 ring-1 ring-inset ${dualBad ? 'bg-red-50 ring-red-100' : 'bg-gray-50 ring-gray-100'}`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-gray-600">두 번째 모델</span>
+                  <button type="button" data-dual-toggle onClick={dualOff} title="동시 생성 끄기"
+                    className="text-[11px] text-gray-400 hover:text-red-500 px-1.5 py-0.5 rounded-md hover:bg-red-50 active:scale-95 transition-all">끄기</button>
+                </div>
+                {!isOmni && (
+                  <ModelSelect dual defaultOpen={!dualModel} value={dualModel || ''} options={dualOptions}
+                    onChange={(val) => { setDualModel(project.id, val); setDualPicking(false); }}
+                    placeholder={dualModel ? `${dualName} (지금 고를 수 없음)` : '같이 만들 모델 고르기'} />
+                )}
+                {dualBad ? (
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-[11px] leading-snug text-red-600 break-keep">{dualBad}</p>
+                    <button type="button" data-dual-off onClick={dualOff}
+                      className="shrink-0 px-2 py-1 rounded-md text-[11px] font-semibold text-red-600 ring-1 ring-inset ring-red-200 hover:bg-red-100 active:scale-95 transition-all">동시 생성 끄기</button>
+                  </div>
+                ) : dualSummary ? (
+                  <div data-dual-summary className="text-[11px] leading-snug text-gray-500 space-y-0.5">
+                    {dualSummary.map((line, i) => (
+                      <p key={i} data-dual-summary-line={i ? 'b' : 'a'} className="break-keep">
+                        {line.map((t, j) => (
+                          <span key={t.k}>{j ? ' · ' : ''}<span className={t.k === 'model' ? 'text-gray-700 font-medium' : t.diff ? 'text-indigo-600 font-semibold' : ''}>{t.v}</span></span>
+                        ))}
+                      </p>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : !isOmni && (
+              <button type="button" data-dual-toggle onClick={() => setDualPicking(true)}
+                title="같은 프롬프트 · 레퍼런스로 다른 모델 하나를 같이 만들어요"
+                className="text-[11px] text-gray-400 hover:text-[#0071e3] px-1 py-0.5 rounded-md transition-colors">+ 동시 생성</button>
+            )}
           </div>
 
           {/* Model permission (tracker sheet column G → allow25). Mirrors the 4k chip:
@@ -1274,7 +1465,9 @@ export function SettingsPanel() {
                 <div onPointerDown={() => window.dispatchEvent(new CustomEvent('seedance:refresh-projects'))}>
                   <CustomSelect
                     value={draftOn ? DRAFT_OPTION : settings.resolution}
-                    onChange={(val) => updateProjectSettings(project.id, val === DRAFT_OPTION ? { draft: true } : { resolution: val, draft: false })}
+                    // 4K 를 떠나면 HDR 도 비운다(26.12.18~ modelHdrAt) — 다시 4K 로 올리면 SDR 에서 시작한다(값이 더 드는 HDR 이 몰래 돌아오지 않게).
+                    onChange={(val) => updateProjectSettings(project.id, val === DRAFT_OPTION ? { draft: true }
+                      : { resolution: val, draft: false, ...(settings.dynamic_range && !modelHdrAt(settings.model, val) ? { dynamic_range: undefined } : {}) })}
                     options={resSelectOptions}
                     // Short on purpose — this column is ~140px, so anything longer truncates.
                     placeholder={fourKBlocked ? '4K 잠김' : undefined}
@@ -1286,7 +1479,8 @@ export function SettingsPanel() {
               <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">Ratio</label>
               {omniRatioFromSource || ratioLockedToSource
                 ? <div title={ratioLockHint} className="text-[12px] text-gray-400 py-1.5 px-1 cursor-help">{ratioLockLabel}</div>
-                : <CustomSelect value={shownRatio} onChange={(val) => updateProjectSettings(project.id, { ratio: val })} options={isOmni ? OMNI_RATIOS : (modelMeta?.ratios || modelMeta?.noAdaptive ? modelRatiosFor(settings.model, settings.mode) : RATIOS).map(r => ({ id: r, name: r }))} />}
+                // 동시 생성이면 둘째 모델이 못 받는 비율은 잠근다(까닭은 마우스를 올리면 — dualCommon).
+                : <CustomSelect value={shownRatio} onChange={(val) => updateProjectSettings(project.id, { ratio: val })} options={isOmni ? OMNI_RATIOS : (modelMeta?.ratios || modelMeta?.noAdaptive ? modelRatiosFor(settings.model, settings.mode) : RATIOS).map(r => ({ id: r, name: r, disabled: dualCom?.ratioWhy(r) || undefined }))} />}
             </div>
           </div>
 
@@ -1343,22 +1537,27 @@ export function SettingsPanel() {
               <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">Duration (s)</label>
               <div className="flex items-center gap-2">
                 {/* duration -1 = API 지능형 길이 선택 (모델이 4~15초 중 자동 결정) — 자동이 없는 모델(MAGI-2)은 버튼을 숨긴다 */}
+                {/* 동시 생성이면 둘째 모델에 자동 길이가 없을 때 Auto 를 켤 수 없다(끄기는 된다). 슬라이더도 둘 다 되는 길이(durLo~durHi)만. */}
                 {modelHasAutoDuration(settings.model) && <button
-                  onClick={() => updateProjectSettings(project.id, { duration: settings.duration === -1 ? 5 : -1 })}
-                  className={`text-[11px] px-2 py-0.5 rounded-full border transition-colors ${settings.duration === -1 ? 'bg-[#0071e3] text-white border-[#0071e3]' : 'bg-white dark:bg-[#1c1c1e] text-gray-400 border-gray-300 hover:border-gray-400 hover:text-gray-600'}`}
+                  onClick={() => updateProjectSettings(project.id, { duration: settings.duration === -1 ? Math.max(durLo, Math.min(durHi, 5)) : -1 })}
+                  disabled={!!dualCom && !dualCom.auto && settings.duration !== -1}
+                  title={dualCom && !dualCom.auto ? `${dualName} 에는 자동 길이가 없어요` : undefined}
+                  className={`text-[11px] px-2 py-0.5 rounded-full border transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${settings.duration === -1 ? 'bg-[#0071e3] text-white border-[#0071e3]' : 'bg-white dark:bg-[#1c1c1e] text-gray-400 border-gray-300 hover:border-gray-400 hover:text-gray-600'}`}
                 >Auto</button>}
                 <span className="text-[12px] text-gray-500">{settings.duration === -1 ? '모델 자동' : `${draftDuration ?? settings.duration}s`}</span>
               </div>
             </div>
-            <input type="range" min={durMin} max={durMax} value={settings.duration === -1 ? 5 : (draftDuration ?? settings.duration)} disabled={settings.duration === -1} onChange={(e) => setDraftDuration(parseInt(e.target.value))} onPointerUp={commitDuration} onKeyUp={commitDuration} onBlur={commitDuration} className={`w-full accent-[#0071e3] ${settings.duration === -1 ? 'opacity-40 cursor-not-allowed' : ''}`} />
+            <input type="range" min={durLo} max={durHi} value={settings.duration === -1 ? 5 : (draftDuration ?? settings.duration)} disabled={settings.duration === -1} onChange={(e) => setDraftDuration(parseInt(e.target.value))} onPointerUp={commitDuration} onKeyUp={commitDuration} onBlur={commitDuration} className={`w-full accent-[#0071e3] ${settings.duration === -1 ? 'opacity-40 cursor-not-allowed' : ''}`} />
             {settings.duration === -1 && <p className="text-[11px] text-gray-400">{`모델이 콘텐츠에 맞는 길이(${durMin}~${durMax}초)를 자동 선택합니다.`} 길이에 따라 과금이 달라지니 주의.</p>}
+            {dualCom?.dur && (durLo !== durMin || durHi !== durMax) && <p data-dual-dur className="text-[11px] text-gray-400">{`동시 생성 — ${dualName} 와 같이 되는 ${durLo}~${durHi}초만 고를 수 있어요`}</p>}
           </div>
           )}
 
           <div className="space-y-2">
             <div className="flex justify-between">
               <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">Output Count</label>
-              <span className="text-[12px] text-gray-500">{draftOutput ?? (settings.output_count || 1)}</span>
+              {/* 동시 생성이면 모델마다 이만큼(sendDual 이 둘째 모델에도 같은 수를 쓴다) */}
+              <span data-output-count className="text-[12px] text-gray-500">{dualReady ? `모델마다 ${draftOutput ?? (settings.output_count || 1)}개 · 모두 ${(draftOutput ?? (settings.output_count || 1)) * 2}개` : draftOutput ?? (settings.output_count || 1)}</span>
             </div>
             <input type="range" min="1" max={OUTPUT_COUNT_MAX} value={draftOutput ?? (settings.output_count || 1)} onChange={(e) => setDraftOutput(parseInt(e.target.value))} onPointerUp={commitOutput} onKeyUp={commitOutput} onBlur={commitOutput} className="w-full accent-[#0071e3]" />
           </div>

@@ -3,7 +3,8 @@ import { persist, type PersistStorage, type StorageValue } from 'zustand/middlew
 import { v4 as uuidv4 } from 'uuid';
 import { get, set, del, keys, createStore, promisifyRequest, entries as idbEntries, clear as idbClear } from 'idb-keyval';
 import { RECORDS_DB, RECORDS_STORE, planRecords, assembleRecords, type Written } from './lib/state-records';
-import { showNotification, setCachedBlob, getCachedBlob, downloadViaProxy, buildDownloadFilename, API_LIMITS, storeLibraryImage, syncLibraryBackup, createThumbnail, makeJpegPreview, MAX_CACHE_BYTES } from './lib/utils';
+import { showNotification, setCachedBlob, getCachedBlob, downloadViaProxy, buildDownloadFilename, API_LIMITS, storeLibraryImage, syncLibraryBackup, createThumbnail, makeJpegPreview, MAX_CACHE_BYTES, totalDurationError, videoPxLabel } from './lib/utils';
+import { isAssetUri } from './lib/byteplus-asset';
 import type { MediaShape } from './lib/utils';
 import { MODEL_GRANTS, FOUR_K_GRANTS, resolveModelId , brandOf } from './lib/model-access';
 import { PERSONAL, PERSONAL_BILLING, BACKUP_FOLDER } from './lib/edition';
@@ -918,6 +919,12 @@ export interface Asset {
                          // recovery when both the server media-cache entry and the
                          // tmpfiles URL are gone (e.g. attached on a pre-2408 build).
                          // 26.11.501~ '원본 폴더 열기' 도 이 값을 쓴다(lib/source-path).
+  // 파일 모양(26.12.18~) — 캐시 원본(/api/cache/<cacheId>)을 한 번 재서 채운다(ensureAssetMeta). 모델을 바꿀 때 refFit 이 변 · 비율 · 용량을
+  // 새 모델 한도로 대 본다. 없으면(옛 칸 · 아직 못 잼 · 원본 없음) 그 기준으로는 빼지 않는다 — 보낼 때 검사가 본다. 바이트가 바뀌면 지운다(applyAssetUpdate).
+  width?: number;
+  height?: number;
+  sizeBytes?: number;
+  mime?: string;
 }
 
 // 캐시 id · 라이브러리 id 의 앞 12자리는 내용 md5 다 — 두 id 의 이 값이 같으면 같은 바이트다. 형식이 다른 옛 id 는 null.
@@ -928,7 +935,8 @@ export const contentKey = (id?: string | null) => /^[0-9a-f]{12}/.exec(id || '')
 export function applyAssetUpdate(a: Asset, updates: Partial<Omit<Asset, 'id'>>): Asset {
   const next: Asset = { ...a, ...updates, id: a.id };
   const newBytes = !!updates.cacheId && (contentKey(updates.cacheId) || updates.cacheId) !== (contentKey(a.cacheId) || a.cacheId);
-  if (newBytes) for (const k of ['originalPath', 'durationSec', 'thumbnailUrl'] as const) if (updates[k] == null) delete next[k];
+  // 파일 모양(가로 · 세로 · 용량 · 형식)도 그 바이트에서 나온 값이다 — 새 바이트면 비워서 ensureAssetMeta 가 다시 잰다.
+  if (newBytes) for (const k of ['originalPath', 'durationSec', 'thumbnailUrl', 'width', 'height', 'sizeBytes', 'mime'] as const) if (updates[k] == null) delete next[k];
   return next;
 }
 
@@ -1020,7 +1028,8 @@ export interface GenerationSettings {
   audio_mode?: 'native' | 'off' | 'original';
   multi_shot?: boolean;
   // HappyWan Prime 4K(26.12.18~)만 읽는다 — 알리바바 parameters.dynamic_range. 4K 가 아니거나 다른 모델이면 보내지 않는다(modelHdrAt).
-  // 없으면 SDR(API 기본). 4K 가 아닐 때 남은 'hdr' 은 지우지 않는다 — 다시 4K 로 올리면 고른 값이 돌아온다(출력 형식과 같은 규칙).
+  // 없으면 SDR(API 기본). 26.12.18~ 해상도가 4K 를 떠나거나 HDR 을 모르는 모델로 가면 지운다(modelHdrAt 이 기준 — 패널 해상도 칸 ·
+  // settingsForModel · 켤 때 정리) — 1080p 로 내렸다 4K 로 다시 올리면 SDR 에서 시작한다(값이 더 드는 HDR 이 몰래 돌아오지 않게).
   dynamic_range?: 'sdr' | 'hdr';
 }
 
@@ -1075,6 +1084,8 @@ export interface ChatMessage {
                            // browser picked the location (dev/anchor fallback).
   draftOf?: string; // 이 본편을 만든 초안의 taskId. 초안 카드는 이 값을 거꾸로 찾아 "본편 보기"
                     // 를 띄우고, 본편 카드는 이 값으로 초안을 찾아 "초안 보기" 를 띄운다.
+  // 두 모델로 같이 보낸 묶음(26.12.18~) — 한 번 보내기에서 나온 카드들이 같은 id 를 나눠 갖고, models 는 그 묶음의 모델 순서. 없으면 혼자 보낸 카드.
+  pair?: { id: string; models: string[] };
 }
 
 // A sidebar folder. Purely an organisational shell: it owns no settings and no data,
@@ -1260,6 +1271,8 @@ export interface Project {
   // 26.10.2001~2003 판이 프로젝트마다 적던 프로젝트 코드 — 26.10.2004~ 읽지 않는다(코드는 앱 전체에 하나 — AppState
   // billingProjectKey). 켤 때 한 번 공동 코드로 옮기고 지운다(onRehydrateStorage).
   billingKey?: string;
+  // 같이 보낼 둘째 모델(26.12.18~) — 있으면 보낼 때 settings.model 과 이 모델로 한 번씩 나간다(ChatMessage.pair 로 묶임). 없으면 한 모델.
+  dualModel?: string;
 }
 
 interface AppState {
@@ -1377,6 +1390,8 @@ interface AppState {
   moveGroupToEnd: (draggedId: string, parentId?: string) => void;
   deleteProject: (id: string) => void;
   updateProjectSettings: (projectId: string, settings: Partial<GenerationSettings>) => void;
+  // 같이 보낼 둘째 모델(Project.dualModel, 26.12.18~). undefined = 끔. 설정(GenerationSettings)과 따로 둔다 — 카드 usedSettings 에 새지 않게.
+  setDualModel: (projectId: string, model: string | undefined) => void;
   addAsset: (projectId: string, asset: Omit<Asset, 'id'>) => void;
   removeAsset: (projectId: string, assetId: string) => void;
   replaceAsset: (projectId: string, assetId: string, updates: Partial<Omit<Asset, 'id'>>) => void;
@@ -2628,6 +2643,485 @@ export function clampResolution(model: string, res: string, allow4k: boolean): s
   return lowest;
 }
 
+// ── 모델 바꾸기(26.12.18~) — 설정 정리 · 레퍼런스 정리 ─────────────────────────────────────────────────────────
+// 패널 Model 칸(SettingsPanel)과 두 모델 보내기가 같이 쓴다. 예전엔 설정 정리가 패널 onChange 안에 있었고, 회사가 바뀌거나 모드 · Omni
+// 작업이 강제되면 레퍼런스를 통째로 지웠다(사용자 12/18 "모델 바꾸면 레퍼런스가 다 지워짐"). 이제 새 모델이 못 받는 것만 빼고(refFit),
+// 바꾼 설정 · 뺀 레퍼런스와 그 까닭을 돌려준다 — 패널이 Model 칸 아래 안내로 보이고 되돌리기를 준다. 둘 다 순수 함수(스토어를 안 고친다).
+export type SettingChange = { key: string; label: string; from: string; to: string; reason: string };
+export type RefDrop = { asset: Asset; reason: string };
+
+const modelNameOf = (model: string) => MODELS.find(m => m.id === model)?.name || model;
+const resLabelOf = (r?: string) => (r === '4k' ? '4K' : r === '2k' ? '2K' : r || '-');
+const durLabelOf = (d: number) => (d === -1 ? 'Auto' : `${d}초`);
+const modeLabelOf = (m: string) => GENERATION_MODES.find(x => x.id === m)?.name || m;
+const taskLabelOf = (t: string) => OMNI_TASK_NAMES[t] || t;
+const fmtLabelOf = (f?: string) => (f || 'mp4').toUpperCase();
+const secLabelOf = (s: number) => String(Math.round(s * 10) / 10);
+const longSide = (w: number, h: number) => Math.max(w, h) / Math.max(1, Math.min(w, h));
+// Omni 가 받는 사진 형식 — send-request sendOmni 의 GEMINI_IMG_MIME 과 같다.
+const OMNI_IMG_MIME = ['image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif'];
+
+// 시댄스 모드 ↔ Omni 작업 — 회사를 넘어가도 하던 일(글 · 프레임 · 레퍼런스 · 편집 · 연장)을 이어 간다.
+const OMNI_TASK_OF_MODE: Record<GenerationMode, string> = {
+  text_to_video: 'text_to_video', image_to_video_first: 'image_to_video', image_to_video_first_last: 'image_to_video',
+  multimodal_reference: 'reference_to_video', edit_video: 'edit', extend_video: 'extend',
+};
+// Omni 의 Image to Video 는 첫 프레임 · 첫+끝 둘 다다 — 어느 쪽이었는지는 남아 있던 모드(leftover)로 안다(패널은 끝 프레임이 있으면 첫+끝을 넘긴다).
+function modeOfOmniTask(task: string, leftover?: GenerationMode): GenerationMode {
+  if (task === 'image_to_video') return leftover === 'image_to_video_first_last' ? leftover : 'image_to_video_first';
+  return task === 'reference_to_video' ? 'multimodal_reference' : task === 'edit' ? 'edit_video' : task === 'extend' ? 'extend_video' : 'text_to_video';
+}
+// 그 모드가 없을 때 가까운 차례 — 넣어 둔 레퍼런스를 살리는 쪽(편집 · 연장 영상은 레퍼런스로). 다 없으면 예전 규칙(글→영상, 없으면 첫 모드).
+const NEAR_MODES: Record<GenerationMode, GenerationMode[]> = {
+  text_to_video: [], multimodal_reference: [],
+  image_to_video_first: ['image_to_video_first_last'], image_to_video_first_last: ['image_to_video_first'],
+  edit_video: ['multimodal_reference'], extend_video: ['multimodal_reference'],
+};
+const NEAR_TASKS: Record<string, string[]> = { edit: ['reference_to_video'], extend: ['reference_to_video'] };
+
+/**
+ * 모델을 바꿀 때의 새 설정(prev + 고친 것 — 통째)과 사람이 알아챌 바뀜(changes). 규칙은 예전 패널 onChange 그대로다:
+ * 해상도는 한 칸씩 내려 맞추고(clampResolution) · 안 주는 출력 형식은 비우고 · 다른 모델이면 Draft 는 '모델 기본값' · 길이는 범위 안으로 ·
+ * 모드 목록이 있는 모델(MAGI-2 · MiniMax · Kling)은 없는 모드를 바꾸고 · 늘 소리 · 마지막 프레임 없음 · 비율 목록 · 자동 길이 없음 ·
+ * Omni 는 비율 16:9 · 9:16, 자동 → 5초, 작업은 들어오는 모델 기준(resolveOmniTask).
+ * 달라진 것(26.12.18~): ① 없는 모드는 레퍼런스를 살리는 가까운 모드로(레퍼런스 → 레퍼런스, 첫 프레임 → 첫 프레임, 편집 · 연장 → 레퍼런스 —
+ * 다 없을 때만 예전처럼 글→영상) ② 시댄스 계열 ↔ Omni 는 모드 ↔ 작업을 이어 간다(t2v ↔ text, 첫 · 첫+끝 ↔ image_to_video,
+ * 레퍼런스 ↔ reference_to_video, 편집 ↔ edit, 연장 ↔ extend) ③ HDR 은 4K 를 떠나도 지운다(modelHdrAt).
+ * model 과 draft(모델 기본값으로 돌아감)는 changes 에 넣지 않는다. 같은 모델로 두 번 불러도 결과가 같다.
+ */
+export function settingsForModel(prev: GenerationSettings, model: string, ctx: { allow4k: boolean }): { settings: GenerationSettings; changes: SettingChange[] } {
+  const name = modelNameOf(model);
+  const nm = MODELS.find(m => m.id === model);
+  const prevOmni = modelProvider(prev.model) === 'gemini';
+  const nextOmni = modelProvider(model) === 'gemini';
+  const next: GenerationSettings = { ...prev, model };
+  // 해상도 — 한 칸씩 내린다(4k → Fast 는 1080p 를 거쳐 720p). 정해 둔 값으로 튀지 않게.
+  next.resolution = clampResolution(model, prev.resolution, ctx.allow4k);
+  // 새 모델이 안 주는 형식은 비운다 — 2.5 의 mov 가 형식 칸이 없는 모델로 따라가지 않게.
+  if (prev.output_format && !modelOutputFormats(model).includes(prev.output_format)) next.output_format = undefined;
+  // HDR — 그 모델 · 해상도에서 고를 수 있을 때만(HappyWan Prime 4K). 다시 Prime 4K 를 골라도 SDR 에서 시작한다.
+  if (prev.dynamic_range && !modelHdrAt(model, next.resolution)) next.dynamic_range = undefined;
+  // Draft 는 다른 모델이면 '모델 기본값을 따름' 으로(2.5 는 Draft 로 시작). 같은 모델을 다시 고른 것은 그대로 — 끈 Draft 를 되살리지 않는다.
+  if (model !== prev.model) next.draft = undefined;
+  // 길이 — 모델마다 범위가 다르다(2.0 4–15 · 2.5 4–30 · Omni 3–15). 자동(-1)은 여기서 안 건드린다(아래 자동 없는 모델 · Omni 만).
+  if (prev.duration !== -1) {
+    const [lo, hi] = modelDurationRange(model);
+    next.duration = Math.max(lo, Math.min(hi, prev.duration));
+  }
+  // 모드 — 하던 일(intent). Omni 에서 왔으면 그 작업을 모드로 옮긴다.
+  const prevTask = resolveOmniTask(prev.model, prev.omniTask);
+  const intent: GenerationMode = prevOmni ? modeOfOmniTask(prevTask, prev.mode) : prev.mode;
+  const intentLabel = prevOmni ? taskLabelOf(prevTask) : modeLabelOf(intent);
+  let modeNote: SettingChange | null = null;
+  if (!nextOmni) {
+    const offered = modelModes(model);
+    let mode = intent;
+    if (!offered.includes(mode)) mode = NEAR_MODES[intent]?.find(m => offered.includes(m)) ?? (offered.includes('text_to_video') ? 'text_to_video' : offered[0]);
+    if (mode !== prev.mode) {
+      next.mode = mode;
+      // 모드 목록이 있는 모델이 모드를 바꾸면 마지막 프레임 반환을 끈다(예전 그대로). Omni 에서 온 모드는 그 모드에 없을 때만 끈다.
+      if (nm?.modes || !RETURN_LAST_FRAME_MODES.includes(mode)) next.return_last_frame = false;
+    }
+    if (mode !== intent) modeNote = { key: 'mode', label: '모드', from: intentLabel, to: modeLabelOf(mode), reason: `${name} 에는 ${intentLabel} 모드가 없음` };
+  }
+  // 소리가 늘 들어가고 마지막 프레임이 없는 모델 — 남은 '소리 끔 · 마지막 프레임' 이 카드 태그에 거짓으로 찍히지 않게.
+  if (modelAudioAlways(model) && !prev.generate_audio) next.generate_audio = true;
+  if (nm?.noLastFrame && prev.return_last_frame) next.return_last_frame = false;
+  if (nm?.ratios && !nm.ratios.includes(prev.ratio)) next.ratio = nm.defaults?.ratio ?? nm.ratios[0];
+  if (nm?.noAutoDuration && prev.duration === -1) next.duration = nm.defaults?.duration ?? 5;
+  // Omni — 비율은 16:9 · 9:16, 자동 길이 없음, 작업은 늘 정해 둔다(Unspecified 없음).
+  let taskNote: SettingChange | null = null;
+  if (nextOmni) {
+    if (prev.ratio !== '16:9' && prev.ratio !== '9:16') next.ratio = '16:9';
+    if (prev.duration === -1) next.duration = 5;
+    let task: string;
+    if (prevOmni) {
+      // Omni → Omni: 들어오는 모델 기준(예전 그대로) — 1.1 의 Extend 를 Extend 없는 모델로 보내지 않게.
+      task = resolveOmniTask(model, prev.omniTask);
+      if (task !== prevTask) taskNote = { key: 'omniTask', label: '작업', from: taskLabelOf(prevTask), to: taskLabelOf(task), reason: `${name} 에는 ${taskLabelOf(prevTask)} 작업이 없음` };
+    } else {
+      const want = OMNI_TASK_OF_MODE[prev.mode] ?? 'text_to_video';
+      const ok = modelOmniTasks(model);
+      task = [want, ...(NEAR_TASKS[want] || [])].find(t => ok.includes(t)) ?? 'text_to_video';
+      if (task !== want) taskNote = { key: 'omniTask', label: '작업', from: modeLabelOf(prev.mode), to: taskLabelOf(task), reason: `${name} 에는 ${taskLabelOf(want)} 작업이 없음` };
+    }
+    if (task !== prev.omniTask) next.omniTask = task;
+  }
+  // 바뀐 것 — 패널 안내의 줄 순서(모드 · 해상도 · 형식 · HDR · 비율 · 길이 · 소리 · 마지막 프레임).
+  const changes: SettingChange[] = [];
+  const push = (c: SettingChange | null) => { if (c && c.from !== c.to) changes.push(c); };
+  push(modeNote);
+  push(taskNote);
+  if (next.resolution !== prev.resolution) {
+    const all = modelResolutions(model);
+    push({ key: 'resolution', label: '해상도', from: resLabelOf(prev.resolution), to: resLabelOf(next.resolution),
+      reason: all.includes(prev.resolution) ? `이 프로젝트 코드는 ${name} ${resLabelOf(prev.resolution)} 권한이 없음` : `${name} 해상도는 ${all.map(resLabelOf).join(' · ')}` });
+  }
+  if (prev.output_format && next.output_format === undefined) {
+    const fm = modelOutputFormats(model);
+    const to = fmtLabelOf(resolveOutputFormat(model, undefined, next.resolution));
+    push({ key: 'output_format', label: '출력 형식', from: fmtLabelOf(resolveOutputFormat(prev.model, prev.output_format, prev.resolution)), to,
+      reason: fm.length ? `${name} 형식은 ${fm.map(fmtLabelOf).join(' · ')}` : `${name} 는 ${to} 로만 나옴` });
+  }
+  if (prev.dynamic_range === 'hdr' && next.dynamic_range === undefined && modelHdrAt(prev.model, prev.resolution)) {
+    push({ key: 'dynamic_range', label: 'HDR', from: 'HDR', to: 'SDR', reason: nm?.hdr4k ? 'HDR 은 4K 에서만' : `${name} 에는 HDR 이 없음` });
+  }
+  if (next.ratio !== prev.ratio) {
+    push({ key: 'ratio', label: '비율', from: prev.ratio, to: next.ratio,
+      reason: `${name} 비율은 ${(nextOmni ? OMNI_RATIO_IDS : nm?.ratios || SEEDANCE_RATIOS).join(' · ')}` });
+  }
+  if (next.duration !== prev.duration) {
+    const [lo, hi] = modelDurationRange(model);
+    push({ key: 'duration', label: '길이', from: durLabelOf(prev.duration), to: durLabelOf(next.duration),
+      reason: prev.duration === -1 ? `${name} 에는 자동 길이가 없음` : `${name} 는 ${lo}~${hi}초` });
+  }
+  if (!!next.generate_audio !== !!prev.generate_audio) {
+    push({ key: 'generate_audio', label: '소리', from: prev.generate_audio ? '켬' : '끔', to: next.generate_audio ? '켬' : '끔', reason: `${name} 는 소리가 늘 들어감` });
+  }
+  if (prev.return_last_frame && !next.return_last_frame) {
+    push({ key: 'return_last_frame', label: '마지막 프레임 반환', from: '켬', to: '끔',
+      reason: nm?.noLastFrame ? `${name} 에는 마지막 프레임 반환이 없음` : `${modeLabelOf(next.mode)} 에서는 안 됨` });
+  }
+  return { settings: next, changes };
+}
+
+/**
+ * 지금 레퍼런스 가운데 이 모델이 settings.mode(Omni 는 settings.omniTask)에서 받는 것(keep)과 못 받는 것(drop + 까닭), 빼도 안 풀리는 것(blockers).
+ * 한도는 따로 적지 않고 있는 함수를 읽는다 — modeRefCaps · omniTaskRefCaps · omniRefVideoMax · modelRefTotalMax · modelAllowsAudioOnly ·
+ * modelRefVideoSec · modelRefAudioSec · refVideoMinSecFor · totalDurationError · modelMediaShape. 넘치면 뒤에서부터 뺀다(먼저 넣은 것이 남는다).
+ * 역할은 새 모드에 맞춘다: 프레임 모드는 사진 1번째 = 시작 · 2번째 = 끝(이미 프레임이던 것이 먼저), 그 밖은 reference_*.
+ * keep 은 원래 순서 · 원래 id 그대로다(역할이 바뀐 칸만 새 객체) — 프롬프트 알약이 그 id 로 붙어 있다.
+ * 모르는 값(가로 · 세로 · 용량 · 길이가 없는 칸)으로는 빼지 않는다 — 보낼 때 검사가 본다. @어셋 멘션은 이미지 칸을 같이 쓰고 프롬프트에 있어
+ * 뺄 수 없다 — 멘션만으로 넘치면 blockers.
+ */
+export function refFit(model: string, settings: GenerationSettings, assets: Asset[], ctx?: { mentionedElementImages?: number }): { keep: Asset[]; drop: RefDrop[]; blockers: string[] } {
+  const name = modelNameOf(model);
+  const list = Array.isArray(assets) ? assets.filter(Boolean) : [];
+  const mentions = Math.max(0, Math.floor(Number(ctx?.mentionedElementImages) || 0));
+  const isOmni = modelProvider(model) === 'gemini';
+  const task = isOmni ? resolveOmniTask(model, settings.omniTask) : '';
+  const mode = settings.mode;
+  const what = isOmni ? taskLabelOf(task) : modeLabelOf(mode);
+  let caps: { image: number; video: number; audio: number };
+  let mentionCap = 0;   // @어셋 이미지가 같이 쓰는 이미지 칸(0 = 이 모드는 멘션을 못 보낸다 — send-request 와 같은 규칙)
+  let frames = 0;       // 프레임 모드의 사진 수(1 · 2), 아니면 0
+  let needsVideo = false;
+  let total: number | undefined;
+  let outSec = 0;
+  if (isOmni) {
+    caps = { ...omniTaskRefCaps(model, task) };
+    const [lo, hi] = modelDurationRange(model);
+    outSec = Math.max(lo, Math.min(hi, Math.round(settings.duration || 5)));   // sendOmni 와 같은 셈
+    if (task === 'reference_to_video') {
+      caps.video = Math.min(caps.video, omniRefVideoMax(model, outSec));
+      mentionCap = caps.image;
+    }
+    frames = task === 'image_to_video' ? 2 : 0;
+    needsVideo = task === 'edit' || task === 'extend';
+  } else {
+    caps = { ...modeRefCaps(model, mode) };
+    frames = mode === 'image_to_video_first' ? 1 : mode === 'image_to_video_first_last' ? 2 : 0;
+    if (mode === 'multimodal_reference' || mode === 'edit_video' || mode === 'extend_video') mentionCap = caps.image;
+    needsVideo = mode === 'edit_video' || mode === 'extend_video';
+    if (mode === 'multimodal_reference') total = modelRefTotalMax(model);
+  }
+  const blockers: string[] = [];
+  if (mentions > mentionCap) {
+    blockers.push(mentionCap === 0
+      ? `프롬프트의 @어셋 이미지 ${mentions}장은 ${what} 에서 못 보내요 — 멘션을 지우거나 레퍼런스 모드로 바꿔 주세요`
+      : `프롬프트의 @어셋 이미지 ${mentions}장 — ${name} 는 이미지 ${mentionCap}장까지예요. 멘션을 줄여 주세요`);
+  }
+  const imgCap = mentionCap > 0 ? Math.max(0, caps.image - mentions) : caps.image;
+  const totCap = total !== undefined ? Math.max(0, total - (mentionCap > 0 ? mentions : 0)) : undefined;
+  // BytePlus 에셋(asset://)을 원본 없이 넣은 칸은 BytePlus(시댄스 · 원천 길)로만 간다 — send-request offBp 와 같은 규칙.
+  const offBp = isOmni || modelProvider(model) !== 'byteplus' || sendRoute() === 'atlas';
+  // 3.0 Omni — 영상이 있으면 사진은 4장까지(src/lib/kling.ts klPayload 의 규칙, 레퍼런스 · 편집).
+  const klOmni = model === 'kling-3.0-omni' && (mode === 'multimodal_reference' || mode === 'edit_video');
+  const KIND: Record<string, string> = { image_url: '이미지', video_url: '영상', audio_url: '오디오' };
+  const KIND_OBJ: Record<string, string> = { image_url: '이미지를', video_url: '영상을', audio_url: '오디오를' };
+  const shape = modelMediaShape(model);
+  const kept: Asset[] = [];
+  const dropped = new Map<Asset, string>();
+  const n: Record<string, number> = { image_url: 0, video_url: 0, audio_url: 0 };
+  const reasonFor = (a: Asset): string | null => {
+    const kind = KIND[a.type];
+    if (!kind) return '알 수 없는 종류의 레퍼런스';
+    const rawCap = a.type === 'image_url' ? caps.image : a.type === 'video_url' ? caps.video : caps.audio;
+    if (rawCap <= 0) {
+      if (caps.image <= 0 && caps.video <= 0 && caps.audio <= 0) return `${what} 는 레퍼런스를 안 받음`;
+      const modelMax = a.type === 'image_url' ? modelImageMax(model) : a.type === 'video_url' ? modelVideoMax(model) : modelAudioMax(model);
+      return modelMax <= 0 || (isOmni && a.type === 'audio_url') ? `${name} 는 ${KIND_OBJ[a.type]} 안 받음` : `${what} 는 ${KIND_OBJ[a.type]} 안 받음`;
+    }
+    const url = typeof a.url === 'string' ? a.url : '';
+    if (offBp && isAssetUri(url) && !a.cacheId && !a.originalPath) return 'asset:// 는 Seedance 에서만';
+    // Omni 는 원본을 캐시에서 읽어 보낸다 — 주소(http)로만 넣은 칸은 못 보낸다.
+    if (isOmni && !a.cacheId && !(a.type === 'image_url' && url.startsWith('data:'))) return '주소로 넣은 레퍼런스는 Omni 에 못 보냄 — 파일로 다시 넣어 주세요';
+    const mb = typeof a.sizeBytes === 'number' && a.sizeBytes > 0 ? a.sizeBytes / (1024 * 1024) : 0;
+    const w = typeof a.width === 'number' && a.width > 0 ? a.width : 0;
+    const h = typeof a.height === 'number' && a.height > 0 ? a.height : 0;
+    const d = typeof a.durationSec === 'number' && a.durationSec > 0 ? a.durationSec : 0;
+    if (a.type === 'image_url') {
+      const maxMB = isOmni ? 20 : API_LIMITS.image.maxSizeMB;
+      if (mb > maxMB) return `사진 ${mb.toFixed(1)}MB — 최대 ${maxMB}MB`;
+      if (isOmni && a.mime && a.mime.startsWith('image/') && !OMNI_IMG_MIME.includes(a.mime)) return `${a.mime.slice(6).toUpperCase()} 사진은 Omni 에 못 보냄 — PNG · JPEG · WebP 만`;
+      if (!isOmni && w && h) {
+        const { minPx, maxPx } = shape?.image ?? API_LIMITS.image;
+        if (Math.min(w, h) < minPx) return `사진 ${w}×${h} — 변 최소 ${minPx}px(${name})`;
+        if (Math.max(w, h) > maxPx) return `사진 ${w}×${h} — 변 최대 ${maxPx}px(${name})`;
+        if (shape && longSide(w, h) > shape.image.maxRatio) return `사진 ${w}×${h} — 긴 변이 짧은 변의 ${shape.image.maxRatio}배까지(${name})`;
+      }
+    } else if (a.type === 'video_url') {
+      const maxMB = isOmni ? OMNI_VIDEO_MAX_MB : shape?.video.maxMB ?? API_LIMITS.video.maxSizeMB;
+      if (mb > maxMB) return `영상 ${mb.toFixed(1)}MB — 최대 ${maxMB}MB`;
+      if (!isOmni && w && h) {
+        if (shape) {
+          const v = shape.video;
+          if (Math.min(w, h) < v.minPx || Math.max(w, h) > v.maxPx) return `영상 ${w}×${h} — 변 ${v.minPx}~${v.maxPx}px(${name})`;
+          if (longSide(w, h) > v.maxRatio) return `영상 ${w}×${h} — 긴 변이 짧은 변의 ${v.maxRatio}배까지(${name})`;
+        } else {
+          const L = API_LIMITS.video;
+          const maxTotal = modelRefVideoMaxPx(model);
+          if (Math.min(w, h) < L.minPx || Math.max(w, h) > L.maxPx) return `영상 ${w}×${h} — 변 ${L.minPx}~${L.maxPx}px(${name})`;
+          if (w / h < L.minRatio || w / h > L.maxRatio) return `영상 ${w}×${h} — 가로÷세로 ${L.minRatio}~${L.maxRatio}(${name})`;
+          if (w * h < L.minTotalPx) return `영상 ${w}×${h} — 너무 작음(최소 614×664 상당)`;
+          if (w * h > maxTotal) return `영상 ${w}×${h} — ${name} 는 ${videoPxLabel(maxTotal)} 상당까지`;
+        }
+      }
+      if (d) {
+        if (isOmni) {
+          const editCap = task === 'edit' ? modelEditMaxSrcSec(model) : undefined;
+          if (editCap !== undefined && d > editCap + 0.05) return `클립 ${secLabelOf(d)}초 — 편집 원본은 ${editCap}초까지(${name})`;
+          const extCap = task === 'extend' ? modelExtendMaxSrcSec(model) : undefined;
+          if (extCap !== undefined && d > extCap) return `클립 ${secLabelOf(d)}초 — 이어붙일 원본은 ${extCap}초까지(${name})`;
+        } else {
+          const max = modelRefVideoSec(model), min = refVideoMinSecFor(model, mode);
+          if (d > max) return `클립 ${secLabelOf(d)}초 — 최대 ${Math.floor(max)}초(${name})`;
+          if (d < min) return `클립 ${secLabelOf(d)}초 — ${mode === 'edit_video' ? '편집 영상은 ' : ''}최소 ${min}초(${name})`;
+        }
+      }
+    } else {
+      if (mb > API_LIMITS.audio.maxSizeMB) return `오디오 ${mb.toFixed(1)}MB — 최대 ${API_LIMITS.audio.maxSizeMB}MB`;
+      if (d) {
+        const max = modelRefAudioSec(model);
+        if (d > max) return `클립 ${secLabelOf(d)}초 — 최대 ${Math.floor(max)}초(${name})`;
+        if (d < API_LIMITS.audio.minDuration) return `클립 ${secLabelOf(d)}초 — 최소 ${API_LIMITS.audio.minDuration}초`;
+      }
+    }
+    // 개수 — 먼저 넣은 것부터 칸을 채운다.
+    const cap = a.type === 'image_url' ? imgCap : rawCap;
+    if (n[a.type] >= cap) {
+      if (frames && a.type === 'image_url') return frames === 1 ? `${what} 는 사진 1장` : `${what} 는 사진 2장(시작 · 끝)`;
+      if (a.type === 'image_url' && mentionCap > 0 && mentions > 0) return `이미지 최대 ${caps.image}장 — @어셋 ${mentions}장 포함(${name})`;
+      if (isOmni && a.type === 'video_url' && task === 'reference_to_video' && caps.video < omniTaskRefCaps(model, task).video) return `${outSec}초 영상에서는 영상 레퍼런스 최대 ${caps.video}개(${name})`;
+      return `${kind} 레퍼런스 최대 ${cap}개(${name})`;
+    }
+    if (totCap !== undefined && kept.length >= totCap) return `레퍼런스 합계 최대 ${total}개${mentionCap > 0 && mentions ? ` — @어셋 ${mentions}장 포함` : ''}(${name})`;
+    if (klOmni) {
+      const imgsNow = n.image_url + (mentionCap > 0 ? mentions : 0);
+      if (a.type === 'image_url' && n.video_url > 0 && imgsNow >= 4) return `${name} 는 영상과 같이 넣으면 사진 4장까지`;
+      if (a.type === 'video_url' && imgsNow > 4) return `${name} 는 사진이 4장을 넘으면 영상을 못 받음(사진 ${imgsNow}장)`;
+    }
+    // 합계 길이(영상 · 오디오 따로) — 잰 값이 있는 칸만 센다(totalDurationError 와 같은 규칙).
+    if (!isOmni && d && (a.type === 'video_url' || a.type === 'audio_url')) {
+      const capSec = a.type === 'video_url' ? modelRefVideoSec(model) : modelRefAudioSec(model);
+      if (totalDurationError(kept, a.type, d, capSec)) {
+        const sum = kept.filter(x => x.type === a.type && typeof x.durationSec === 'number').reduce((s, x) => s + (x.durationSec as number), 0) + d;
+        return `${kind} 합계 ${secLabelOf(sum)}초 — 최대 ${Math.floor(capSec)}초(${name})`;
+      }
+    }
+    return null;
+  };
+  // 프레임 모드는 이미 시작 · 끝이던 사진을 먼저 본다(정렬은 안정적 — 같은 자리끼리는 넣은 순서). 사진이 아닌 것은 어차피 못 받는다.
+  const rank = (a: Asset) => (a.role === 'first_frame' ? 0 : a.role === 'last_frame' ? 1 : 2);
+  const order = frames
+    ? [...list.filter(a => a.type === 'image_url').sort((a, b) => rank(a) - rank(b)), ...list.filter(a => a.type !== 'image_url')]
+    : list;
+  for (const a of order) {
+    let why: string | null;
+    try { why = reasonFor(a); } catch { why = null; }   // 재다 실패하면 빼지 않는다 — 보낼 때 검사가 본다
+    if (why) dropped.set(a, why);
+    else { kept.push(a); n[a.type] = (n[a.type] || 0) + 1; }
+  }
+  // 오디오만 — 이 모델은 레퍼런스 모드에서 오디오만으로 못 만든다(2.0 계열 · send-request 와 같은 규칙: 패널 칸만 센다).
+  if (!isOmni && mode === 'multimodal_reference' && !modelAllowsAudioOnly(model) && kept.length > 0 && kept.every(a => a.type === 'audio_url')) {
+    for (const a of kept) dropped.set(a, '오디오만은 안 됨 — 이 모델은 영상·이미지와 같이만');
+    kept.length = 0;
+  }
+  // 역할 — 프레임 모드는 남은 사진 1번째 = 시작 · 2번째 = 끝(이미 시작 · 끝이던 사진은 그 자리 그대로), 그 밖은 종류대로 reference_*.
+  const frameRole = new Map<Asset, AssetRole>();
+  if (frames) {
+    const ki = list.filter(a => a.type === 'image_url' && kept.includes(a));
+    const head = ki.length > 1 ? ki.find(a => a.role === 'first_frame') ?? ki.find(a => a.role !== 'last_frame') ?? ki[0] : ki[0];
+    for (const a of ki) frameRole.set(a, a === head ? 'first_frame' : 'last_frame');
+  }
+  const roleFor = (a: Asset): AssetRole => a.type === 'video_url' ? 'reference_video' : a.type === 'audio_url' ? 'reference_audio' : frameRole.get(a) ?? 'reference_image';
+  const keptSet = new Set(kept);
+  const keep = list.filter(a => keptSet.has(a)).map(a => { const r = roleFor(a); return r === a.role ? a : { ...a, role: r }; });
+  const drop: RefDrop[] = list.filter(a => !keptSet.has(a)).map(a => ({ asset: a, reason: dropped.get(a) || '이 모델에 못 보냄' }));
+  // 빼도 안 풀리는 것 — 바꾸기 전엔 있었는데 남지 않은 꼭 필요한 레퍼런스(아직 안 넣은 것은 말하지 않는다).
+  const had = (t: string) => list.some(a => a.type === t);
+  const has = (t: string) => keep.some(a => a.type === t);
+  if (needsVideo && had('video_url') && !has('video_url')) blockers.push(`${what} 에 쓸 영상이 남지 않아요 — ${name} 에 맞는 영상을 다시 넣어 주세요`);
+  if (frames && had('image_url') && !has('image_url')) blockers.push(`시작 프레임으로 쓸 사진이 남지 않아요 — ${name} 에 맞는 사진을 다시 넣어 주세요`);
+  if (isOmni && task === 'reference_to_video' && has('video_url') && !has('image_url') && mentions === 0) blockers.push('Reference to Video 는 이미지가 1장 이상 필요해요 — 이미지를 넣거나 @어셋을 멘션해 주세요');
+  // 시작 + 끝 프레임 길이 한도(Omni 1.2 10초) — 사진을 빼서 풀 일이 아니라 길이를 고를 일이다(sendOmni 와 같은 규칙).
+  if (isOmni && task === 'image_to_video' && modelHasFirstLastFrame(model) && keep.filter(a => a.type === 'image_url').length >= 2 && outSec > modelFirstLastMaxSec(model)) {
+    blockers.push(`시작 · 끝 프레임을 둘 다 넣으면 ${modelFirstLastMaxSec(model)}초까지예요(지금 ${outSec}초) — 길이를 줄이거나 끝 프레임을 빼 주세요`);
+  }
+  return { keep, drop, blockers };
+}
+
+// ── 두 모델 같이 보내기(26.12.18~) — 둘째 모델(B)이 지금 설정 · 레퍼런스로 같이 나갈 수 있나 ─────────────────────────────
+// 패널(후보 목록 · 빨간 줄 · 요약 · 비율 · 길이 칸)과 보내기(ChatArea handleSend)가 같이 쓴다. 규칙은 따로 적지 않는다 — B 설정은 모델 바꾸기와
+// 같은 정리(settingsForModel), 레퍼런스는 refFit.
+//   막힘: 정리가 모드 · 길이 · 비율을 바꿈(같은 장면을 견줄 수 없다) · 둘 다 비율을 고르는 모드인데 실제로 나갈 비율이 다름(applyTaskConstraints —
+//         MiniMax 글→영상의 adaptive 등) · 레퍼런스가 하나라도 빠지거나 막힘(보낼 때 검사가 어차피 멈춘다).
+//   달라도 됨: 해상도 · 출력 형식 · 소리 · Draft · 마지막 프레임 · HDR — 모델마다 정리한 값으로 나간다.
+const dualEffRatio = (s: GenerationSettings) => applyTaskConstraints(s.model, s.mode, { ratio: s.ratio, duration: s.duration }).ratio;
+function dualAxisWhy(a: GenerationSettings, b: GenerationSettings, changes: SettingChange[], key: 'mode' | 'ratio' | 'duration'): string {
+  const c = changes.find(x => x.key === key);
+  if (c) return key === 'mode' ? c.reason : `${c.label} ${c.from} — ${c.reason}`;
+  if (b[key] !== a[key]) return `${modelNameOf(b.model)} 와 ${key === 'mode' ? '모드' : key === 'ratio' ? '비율' : '길이'}가 달라요`;
+  // 둘 다 비율을 고르는 모드면 실제로 나갈 비율까지 같아야 한다. 한쪽이 원본을 따르는 모드(adaptiveOnly)면 그쪽은 원본 비율로 나간다(요약에 보인다).
+  if (key === 'ratio' && !ratioLockedFor(a.model, a.mode) && !ratioLockedFor(b.model, b.mode)) {
+    const ea = dualEffRatio(a), eb = dualEffRatio(b);
+    // 저장값이 아니라 실제로 나갈 값으로 말한다(MiniMax 글→영상은 저장된 adaptive 를 16:9 로 보인다 — 패널 shownRatio)
+    if (ea !== eb) return `비율 — ${modelNameOf(a.model)} 는 ${ea}, ${modelNameOf(b.model)} 는 ${eb} 로 나가요(${modeLabelOf(b.mode)}) · 비율을 골라 주세요`;
+  }
+  return '';
+}
+/** B 로 보낼 설정(sendDual 의 settingsB)과 막는 까닭. reasons 가 비면 같이 보낼 수 있다 — 화면에는 첫 줄. */
+export function dualFit(a: GenerationSettings, modelB: string, assets: Asset[], ctx: { allow4k: boolean; mentionedElementImages?: number }): { settings: GenerationSettings; reasons: string[] } {
+  if (modelProvider(a.model) === 'gemini' || modelProvider(modelB) === 'gemini') return { settings: { ...a, model: modelB }, reasons: ['Omni(구글)는 동시 생성을 할 수 없어요'] };
+  if (modelB === a.model) return { settings: { ...a }, reasons: ['첫 모델과 같은 모델이에요'] };
+  if (!MODELS.some(m => m.id === modelB)) return { settings: { ...a, model: modelB }, reasons: [`없는 모델이에요(${modelB})`] };
+  const { settings, changes } = settingsForModel(a, modelB, { allow4k: ctx.allow4k });
+  const reasons = (['mode', 'duration', 'ratio'] as const).map(k => dualAxisWhy(a, settings, changes, k)).filter(Boolean);
+  const fit = refFit(modelB, settings, assets, { mentionedElementImages: ctx.mentionedElementImages });
+  return { settings, reasons: [...reasons, ...fit.drop.map(d => d.reason), ...fit.blockers] };
+}
+/**
+ * 동시 생성일 때 비율 · 길이 칸이 고를 수 있는 값 — dualFit 과 같은 판정을 그 값으로 바꿔 대 본다(모델마다 규칙을 따로 적지 않는다).
+ * ratioWhy(v): 그 비율이 B 와 안 맞는 까닭('' = 됨) · dur: durRange 안에서 둘 다 되는 [최소, 최대](없으면 null) · auto: 자동 길이(-1)가 둘 다 되나.
+ */
+export function dualCommon(a: GenerationSettings, modelB: string, ctx: { allow4k: boolean }, durRange: [number, number]): { ratioWhy: (v: string) => string; dur: [number, number] | null; auto: boolean } {
+  const why = (patch: Partial<GenerationSettings>, key: 'ratio' | 'duration') => {
+    const a2 = { ...a, ...patch };
+    const { settings, changes } = settingsForModel(a2, modelB, ctx);
+    return dualAxisWhy(a2, settings, changes, key);
+  };
+  let lo = Infinity, hi = -Infinity;
+  for (let d = durRange[0]; d <= durRange[1]; d++) if (!why({ duration: d }, 'duration')) { lo = Math.min(lo, d); hi = Math.max(hi, d); }
+  return { ratioWhy: (v) => why({ ratio: v }, 'ratio'), dur: lo <= hi ? [lo, hi] : null, auto: !why({ duration: -1 }, 'duration') };
+}
+
+// ── 레퍼런스 파일 모양 재기(26.12.18~) — refFit 이 새 모델 한도로 대 볼 값 ─────────────────────────────────────────
+// 캐시 원본(/api/cache/<cacheId>)을 한 번 읽는다: HEAD 로 용량 · 형식, 사진은 Image 로 가로 · 세로, 영상은 <video preload="metadata"> 로 가로 · 세로
+// (길이가 없으면 길이도), 오디오는 길이만. 같은 cacheId(= 같은 바이트)는 이번 실행 동안 한 번만 — 읽는 중이면 그 약속을 같이 기다린다.
+// 쓰는 것은 비어 있던 칸만이고 다른 것은 안 건드린다(updatedAt 도 그대로). 읽는 사이 바이트가 바뀐 칸(cacheId 다름)엔 안 쓴다. 던지지 않는다.
+type AssetMeta = { width?: number; height?: number; sizeBytes?: number; mime?: string; durationSec?: number };
+const META_KEYS = ['width', 'height', 'sizeBytes', 'mime', 'durationSec'] as const;
+const assetMetaReads = new Map<string, Promise<AssetMeta>>();
+function assetNeedsMeta(a: Asset): boolean {
+  if (!a?.cacheId) return false;
+  if (a.sizeBytes == null || !a.mime) return true;
+  if ((a.type === 'image_url' || a.type === 'video_url') && (a.width == null || a.height == null)) return true;
+  return (a.type === 'video_url' || a.type === 'audio_url') && a.durationSec == null;
+}
+function measureImage(url: string): Promise<AssetMeta> {
+  return new Promise(resolve => {
+    if (typeof Image === 'undefined') { resolve({}); return; }
+    const img = new Image();
+    const timer = setTimeout(() => resolve({}), 15000);
+    img.onload = () => { clearTimeout(timer); resolve(img.naturalWidth > 0 ? { width: img.naturalWidth, height: img.naturalHeight } : {}); };
+    img.onerror = () => { clearTimeout(timer); resolve({}); };
+    img.src = url;
+  });
+}
+function measureMedia(url: string, kind: 'video' | 'audio'): Promise<AssetMeta> {
+  return new Promise(resolve => {
+    if (typeof document === 'undefined') { resolve({}); return; }
+    const el = document.createElement(kind) as HTMLVideoElement;
+    let done = false;
+    const finish = (m: AssetMeta) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { el.removeAttribute('src'); el.load(); } catch { /* 놓아주기만 */ }
+      resolve(m);
+    };
+    const timer = setTimeout(() => finish({}), 15000);
+    el.preload = 'metadata';
+    el.muted = true;
+    el.onloadedmetadata = () => {
+      const m: AssetMeta = {};
+      if (Number.isFinite(el.duration) && el.duration > 0) m.durationSec = el.duration;
+      if (kind === 'video' && el.videoWidth > 0 && el.videoHeight > 0) { m.width = el.videoWidth; m.height = el.videoHeight; }
+      finish(m);
+    };
+    el.onerror = () => finish({});
+    el.src = url;
+  });
+}
+function readAssetMeta(cacheId: string, type: Asset['type']): Promise<AssetMeta> {
+  const hit = assetMetaReads.get(cacheId);
+  if (hit) return hit;
+  const p = (async (): Promise<AssetMeta> => {
+    const url = `/api/cache/${encodeURIComponent(cacheId)}`;
+    const out: AssetMeta = {};
+    try {
+      const r = await fetch(url, { method: 'HEAD' });
+      if (!r.ok) return out;   // 캐시에 없다 — 보낼 때 원본 경로로 되찾는다(재기는 건너뜀)
+      const len = Number(r.headers.get('content-length'));
+      if (Number.isFinite(len) && len > 0) out.sizeBytes = len;
+      const ct = (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (ct) out.mime = ct;
+    } catch {
+      assetMetaReads.delete(cacheId);   // 서버가 아직 안 떴다 등 — 다음에 다시 읽게
+      return out;
+    }
+    const dims = type === 'image_url' ? await measureImage(url) : await measureMedia(url, type === 'video_url' ? 'video' : 'audio');
+    return { ...out, ...dims };
+  })().catch(() => ({} as AssetMeta));
+  assetMetaReads.set(cacheId, p);
+  return p;
+}
+export async function ensureAssetMeta(projectId: string): Promise<void> {
+  try {
+    const p = useAppStore.getState().projects.find(x => x.id === projectId);
+    const todo = (p?.assets || []).filter(assetNeedsMeta);
+    const seen = new Set<string>();
+    for (const a of todo) {
+      const key = `${a.cacheId}|${a.type}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const meta = await readAssetMeta(a.cacheId!, a.type);
+      if (!META_KEYS.some(k => meta[k] != null)) continue;
+      useAppStore.setState(st => {
+        let touched = false;
+        const projects = st.projects.map(pr => {
+          if (pr.id !== projectId) return pr;
+          let hit = false;
+          const assets = pr.assets.map(x => {
+            if (x.cacheId !== a.cacheId || x.type !== a.type) return x;
+            const fill: Partial<Asset> = {};
+            for (const k of META_KEYS) if (x[k] == null && meta[k] != null) (fill as any)[k] = meta[k];
+            if (!Object.keys(fill).length) return x;
+            hit = true;
+            return { ...x, ...fill };
+          });
+          if (!hit) return pr;
+          touched = true;
+          return { ...pr, assets };
+        });
+        return touched ? { projects } : st;
+      });
+    }
+  } catch (e) {
+    console.warn('[레퍼런스 모양] 재기 실패 — 보낼 때 검사가 본다', e);
+  }
+}
+
 // ── 과금 프로젝트 (크레딧 트래커 목록의 한 줄) ─────────────────────────────────────────
 // key 가 앱 안에서 프로젝트를 가리키는 값이다. id(PM 프로그램 POS 의 영구 ID, 'PJ-' + 8자)가
 // 있으면 id, 없으면(TA Test 같은 트래커 전용 프로젝트) 'name:' + 이름.
@@ -3237,6 +3731,19 @@ export const useAppStore = create<AppState>()(
           ),
         }));
       },
+      setDualModel: (projectId, model) => {
+        set((state) => {
+          const cur = state.projects.find(p => p.id === projectId);
+          if (!cur || (cur.dualModel || undefined) === (model || undefined)) return state;   // 그대로면 안 씀
+          return {
+            projects: state.projects.map((p) => {
+              if (p.id !== projectId) return p;
+              const { dualModel: _old, ...rest } = p;
+              return model ? { ...rest, dualModel: model, updatedAt: Date.now() } : { ...rest, updatedAt: Date.now() };
+            }),
+          };
+        });
+      },
       addAsset: (projectId, asset) => {
         set((state) => ({
           projects: state.projects.map((p) =>
@@ -3822,10 +4329,11 @@ function patchLoadedProject(p: Project, resetStaleDraft: boolean): Project {
   // A format this model doesn't offer is dropped rather than carried — same rule
   // as the resolution clamp right below, and it keeps the send path honest.
   if (s.output_format && !modelOutputFormats(s.model).includes(s.output_format)) delete s.output_format;
-  // HDR 을 모르는 모델에 남은 값도 같은 규칙(26.12.18~ HappyWan Prime 만) — 4K 가 아니어도 그 모델이면 둔다(다시 4K 로 올리면 돌아온다).
-  if (s.dynamic_range && !MODELS.find(m => m.id === s.model)?.hdr4k) delete s.dynamic_range;
   // Clamp resolution to what THIS model supports (Fast/Mini: no 1080p) — 720p 가 없는 모델(MiniMax · MAGI-2)은 그 모델 기본값으로(fallbackResolution)
   if (!modelResolutions(s.model).includes(s.resolution)) s.resolution = fallbackResolution(s.model);
+  // HDR 은 그 모델 · 해상도에서 고를 수 있을 때만 남긴다(26.12.18~ HappyWan Prime 4K 만 — modelHdrAt). 해상도를 맞춘 뒤에 본다.
+  // 예전엔 4K 가 아니어도 그 모델이면 뒀다 — 이제 4K 를 떠나면 지운다(패널 해상도 칸 · settingsForModel 과 같은 규칙).
+  if (s.dynamic_range && !modelHdrAt(s.model, s.resolution)) delete s.dynamic_range;
   // Same rule for the Omni task. A project saved on 1.1 with 'extend' that is then
   // switched to the Flash preview has a task the preview never offered, and the API
   // would NOT reject it (it validates the schema, not the model) — it would just

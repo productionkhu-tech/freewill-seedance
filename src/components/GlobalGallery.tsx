@@ -220,6 +220,9 @@ export function GlobalGallery({ onClose }: { onClose: () => void }) {
     MODELS.find(m => m.id === id)?.name || id || '알 수 없음';
   // API stores '4k' lowercase; show it the way the Resolution dropdown does.
   const resLabel = (r?: string) => (r === '4k' ? '4K' : r === '2k' ? '2K' : r);
+  // 해상도 거르기 값(26.12.18~) — 4K HDR(실제로 실은 때만 usedSettings 에 'hdr')은 4K 와 따로 센다.
+  const resKeyOf = (us?: { resolution?: string; dynamic_range?: string }) =>
+    us?.resolution === '4k' && us?.dynamic_range === 'hdr' ? '4K HDR' : resLabel(us?.resolution);
   // ★ This is the duration that was REQUESTED, not the length of the file that came back.
   // Nothing else exists to filter on: the app never records the actual length (the task
   // response's duration isn't kept), and reading it off the <video> would only work for
@@ -237,7 +240,7 @@ export function GlobalGallery({ onClose }: { onClose: () => void }) {
   // Everything carries a count, so an empty choice is visibly empty rather than a dead end.
   // 768p · 2K 는 MiniMax(26.12.12~) — 그 영상이 있을 때만 줄에 낀다(아래 — 고정 사다리는 예전 넷 그대로 늘 보인다).
   const RES_LADDER = ['480p', '720p', '1080p', '4K'];
-  const RES_ORDER = ['480p', '720p', '768p', '1080p', '2K', '4K'];
+  const RES_ORDER = ['480p', '720p', '768p', '1080p', '2K', '4K', '4K HDR'];
   const RATIO_LADDER = ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
 
   // In 직접 mode an empty box means "unbounded on that side", so you can ask for
@@ -271,7 +274,7 @@ export function GlobalGallery({ onClose }: { onClose: () => void }) {
         : !!(r.groupId && groupMatch && groupMatch.has(r.groupId)),
       project: (r: Row) => projectFilter === ALL || r.projectId === projectFilter,
       model: (r: Row) => modelFilter === ALL || modelLabel(r.usedSettings?.model) === modelFilter,
-      res: (r: Row) => resFilter === ALL || resLabel(r.usedSettings?.resolution) === resFilter,
+      res: (r: Row) => resFilter === ALL || resKeyOf(r.usedSettings) === resFilter,
       ratio: (r: Row) => ratioFilter === ALL || r.usedSettings?.ratio === ratioFilter,
       dur: (r: Row) => durFilter === ALL || durKey(r.usedSettings?.duration) === durFilter,
       when: (r: Row) => r.timestamp >= since && r.timestamp <= until,
@@ -362,7 +365,7 @@ export function GlobalGallery({ onClose }: { onClose: () => void }) {
         projects,
         models: build('model', r => modelLabel(r.usedSettings?.model),
           keys => MODELS.map(m => m.name).filter(n => keys.includes(n)).concat(extra(keys, MODELS.map(m => m.name)))),
-        res: build('res', r => resLabel(r.usedSettings?.resolution),
+        res: build('res', r => resKeyOf(r.usedSettings),
           keys => [...RES_LADDER, ...extra(keys, RES_LADDER)].map((k, i) => [k, RES_ORDER.includes(k) ? RES_ORDER.indexOf(k) : 100 + i] as const).sort((a, b) => a[1] - b[1]).map(([k]) => k)),
         ratios: build('ratio', r => r.usedSettings?.ratio,
           keys => [...RATIO_LADDER, ...extra(keys, RATIO_LADDER)]),
@@ -598,6 +601,9 @@ export function GlobalGallery({ onClose }: { onClose: () => void }) {
                   </button>
                   {/* 초안 표시는 영상 위가 아니라 글 줄에 — 썸네일 위에는 글을 얹지 않는다 */}
                   {r.usedSettings?.draft && <span className="shrink-0 px-1.5 py-px rounded-full bg-amber-100 text-amber-700 text-[10px] font-medium">Draft 480p</span>}
+                  {/* 26.12.18~ 4K HDR(실제로 실은 때만 usedSettings 에 'hdr') · 동시 생성 짝 */}
+                  {r.usedSettings?.resolution === '4k' && r.usedSettings?.dynamic_range === 'hdr' && <span data-gallery-hdr className="shrink-0 px-1.5 py-px rounded-full bg-purple-100 text-purple-700 text-[10px] font-medium">4K · HDR</span>}
+                  {r.pair?.id && <span data-gallery-pair title="동시 생성 — 같은 프롬프트로 다른 모델과 같이 만든 영상" className="shrink-0 px-1.5 py-px rounded-full bg-indigo-100 text-indigo-600 text-[10px] font-medium">동시</span>}
                   </div>
                   <p className="text-[13px] text-gray-700 line-clamp-2 leading-snug h-[2.5em]">
                     {r.promptText || '프롬프트 없음'}
