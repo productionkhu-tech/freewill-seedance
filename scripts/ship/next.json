@@ -1,0 +1,19 @@
+{
+  "_": "다음 배포 한 판의 설명 — ship.mjs 가 읽는다. 배포가 끝나면 다음 판을 준비할 때 이 파일을 고친다(title · handoff · probe · markers). keep 은 늘 남아 있어야 할 지난 판 표지.",
+  "title": "회사판 · 개인판: Seedance 2.6 · 2.6 Flash · Kling 3.0 · 3.0 Omni 출시 예정(잠금)",
+  "handoff": "회사판 · 개인판 — **Seedance 2.6 · 2.6 Flash**(2.6 일반 화질 누구나 · 4K 만 F열 · 둘 다 초안 없음 · 2.6 Flash 720p · 1080p, §5-13) · **Kling 3.0 · 3.0 Omni 는 목록에 '출시 예정'으로만**(잠금 — 회사판은 게이트웨이 PC_SEEDANCE_KLING_OPEN=1 로 연다 · 팀 키 15개는 12/17 넣어 둠, §5-12).",
+  "probe": {
+    "models": [
+      { "id": "dreamina-seedance-2-6-261215", "res": ["720p", "1080p", "4k"], "notRes": ["480p"], "draft": false },
+      { "id": "dreamina-seedance-2-6-flash-261215", "res": ["720p", "1080p"], "notRes": ["480p", "4k"], "draft": false }
+    ]
+  },
+  "markers": {
+    "screen": ["dreamina-seedance-2-6-261215", "dreamina-seedance-2-6-flash-261215", "kling-3.0-omni", "data-model-soon", "출시 예정"],
+    "server": ["kling_coming_soon", "SEEDANCE_KLING_OPEN", "api-singapore.klingai.com"]
+  },
+  "keep": {
+    "screen": ["gemini-omni-1.2-flash", "dreamina-seedance-2-5-flash-261115", "dreamina-seedance-2-5-260628", "MiniMax-H3", "seedance-records", "allow4k25", "data-bp-register-ref"],
+    "server": ["personal_edition", "allow4k25", "/api/bp-assets/register", "/api/r2-hold", "/api/minimax/tasks", "/api/happywan/tasks"]
+  }
+}

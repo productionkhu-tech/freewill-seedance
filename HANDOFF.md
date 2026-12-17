@@ -98,6 +98,16 @@ BytePlus Seedance + Gemini Omni Flash 로 영상을 만드는 사내 도구.
 
 ### 2-3. 배포 절차
 
+**26.12.17~ 아래 절차는 저장소의 `scripts/ship/` 이 한 줄로 한다**(그전엔 판마다 scratchpad 에 bump · build · asarcheck · release-gh 를 새로 짰고, 임시 폴더 정리로 세 번 지워져 대화 기록에서 되살렸다):
+- `node scripts/ship/ship.mjs` — **리허설**: 출발 확인(커밋 안 된 변경 없음 · 이 가지가 origin/main 을 품음) → 새 모델 프로브(`probe.mjs`, 과금 없음) → 오늘 날짜(KST) 버전 계산 →
+  `git archive` 사본(`%TEMP%\seedance-ship\<버전>-rehearsal`)에 버전만 올려 npm ci · 빌드 · 회사판 · 개인판 패키징 → 설치본 대조(`asarcheck.cjs`). 저장소 · 원격은 안 바뀐다.
+- `node scripts/ship/ship.mjs --go` — **실제**: 위 + 버전 커밋(package.json · HANDOFF 첫 줄 — 빌드보다 먼저) → 그 커밋의 사본에서 빌드 · 패키징 · 대조 → `git push origin <커밋>:main`(GH_TOKEN 헬퍼) →
+  `publish.mjs` 회사판 · 개인판(초안 → 업로드 → 다시 받아 바이트 비교 → 공개 → 확인) → 로컬 main 체크아웃이 깨끗하면 앞으로 감기. 어느 단계든 실패하면 그 앞까지만 하고 멈춘다.
+- 옵션 `--skip-probe` · `--key-file <BytePlus 키 파일>`(프로브용 — 없으면 환경 변수 SEEDANCE_API_KEY) · `--version <버전>`(날짜 대신 직접).
+- **판마다 고치는 곳은 `scripts/ship/next.json` 하나** — 제목(커밋 · 릴리스) · HANDOFF 첫 줄 글 · 프로브할 새 모델 · 설치본에 있어야 할 표지(이번 판 `markers` · 지난 판 `keep`).
+- 개인판 win-unpacked 격리 스모크(§2-3 아래 · 포트 3100)는 ship 에 없다 — 첫 실행에 PC 를 바꾸는 판이면 리허설 사본으로 따로 본다.
+
+
 ```bash
 # 1) 버전(package.json) 수정  2) 커밋  3) push
 git push
@@ -1205,6 +1215,13 @@ MiniMax(§5-11)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 
 요청 · 응답 · 오류 코드 · 모델 × 모드 규칙은 `src/lib/kling.ts` 한 곳(머리 주석이 문서 요약의 원본). 문서는 kling.ai/document-api(2026-12-15 읽음 —
 사본 94개는 저장소 밖 `시댄스 api\kling_문서사본_20261215\`, 도입 준비 글은 `클링_도입_준비.md`).
 
+- **출시 예정 잠금(26.12.17~ — 사용자 "모델은 올리되 커밍순으로 나중에 쓸 수 있게 일단 잠궈놓자")**: 규칙은 `kling.ts` `klOpenFrom` 한 곳. 닫혀 있으면 Kling 두 줄은 모델 목록에
+  '출시 예정' 배지로 흐리게만 보이고(누를 수 없음 · `data-model-soon`), 저장값이 Kling 이면 칸에 '(출시 예정)'. 보내기 두 곳 · 에이전트 확인 · 설명서 · `providerKeyOn` · 서버
+  `POST /api/kling/tasks`(409 `kling_coming_soon` — **키 확인보다 앞**, 과금 없음)가 다 막는다. `/api/team` 에 `klingOpen`.
+  **여는 법 — 회사판: 게이트웨이 비밀값 `PC_SEEDANCE_KLING_OPEN` = `1`**(`echo 1 | npx wrangler secret put PC_SEEDANCE_KLING_OPEN` · 앱 재배포 없음 · 각 PC 는 다음 실행 때 · 닫기는 그 값을 지움).
+  개인판은 게이트웨이가 없어 `KL_PERSONAL_OPEN` 을 true 로 바꿔 배포해야 열린다. 팀 키 15개(`PC_SEEDANCE_KLING_KEY__T1~T9 · TA · AFX_1~3 · AIP · Special`)는 12/17 미리 넣었다
+  (`setup-kling-keys.mjs --teams` — 키마다 없는 작업 조회로 확인 · 키 파일의 `1T` → `T1`, `AFX 1` → `AFX_1`, `special` → `Special`). **AFX · T10 은 키가 없다**(열려도 그 두 팀엔 안 보임).
+  시험 앱은 `SEEDANCE_KLING_OPEN=1` 로 열어 둔 채 기존 Kling 시험을 돌고, 닫힌 모습은 cases/kling 0-2 가 화면 값을 꺼서 본다 · 규칙은 kl-payload.
 - **4.0 · 4.0 Flash 는 12/16 뺐다**(사용자 "패키지 따로 사야되더라" — 4.0 계열은 리소스 팩을 따로 사야 쓴다). 지금 모델은 **3.0 · 3.0 Omni 둘**.
   넣었던 판(4.0 규칙 · HDR · adaptive · 자동 길이 · usage 기다림 · 패널 · 시험)은 커밋 `ff56bba` — 다시 넣을 땐 거기서 가져온다.
   표에 없는 `kling-*`(12/15 시험판에서 4.0 으로 저장된 프로젝트 · 카드)는 `modelProvider` 가 Kling 길에 둬서 '없는 모델' 로 거절한다(BytePlus 로 새지 않음 · 과금 없음 —
@@ -1288,6 +1305,8 @@ MiniMax(§5-11)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 
   2.6 · 2.6 Flash 를 저절로 따로 잡는다 — 대시보드 세션 확인) · 새 프로젝트 기본 모델(2.0 그대로).
 - **시험**: `cases/seedance26` — 같은 설정의 2.5(· 2.5 Flash) 요청과 **모델 이름만 다른지** 모드마다(글→영상 · 1080p · 첫 프레임 · 레퍼런스 ·
   편집 · 연장 · Flash 둘), 480p · 4k 저장값, 4K 권한 끄고 켜기, 2.5 칸을 꺼도 2.6 은 나감(2.5 만 막힘), 에이전트 설명서, Atlas 에 없음.
+- **배포는 `node scripts/ship/ship.mjs --go --key-file <BytePlus 키 파일>`**(§2-3) — 첫 단계가 아래 프로브(`scripts/ship/probe.mjs`, 모델 · 해상도 · 초안은 `next.json` 의 probe)라
+  2.6 이 아직 안 열렸으면 아무것도 바꾸지 않고 멈춘다. 표와 다른 것(480p 가 통과 등)은 '확인' 줄로만 알리고 배포는 계속한다(앱이 보수적인 쪽).
 - **API 가 열리면(배포 전)** 무과금 프로브(일부러 틀린 비율을 같이 보내 동기 400 — 앞 칸이 통과했는지만 본다)로:
   ① 모델이 우리 계정에 열렸나(ModelNotOpen 이면 콘솔에서 켬) ② 480p 가 정말 거절되나 ③ `draft:true` 가 거절되나 ④ 2.6 레퍼런스 이미지 31장 · 영상 11개가
   거절되나(한도 숫자를 API 가 말한다) ⑤ 2.6 4k · Flash 1080p 가 통과하나. 그다음 가장 싼 한 편(720p · 4초)으로 코덱 · 재생 · 토큰을 본다(1080p 이상은 HEVC 일 것 — §5-1).
