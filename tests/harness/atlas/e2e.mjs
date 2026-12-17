@@ -95,7 +95,8 @@ try {
   ok('2 키 파일에 길 · 키가 남음(껐다 켜도 그대로 — 개발 실행은 평문, 설치본은 암호화)', keysFile.route === 'atlas' && keysFile.atlas === 'apikey-atlas-test-0001' && !!keysFile.r2, Object.keys(keysFile));
   ok('2 화면 스토어도 Atlas 길', await waitFor(() => S(`return S.getState().personalRoute === 'atlas' && S.getState().atlasOn === true;`), (v) => v === true, 15000));
   ok('2 Atlas 길: MAGI-2 · 시댄스 · HappyWan 은 있고 옴니는 없음', await S(`return M.modelOnRoute('magi-2') && M.modelOnRoute('dreamina-seedance-2-5-260628') && M.modelOnRoute('happywan-prime') && !M.modelOnRoute('gemini-omni-1.2-flash');`));
-  ok('2 Atlas 칩이 보임', await main.ev(`(document.querySelector('[data-personal-keys-card]')?.textContent || '').includes('Atlas Cloud')`));
+  // 12/17~ 앞 카드는 스위치만(키 칩 · 길 설명 · 없을 때 안내는 '키 넣기' 창으로 옮김 — 사용자 "대문에 내용이 너무 많고 너무 김")
+  ok('2 앞 카드는 제목 · 버튼 · 스위치만(키 칩 · 설명 없음)', await main.ev(`(() => { const c = document.querySelector('[data-personal-keys-card]'); const t = c?.textContent || ''; return !!c?.querySelector('[data-route-toggle]') && !/••••|키로 각 회사에|시댄스용|레퍼런스용|넣어야 생성/.test(t); })()`));
 
   // ── 3. 보내기 ──
   const cacheOf = async (f, name) => (await (await fetch(API + '/api/cache', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-filename': encodeURIComponent(name) }, body: fs.readFileSync(f) })).json()).cacheId;

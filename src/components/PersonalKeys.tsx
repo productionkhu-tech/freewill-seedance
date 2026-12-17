@@ -48,14 +48,6 @@ const routeHint = (r: Route) => r === 'atlas'
 const card = 'bg-white dark:bg-[#1c1c1e] p-4 rounded-[12px] shadow-[0_3px_15px_rgba(0,0,0,0.03)] space-y-2';
 const input = 'w-full px-3 py-2 text-[13px] rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-[#2c2c2e] text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40 font-mono';
 
-function Chip({ on, label, detail }: { on: boolean; label: string; detail: string }) {
-  return (
-    <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md ${on ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-white/50'}`}>
-      {on ? <Check size={11} /> : null}{label}{detail ? <span className="opacity-70">{detail}</span> : null}
-    </span>
-  );
-}
-
 /** 설정 패널 맨 위 — 회사판의 '프로젝트 코드' 자리. */
 export function PersonalKeysCard() {
   const s = usePersonalKeyStatus();
@@ -75,25 +67,10 @@ export function PersonalKeysCard() {
         <p className="text-[12px] text-gray-500">저장된 키를 불러오는 중…</p>
       ) : (
         <>
+          {/* 앞 카드는 스위치만(12/17 사용자 "대문에 내용이 너무 많고 너무 김") — 길 설명 · 키마다 저장 상태 · 없을 때 안내는 '키 넣기' 창에 있다.
+              키가 없으면 테두리(amber)와 버튼 글('키 넣기') · 화면 위 띠(PersonalKeyBanner)가 알린다. */}
           <RouteToggle route={route} onError={setRouteErr} />
-          <p className="text-[11px] text-black/45 dark:text-white/45 leading-snug">{routeHint(route)}</p>
           {routeErr && <p className="text-[11px] text-red-600">{routeErr}</p>}
-          <div className="flex flex-wrap gap-1.5">
-            {route === 'atlas' ? (
-              <Chip on={!!s.atlas?.set} label="Atlas Cloud" detail={s.atlas?.set ? ` ••••${s.atlas.tail}` : ' 키 없음'} />
-            ) : (
-              <>
-                <Chip on={s.byteplus.set} label="BytePlus" detail={s.byteplus.set ? ` ••••${s.byteplus.tail}` : ' 시댄스용'} />
-                <Chip on={!!s.happywan?.set} label="HappyWan" detail={s.happywan?.set ? ` ••••${s.happywan.tail}` : ' 알리바바'} />
-                <Chip on={!!s.minimax?.set} label="MiniMax" detail={s.minimax?.set ? ` ••••${s.minimax.tail}` : ' H3'} />
-                <Chip on={!!s.kling?.set} label="Kling" detail={(s.kling?.set ? ` ••••${s.kling.tail}` : ' 3.0 · 3.0 Omni') + (KL_PERSONAL_OPEN ? '' : ' · 출시 예정')} />
-                <Chip on={s.gemini.set} label="Gemini" detail={s.gemini.set ? ` ••••${s.gemini.tail}` : ' 옴니용'} />
-              </>
-            )}
-            <Chip on={s.r2.set} label="R2" detail={s.r2.set ? ` ${s.r2.bucket}` : ' 레퍼런스용'} />
-          </div>
-          {missing && <p className="text-[11px] text-amber-600">{route === 'atlas' ? '본인 Atlas Cloud 키를 넣어야 생성할 수 있어요.' : `본인 BytePlus(시댄스) · HappyWan(알리바바) · MiniMax${KL_HINT} 키 중 하나를 넣어야 생성할 수 있어요.`}</p>}
-          {!missing && !s.r2.set && <p className="text-[11px] text-black/45 dark:text-white/45">R2 가 없으면 레퍼런스 없이(텍스트 → 영상)만 보낼 수 있어요.</p>}
         </>
       )}
     </div>
@@ -222,6 +199,7 @@ export function PersonalKeysDialog() {
           <RouteToggle route={route} onError={setRouteErr} />
           <p className="text-[11px] text-black/45 dark:text-white/45 leading-relaxed">{routeHint(route)} 바꿔도 이미 만든 카드는 보낸 길에서 그대로 받아요.</p>
           {routeErr && <p className="text-[11px] text-red-600">{routeErr}</p>}
+          {keyMissing(s) && <p className="text-[11px] text-amber-600" data-key-missing>{route === 'atlas' ? '본인 Atlas Cloud 키를 넣어야 생성할 수 있어요.' : `본인 BytePlus(시댄스) · HappyWan(알리바바) · MiniMax${KL_HINT} 키 중 하나를 넣어야 생성할 수 있어요.`}</p>}
           {/* 다른 길의 저장된 키 — 지우지 않고 쉬게 둔다. 이 길에서는 그 키로 아무것도 보내지 않는다(서버도 막는다). */}
           {(() => {
             const resting = route === 'atlas'
@@ -292,7 +270,7 @@ export function PersonalKeysDialog() {
         </div>
 
         <div className={card} data-kling-card>
-          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Kling <span className="text-black/40 dark:text-white/40 font-normal">선택 · Kling 3.0 · 3.0 Omni 모델용</span></label>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Kling <span className="text-black/40 dark:text-white/40 font-normal">선택 · Kling 3.0 · 3.0 Omni 모델용{KL_PERSONAL_OPEN ? '' : ' · 출시 예정(키를 넣어 두어도 아직 생성은 안 돼요)'}</span></label>
           {savedLine(!!s?.kling?.set, ` ••••${s?.kling?.tail || ''}`, 'kling')}
           <input type="password" autoComplete="off" spellCheck={false} value={kl} onChange={(e) => setKl(e.target.value)} placeholder={s?.kling?.set ? '바꾸려면 새 키를 넣으세요' : 'Kling API Key'} className={input} data-key-input="kling" />
           <p className="text-[11px] text-black/45 dark:text-white/45">Kling 개발자 콘솔(싱가포르) › API Key 에서 만든 새 키 하나예요 — 옛 Access Key · Secret Key 짝은 안 돼요. 리소스 팩이 있어야 생성돼요. Atlas Cloud 길에는 Kling 이 없어요. 레퍼런스를 보내려면 위 R2 도 필요해요.</p>
