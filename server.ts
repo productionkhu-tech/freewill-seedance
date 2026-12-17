@@ -31,7 +31,7 @@ import {
   backfillPosters,
   posterDir, localPosterPath, savePosterLocal,
   putPoster, presignPoster, hasPoster,
-  presignPreview, previewState, previewUsable, localPreviewPath,
+  presignPreview, previewState, previewUsable, localPreviewPath, previewLookup, markPreviewMissing,
   archiveState, gaveUpSource, requeueGaveUp,
   lastNcpError, resetNcpBackoff,
   initC2paIndex, taskIdForC2pa,
@@ -921,14 +921,21 @@ async function startServer() {
     kick();
     return { signal: ac.signal, kick, stop };
   }
-  async function pumpBody(res: express.Response, body: ReadableStream<Uint8Array>, up: Upstream, label: string) {
+  // 상태 · 형식 · 길이 · 캐시 헤더는 원격 본문의 첫 조각이 온 뒤에 단다(head) — 첫 바이트 전에 끊기면 502 JSON 에 video/mp4 ·
+  // Content-Length · immutable 이 남았다(26.12.18 검수). 502 를 보내기 전에는 미리 단 것도 걷는다.
+  const MEDIA_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified', 'cache-control', 'content-disposition'];
+  const stripMediaHeaders = (res: express.Response) => { if (!res.headersSent) for (const h of MEDIA_HEADERS) res.removeHeader(h); };
+  async function pumpBody(res: express.Response, body: ReadableStream<Uint8Array>, up: Upstream, label: string, head: () => void) {
     const reader = body.getReader();
+    let started = false;
+    const start = () => { if (!started) { started = true; head(); } };
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
         up.kick();
         if (res.destroyed) { try { await reader.cancel(); } catch { /* 버림 */ } return; }
+        start();
         if (!res.write(Buffer.from(value))) {
           // 손님이 끊긴 채 drain 을 기다리면 영영 안 온다 — close 도 같이 본다.
           // 손님이 안 읽는 동안(멈춰 둔 <video> 는 버퍼가 차면 읽기를 쉰다)은 원격 멈춤이 아니다 — 시계를 세운다.
@@ -941,12 +948,13 @@ async function startServer() {
         }
       }
       up.stop();
+      start();   // 빈 본문
       if (!res.destroyed) res.end();
     } catch (e: any) {
       up.stop();
       try { await reader.cancel(); } catch { /* 이미 끊김 */ }
       if (!res.destroyed && !/손님이 끊음/.test(String(e?.message || e?.cause?.message || ''))) console.warn(`[${label}] 원격 끊김: ${e?.message || e}`);
-      if (!res.headersSent) { try { res.status(502).json({ error: `${label}: 원격이 끊겼어요` }); } catch { /* 닫힘 */ } }
+      if (!res.headersSent) { stripMediaHeaders(res); try { res.status(502).json({ error: `${label}: 원격이 끊겼어요` }); } catch { /* 닫힘 */ } }
       else res.destroy();
     }
   }
@@ -984,10 +992,13 @@ async function startServer() {
       }
       if (!response.ok) { up.stop(); try { await response.body?.cancel(); } catch { /* 버림 */ } return res.status(response.status).json({ error: response.statusText }); }
 
-      res.setHeader('Content-Type', response.headers.get('content-type') || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent((filename as string) || 'download.mp4')}`);
+      const ctype = response.headers.get('content-type') || 'application/octet-stream';
       const cl = response.headers.get('content-length');
-      if (cl) res.setHeader('Content-Length', cl);
+      const head = () => {
+        res.setHeader('Content-Type', ctype);
+        res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent((filename as string) || 'download.mp4')}`);
+        if (cl) res.setHeader('Content-Length', cl);
+      };
 
       if (!response.body) { up.stop(); return res.status(500).end(); }
 
@@ -1002,11 +1013,11 @@ async function startServer() {
       //     gauge, and large/slow videos timed out mid-wait → download silently failed.
       // Manual streaming satisfies both: full speed AND first byte out immediately.
       // 26.12.18~ 도중에 끊기면 end() 가 아니라 부순다(pumpBody) — 예전엔 잘린 파일이 '받기 완료' 로 남았다.
-      await pumpBody(res, response.body as any, up, 'Download');
+      await pumpBody(res, response.body as any, up, 'Download', head);
     } catch (error: any) {
       up.stop();
       console.error('[Download] fetch error:', error.message);
-      if (!res.headersSent) res.status(500).json({ error: error.message });
+      if (!res.headersSent) { stripMediaHeaders(res); res.status(500).json({ error: error.message }); }
       else res.destroy();
     }
   });
@@ -2643,23 +2654,32 @@ async function startServer() {
         touchCache(lp);
         return res.sendFile(lp, { headers: { 'Cache-Control': PREVIEW_CACHE } });
       }
-      // 2. NCP 의 사본. 옛 조리법(26.12.18 전) 사본이면 처음 한 번 보고, 못 푸는 모양이면 다시 만들게 하고 404(기다림).
+      // 2. NCP 의 사본. 사본 표시가 없는 보관본(힌트로 되살린 줄 등)은 한 번 찾아보고(previewLookup), 옛 조리법(26.12.18 전) 사본이면
+      //    처음 한 번 보고, 못 푸는 모양이면 다시 만들게 하고 404(기다림).
+      await previewLookup(taskId);
       if (!(await previewUsable(taskId))) return none();
       const url = await presignPreview(taskId);
       if (!url) return none();
       const range = req.headers.range;
       const up = upstreamFor(res, 30_000);
       const r = await fetch(url, { headers: range ? { Range: range } : {}, signal: up.signal });
-      if (!r.ok && r.status !== 206) { up.stop(); try { await r.body?.cancel(); } catch { /* 버림 */ } return res.status(502).end(); }
-      res.status(r.status);
-      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
-        const v = r.headers.get(h); if (v) res.setHeader(h, v);
+      if (!r.ok && r.status !== 206) {
+        up.stop(); try { await r.body?.cancel(); } catch { /* 버림 */ }
+        // NCP 수명 규칙이 사본을 지웠다(404) — '없음' 으로 답한다(예전엔 맨 502 라 카드가 40분 기다렸다). 로컬 원본이 있으면 다시 만든다.
+        if (r.status === 404) { markPreviewMissing(taskId); return none(); }
+        return res.status(502).end();
       }
-      res.setHeader('Cache-Control', PREVIEW_CACHE);
-      if (!r.body) { up.stop(); return res.end(); }
-      await pumpBody(res, r.body as any, up, 'Preview');
+      const head = () => {
+        res.status(r.status);
+        for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+          const v = r.headers.get(h); if (v) res.setHeader(h, v);
+        }
+        res.setHeader('Cache-Control', PREVIEW_CACHE);
+      };
+      if (!r.body) { up.stop(); head(); return res.end(); }
+      await pumpBody(res, r.body as any, up, 'Preview', head);
     } catch (e: any) {
-      if (!res.headersSent) res.status(502).end(); else res.destroy();
+      if (!res.headersSent) { stripMediaHeaders(res); res.status(502).end(); } else res.destroy();
     }
   });
 
@@ -2773,9 +2793,12 @@ async function startServer() {
     const klGone = { error: 'Kling 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 결과 보관(30일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'kl_url_expired' };
     // 보관본이 없다. 이번 실행에서 보관을 포기한 것(원본을 끝내 못 받음)은 '보관 기간이 지남'(404)이 아니다 — 409 archive_gave_up 으로
     // 가른다(26.12.18~). 카드는 '아직 보관하지 못했어요 — 다시 시도' 를 띄우고, 다시 시도는 /rearchive 로 다시 줄 세운다.
+    // 보관본은 색인에 있는데 서명을 못 했다(NCP 를 지금 못 씀 — 게이트웨이 쉬는 중 · 오프라인 · 꾸러미 못 읽음) — 만료가 아니다: 503(26.12.18 검수).
     const notArchived = () => {
-      const st = archiveState(indexId) === 'gave_up' ? 'gave_up' : archiveState(taskId);
-      if (st === 'gave_up') return res.status(409).json({ error: '아직 보관하지 못했어요 — 원본을 끝내 받지 못했습니다. 다시 시도해 주세요.', code: 'archive_gave_up' });
+      const pick = (id: string) => archiveState(id);
+      const st = [pick(indexId), pick(taskId)].find(x => x === 'archived' || x === 'gave_up') || pick(taskId);
+      if (st === 'archived' && !PERSONAL) return res.status(503).json({ error: `보관함(NCP)에 지금 닿지 못했어요 — 잠시 뒤 다시 시도해 주세요.${lastNcpError() ? ` (${lastNcpError()})` : ''}`, code: 'archive_unavailable', archive: st });
+      if (st === 'gave_up' && !PERSONAL) return res.status(409).json({ error: '아직 보관하지 못했어요 — 원본을 끝내 받지 못했습니다. 다시 시도해 주세요.', code: 'archive_gave_up' });
       return res.status(404).json({ error: 'not archived', code: 'not_archived', archive: st });
     };
     if (!url && (mm || kl)) url = await freshOf();
@@ -2797,7 +2820,7 @@ async function startServer() {
         up.stop();
         try { await upstream.body?.cancel(); } catch { /* 버림 */ }
         // 포기한 영상의 원본 주소도 이제 죽었다(403 · 404 · 410) — 다시 시도해도 받을 곳이 없다: 만료(404)로. 그 밖(5xx 등)은 409(다시 시도).
-        if (gaveUpSrc) return [403, 404, 410].includes(upstream.status)
+        if (gaveUpSrc && !PERSONAL) return [403, 404, 410].includes(upstream.status)
           ? res.status(404).json({ error: '원본 링크가 만료돼 보관하지 못했어요 — 남은 것은 첫 장면 이미지예요.', code: 'archive_expired' })
           : notArchived();
         // NCP(또는 보관 전 원본 주소)가 '없다'(404) — 30일 수명 규칙이 지운 보관본이다. 화면에도 404 로 넘긴다: 화면(VideoPlayer)은
@@ -2806,21 +2829,24 @@ async function startServer() {
         if (upstream.status === 404) return res.status(404).json({ error: 'archive gone (NCP 404 — 보관 기간 지남)', code: 'archive_expired' });
         return res.status(502).json({ error: `NCP ${upstream.status}` });
       }
-      res.status(upstream.status);
-      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
-        const v = upstream.headers.get(h);
-        if (v) res.setHeader(h, v);
-      }
       // 형식은 우리가 아는 확장자로 답한다 — 원본 주소가 .mov 를 video/mp4 로 답하면, 보관이 끝나기 전에만 다른 형식으로 보여 커넥터가 .mp4 로 받아 적었다.
       // 로컬 사본(sendFile)은 원래 확장자로 답한다. 어느 쪽인지 모를 때(색인도 큐도 힌트도 없음)는 원본의 답을 그대로 둔다.
       const sureExt = (pendingExt || (row || /^\.[A-Za-z0-9]{1,5}$/.test(qExt) ? ext : '')).toLowerCase();
       const sureType = ({ '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.webm': 'video/webm' } as Record<string, string>)[sureExt];
-      if (sureType) res.setHeader('content-type', sureType);
-      if (!upstream.body) { up.stop(); return res.end(); }
-      await pumpBody(res, upstream.body as any, up, 'Media');
+      const up0 = upstream;
+      const head = () => {
+        res.status(up0.status);
+        for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+          const v = up0.headers.get(h);
+          if (v) res.setHeader(h, v);
+        }
+        if (sureType) res.setHeader('content-type', sureType);
+      };
+      if (!upstream.body) { up.stop(); head(); return res.end(); }
+      await pumpBody(res, upstream.body as any, up, 'Media', head);
     } catch (e: any) {
       up.stop();
-      if (!res.headersSent) res.status(502).json({ error: `NCP 재생 실패: ${e?.message || e}` });
+      if (!res.headersSent) { stripMediaHeaders(res); res.status(502).json({ error: `NCP 재생 실패: ${e?.message || e}` }); }
       else res.destroy();
     }
   });

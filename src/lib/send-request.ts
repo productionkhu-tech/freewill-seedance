@@ -870,6 +870,54 @@ function shareOn<T>(m: Map<string, Promise<unknown>>, key: string, make: () => P
 
 // 보내기 — 레퍼런스 올리기 · 카드 · 요청 · 자동 고치기 · 대기열. 잠금은 prepareSend 끝에서 잡았고 여기서 푼다(예전 그대로).
 // shared 는 둘 같이 보내기만(그때 io 에는 busy 가 없다 — 잠금은 sendDual 이 처음 · 끝 한 번씩).
+// 요청 내용(글 + 레퍼런스) — 패널 레퍼런스 뒤에 @어셋 사진(elementContent). [Image N] 은 패널 사진 다음 번호부터(제공처마다 띄어쓰기만 다름).
+function contentOf(prep: PreparedSend, assets: Asset[], elementContent: any[]): { apiText: string; content: any[] } {
+  const { isAtlas, isHw, isMm, isKl, currentSettings, mentionedElements, promptHtml } = prep;
+  let imgN = assets.filter(a => a.type === 'image_url').length;
+  const elementTagMap = new Map<string, string>();
+  for (const el of mentionedElements) {
+    elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw || isMm || isKl || (isAtlas && atlasSpacedTags(currentSettings.model)) ? ' ' : ''));
+  }
+  const apiText = getPlainText(promptHtml, elementTagMap);
+  const content: any[] = [{ type: 'text', text: apiText }];
+  content.push(...assets.map(asset => {
+    const item: any = { type: asset.type, [asset.type]: { url: asset.url } };
+    if (currentSettings.mode !== 'image_to_video_first') item.role = asset.role;
+    return item;
+  }));
+  content.push(...elementContent); // element-library mentions as extra reference images
+  return { apiText, content };
+}
+// 제공처 몸통 규칙(Atlas · MiniMax · Kling 의 글자 수 · 개수 · 길이) — 못 보내면 그 까닭. 한 모델이면 카드를 붙인 뒤 그 이유로 닫지만(과금 없음),
+// 둘 같이 보내기는 다른 쪽이 이미 나갔을 수 있어 미리 대 본다. 설정은 복사해 넘긴다(Kling 이 고친 값은 여기서 버림).
+function providerBodyProblem(prep: PreparedSend, content: any[]): string | undefined {
+  const { input, isAtlas, isMm, isKl, currentSettings, currentAssets } = prep;
+  const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format, currentSettings.resolution);
+  if (isAtlas) {
+    const ab = atlasPayload(currentSettings.model, currentSettings.mode, { ...currentSettings }, content,
+      { outFmt, refTaskType: refTaskTypeFor(currentSettings.model, currentSettings.mode, content) });
+    if (!ab.body) return ab.error || 'Atlas Cloud 로 보낼 수 없는 조합이에요.';
+  }
+  if (isMm) {
+    const mb = mmPayload({ ...currentSettings }, content);
+    if (!mb.body) return mb.error || 'MiniMax 로 보낼 수 없는 조합이에요.';
+  }
+  if (isKl) {
+    const videoSecs = currentAssets.filter(a => a.type === 'video_url').map(a => Number(a.durationSec) || 0);
+    const kb = klPayload({ ...currentSettings }, content, videoSecs, !!input.strictResolution);
+    if (!kb.body || !kb.used) return kb.error || 'Kling 으로 보낼 수 없는 조합이에요.';
+  }
+  return undefined;
+}
+// 올리기 전 — 자리 주소(https)로 같은 몸통을 만들어 본다. 몸통 규칙은 주소의 모양(http 인지)만 보므로 자리 주소로 충분하다. asset:// 는 그대로.
+function providerBodyProblemBeforeUpload(prep: PreparedSend): string | undefined {
+  const place = (i: number) => `https://placeholder.invalid/ref-${i}`;
+  const assets = prep.currentAssets.map((a, i) => (typeof a.url === 'string' && /^asset:\/\//.test(a.url) ? a : { ...a, url: place(i) }));
+  let k = assets.length;
+  const els = prep.mentionedElements.flatMap(el => el.images.map(() => ({ type: 'image_url', image_url: { url: place(k++) }, role: 'reference_image' })));
+  return providerBodyProblem(prep, contentOf(prep, assets, els).content);
+}
+
 async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared): Promise<string[] | undefined> {
   const { warn } = io;
   const { input, project, bill, route, isAtlas, isHw, isMm, isKl, offBp, settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml } = prep;
@@ -1003,7 +1051,13 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
 
   // 둘 같이 보내기 — 두 모델이 다 여기까지(올리기 끝) 와야 둘 다 카드를 붙이고 보낸다. 다른 쪽이 올리기에서 멈췄거나 보내기 직전 확인에
   // 걸렸으면 이쪽도 보내지 않는다(한쪽만 나가 과금되지 않게). 기다림은 여기까지 — 아래 확인부터 요청까지는 예전처럼 await 가 없다.
+  // 요청 내용(글 + 레퍼런스) — 아래 try 안에서 만든다(contentOf). 둘 같이 보내기는 문 앞에서 진짜 주소로 한 번 더 제공처 규칙을 대 본다
+  // (sendDual 이 올리기 전에 자리 주소로 이미 대 봤다 — 여기는 올린 뒤 주소가 바뀐 몫까지).
+  const buildContent = () => contentOf(prep, currentAssets, elementContent);
+  const bodyProblem = () => providerBodyProblem(prep, buildContent().content);
   if (shared) {
+    const problem = bodyProblem();
+    if (problem) { warn(problem); io.busy?.(false); return; }
     const recheck = () => recheckBeforePost(project.id, bill.key, currentSettings.model, currentSettings.resolution, route);
     const urls = [...currentAssets.map(a => a.url), ...elementContent.map(c => c?.image_url?.url)].filter((u): u is string => typeof u === 'string' && /^https?:\/\//.test(u));   // R2 주소만 셈(서버가 거른다) — 옛 data: 는 싣지 않는다
     if (!(await shared.ready(urls, recheck))) {
@@ -1037,19 +1091,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
     // mentionedElements in the SAME order their images are appended to
     // content below, so labels and images line up exactly. The displayed pill
     // and stored promptText stay the bare name; only this API text changes.
-    let imgN = currentAssets.filter(a => a.type === 'image_url').length;
-    const elementTagMap = new Map<string, string>();
-    for (const el of mentionedElements) {
-      elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw || isMm || isKl || (isAtlas && atlasSpacedTags(currentSettings.model)) ? ' ' : ''));
-    }
-    const apiText = getPlainText(promptHtml, elementTagMap);
-    const content: any[] = [{ type: 'text', text: apiText }];
-    content.push(...currentAssets.map(asset => {
-      const item: any = { type: asset.type, [asset.type]: { url: asset.url } };
-      if (currentSettings.mode !== 'image_to_video_first') item.role = asset.role;
-      return item;
-    }));
-    content.push(...elementContent); // element-library mentions as extra reference images
+    const { apiText, content } = buildContent();
     // HappyWan 은 아래 BytePlus 모양 대신 hwPayload(같은 content · 같은 설정에서 만든다)를 보낸다. content 는 그대로 둔다 — 카드의 에셋 수 ·
     // R2 붙잡기가 같은 목록을 읽는다.
     const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format, currentSettings.resolution);
@@ -1369,6 +1411,11 @@ export async function sendDual(inA: SendInput, settingsB: GenerationSettings, io
     if (!pA || pA.kind !== 'send') { notes[0].forEach(n => io.warn(n)); return; }
     const pB = await prepareSend(inB, prepIo(1), true);
     if (!pB || pB.kind !== 'send') { notes[1].forEach(n => io.warn(n)); return; }
+    // 제공처 몸통 규칙 — 올리기 전에(못 나가는데 R2 에 올려 두지 않게). 걸리면 그쪽 까닭만 알리고 아무것도 하지 않는다.
+    for (const [i, p] of [[0, pA], [1, pB]] as const) {
+      const why = providerBodyProblemBeforeUpload(p);
+      if (why) { notes[i].forEach(n => io.warn(n)); io.warn(named(i, why)); return; }
+    }
 
     // ③ 개인판 R2 — 한 번만
     if (PERSONAL && (needsR2(pA.currentAssets, pA.mentionedElements) || needsR2(pB.currentAssets, pB.mentionedElements)) && !(await personalR2Ready())) {
@@ -1384,6 +1431,7 @@ export async function sendDual(inA: SendInput, settingsB: GenerationSettings, io
     // R2 붙잡기(server /api/r2-hold — 자동 고치기 · 대기열의 hold 와 같은 길). 먼저 나간 쪽 작업이 빨리 끝나 같이 쓰는 파일을 지우면 뒤에 나가는 쪽이
     // '파일을 못 받음' 으로 실패한다. 서버가 열쇠 하나에 64개까지 받으니 나눠 붙잡는다. 보내기 전에 서버에 닿아야 해서 기다린다(3초까지).
     const holdIds: string[] = [];
+    const holdJobs: Promise<unknown>[] = [];
     const r2Hold = (body: { id: string; urls: string[]; release?: 'end' }) =>
       fetch('/api/r2-hold', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { /* 놓쳐도 하루 뒤 저절로 지워진다 */ });
     const holdAll = async (urls: string[]) => {
@@ -1392,7 +1440,8 @@ export async function sendDual(inA: SendInput, settingsB: GenerationSettings, io
       for (let k = 0; k * 64 < uniq.length; k++) {
         const id = `${pairId}-${k}`;
         holdIds.push(id);
-        jobs.push(r2Hold({ id, urls: uniq.slice(k * 64, k * 64 + 64) }));
+        const job = r2Hold({ id, urls: uniq.slice(k * 64, k * 64 + 64) });
+        jobs.push(job); holdJobs.push(job);
       }
       if (jobs.length) await Promise.race([Promise.all(jobs), new Promise(r => setTimeout(r, 3000))]);
     };
@@ -1424,6 +1473,7 @@ export async function sendDual(inA: SendInput, settingsB: GenerationSettings, io
     const done = await Promise.allSettled(runs);
     // ⑤ 첫 요청이 다 끝났다 — 만들어진 작업은 서버가 따로 세고, 대기열 · 자동 고치기로 간 카드는 제 것을 붙잡았다. 놓기는 1분 뒤 지우는 쪽('end')으로 —
     // 카드의 붙잡기 요청보다 먼저 닿아도 파일이 남게.
+    await Promise.allSettled(holdJobs);   // 3초를 넘겨 늦게 닿는 붙잡기가 놓기보다 뒤에 오면 영영 안 놓인다 — 닿은 뒤에 놓는다
     for (const id of holdIds) void r2Hold({ id, urls: [], release: 'end' });
     const ids: string[] = [];
     done.forEach((r, i) => {

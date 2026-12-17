@@ -57,12 +57,21 @@ export function ffmpegPath(): string | null {
   return null;
 }
 
+// execFile 오류 글(err.message)에는 인자가 통째로 들어간다 — 서명된 NCP 주소까지(26.12.18 검수). 로그에는 stderr 끝 몇 줄만,
+// 주소는 <url> 로 지워서 남긴다.
+export const scrubUrls = (s: string) => String(s || '').replace(/https?:\/\/\S+/g, '<url>');
+function ffError(err: any, stderr: unknown): Error {
+  const tail = String(stderr || '').trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' | ');
+  const why = err?.killed ? '시간 초과' : `exit ${err?.code ?? '?'}`;
+  return new Error(scrubUrls(`ffmpeg ${why}${tail ? `: ${tail}` : ''}`).slice(0, 500));
+}
+
 function run(args: string[], timeoutMs: number): Promise<void> {
   const bin = ffmpegPath();
   if (!bin) return Promise.reject(new Error('ffmpeg 없음'));
   return new Promise((resolve, reject) => {
-    execFile(bin, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err) => {
-      if (err) reject(err); else resolve();
+    execFile(bin, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, _out, stderr) => {
+      if (err) reject(ffError(err, stderr)); else resolve();
     });
   });
 }
@@ -197,8 +206,8 @@ export function previewArgs(src: string, out: string, info: VideoInfo | null): s
   vf.push(hdr ? toneMapFilter(info!, 'yuv') : 'format=yuv420p');
   return ['-y', '-loglevel', 'error', '-i', src, '-vf', vf.join(','),
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
-    // 8비트 4:2:0 High — 크롬 · 어느 하드웨어 디코더든 푼다. 레벨은 1080p 기준(30fps 넘으면 4.2).
-    '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-level:v', info && info.fps > 30 ? '4.2' : '4.1',
+    // 8비트 4:2:0 High — 크롬 · 어느 하드웨어 디코더든 푼다. 레벨은 x264 가 크기 · fps 로 고른다(못 박으면 2520x1080 같은 넓은 영상에 모자람).
+    '-pix_fmt', 'yuv420p', '-profile:v', 'high',
     ...(hdr ? BT709_TAGS : []),
     '-c:a', 'aac', '-b:a', '128k',
     // moov 를 앞으로 — 브라우저가 꼬리부터 찾지 않아도 첫 프레임이 바로 나온다. 이름이 .part 여도 mp4 로.
@@ -223,8 +232,16 @@ export async function makePreview(src: string, out: string): Promise<'made' | 's
 }
 
 /** 이미 있는 사본이 어디서나 풀리는 모양인가(8비트 4:2:0 H.264 · SDR). 26.12.18 전 사본은 High 10 · 4:4:4 일 수 있다. 못 읽으면 null. */
+// 옛 사본 검사는 NCP 주소를 ffmpeg 으로 연다 — 갤러리를 훑으면 한꺼번에 몰리므로 둘까지만 같이.
+let lightBusy = 0;
+const lightWait: (() => void)[] = [];
+async function withLightSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (lightBusy >= 2) await new Promise<void>(r => lightWait.push(r));
+  lightBusy++;
+  try { return await fn(); } finally { lightBusy--; lightWait.shift()?.(); }
+}
 export async function previewLooksPlayable(file: string): Promise<boolean | null> {
-  const info = await probe(file);
+  const info = await withLightSlot(() => probe(file));
   if (!info) return null;
   return info.codec === 'h264' && /^yuvj?420p$/.test(info.pixFmt) && !isHdr(info);
 }
@@ -269,10 +286,10 @@ export async function extractFrame(src: string, t: number): Promise<Buffer | nul
   return new Promise((resolve) => {
     execFile(bin, ['-hide_banner', '-loglevel', 'error', '-ss', ss, '-i', src,
       '-frames:v', '1', ...vf, '-pix_fmt', 'rgb24', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'],
-    { timeout: 60000, windowsHide: true, encoding: 'buffer', maxBuffer: 96 * 1024 * 1024 }, (err, stdout) => {
+    { timeout: 60000, windowsHide: true, encoding: 'buffer', maxBuffer: 96 * 1024 * 1024 }, (err, stdout, stderr) => {
       const out = stdout as unknown as Buffer;
       if (err || !out || out.length < 1024) {
-        if (err) console.warn('[Transcode] 장면 캡처 실패:', err.message);
+        if (err) console.warn('[Transcode] 장면 캡처 실패:', ffError(err, stderr).message);
         return resolve(null);
       }
       resolve(stripPngColorTags(out));

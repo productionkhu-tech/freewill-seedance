@@ -1025,8 +1025,9 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **권한**: 사용자 12/18 "모두가 그냥 생성" — `FOUR_K_GRANTS`(F열)에 넣지 않았다. 화면 · 서버 `billingGate` 모두 묻지 않는다.
 - **앱**: MODELS `happywan-prime` 에 `res … '4k'` · `formats4k: ['mp4']` · `hdr4k: true` · Atlas 길(개인판)은 `atlasCaps.res` 로 4K 없음.
   `resolveOutputFormat(model, chosen, resolution)` 이 4K 면 formats4k 를 본다(해상도를 안 주는 곳은 예전 그대로) · `modelHdrAt` 이 HDR 칸 · 보내기 · 에이전트의 한 기준.
-  보내기는 해상도를 정한 뒤 `output_format` · `dynamic_range` 를 실제로 나갈 값으로 맞춘다(카드 usedSettings · 태그 'HDR'). 고른 mov · hdr 은 저장값에 남아
-  1080p 로 내리면 mov 가 돌아오고 hdr 은 안 나간다. `hwPayload` 는 4K 면 mp4 고정 + hdr 일 때만 `dynamic_range` 를 싣는다(SDR 은 칸 없음 — API 기본).
+  보내기는 해상도를 정한 뒤 `output_format` · `dynamic_range` 를 실제로 나갈 값으로 맞춘다(카드 usedSettings · 태그 'HDR'). 고른 mov 는 저장값에 남아
+  1080p 로 내리면 돌아온다. **hdr 은 남기지 않는다(12/18 고침)** — 4K 를 벗어나거나 모델을 바꾸면 지움(패널 해상도 단추 · `settingsForModel` · 불러오기),
+  다시 4K 로 와도 SDR 에서 시작(값이 비싼 설정이 숨어 남지 않게). `hwPayload` 는 4K 면 mp4 고정 + hdr 일 때만 `dynamic_range` 를 싣는다(SDR 은 칸 없음 — API 기본).
   서버 `/api/happywan/tasks` 도 한 번 더(4K → mp4 · 4K 가 아니면 dynamic_range 떼기).
 - **패널**: 4K 면 mov 버튼 잠금(`data-format-locked`) + 'mp4(H.265 10비트)만' 안내(`data-hw-4k-note`) · '다이내믹 레인지' SDR/HDR(`data-hw-hdr`) — HDR 을 고르면
   'HDR 모니터 · 편집 프로그램 · 값이 조금 더' 안내. 표준판으로 바꾸면 hdr 값을 비운다.
@@ -1039,6 +1040,45 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **시험**: `cases/happywan` 9(가짜 알리바바가 4K · mp4 · hdr 규칙을 어기면 400 · SR 2160 · usage.dynamic_range) — prime 만 4K · 권한 안 물음 · 패널 잠금 · HDR 저장 ·
   4K HDR / 4K SDR / 1080p 요청 모양 · 카드 기록 · 시트 `4k-hdr` · `4k` · 에이전트 거절 네 가지.
 - **남은 것**: 진짜 한 편(4K 는 비싸다 — 사용자 승인 뒤) · 실제 파일 크기 · 이 PC 의 HEVC 재생 · `UHD` · `DCI` 비율 · 4K 에서 편집 · 연장이 되는지(문서 예시는 720P 뿐).
+- **HDR 그림(12/18)**: 원본은 그대로(다운로드 = 진짜 HDR 10비트). 썸네일 · 재생용 사본 · 장면 캡처는 **파일의 color_transfer**(smpte2084 · arib-std-b67)를 보고
+  bt709 로 톤매핑(`transcode.ts toneMapFilter` — zscale + tonemap **mobius**. hable 은 100nit 흰색이 약 30% 어두워 바꿈, 실측 평균 밝기 원본 126 · mobius 112 · hable 86).
+  카드 · 프로젝트 갤러리 · 전체 갤러리에 `4K · HDR` 배지, 전체 갤러리 해상도 거르기에 '4K HDR' 이 따로.
+- **시트 덤(12/18)**: usage_sec(HappyWan)에 `dynamic_range`, 모든 보고에 `pair_id`(두 모델 동시 생성 — 아래 5-9-3) — 시트는 머리줄에 없는 칸을 버리므로 지금은 영향 없음,
+  칸을 만들면 그때부터 쌓인다. 응답 usage 에 dynamic_range 가 없으면 서버가 만들 때 적어 둔 값(taskToProject `hdr`)으로 채운다.
+
+### 5-9-3. 모델 바꿔도 레퍼런스 유지 · 두 모델 동시 생성 · 큰 영상 재생 (26.12.18~ — 가지 `release-26`)
+
+- **모델 바꾸기**: 예전엔 회사가 바뀌거나 모드가 강제로 바뀌면 레퍼런스를 **통째로** 지웠다(SettingsPanel onChange). 이제 설정은 store `settingsForModel`
+  (예전 onChange 규칙 그대로 + 가까운 모드 · 시댄스↔Omni 모드/작업 대응 · HDR 은 4K 를 떠나면 지움), 레퍼런스는 `refFit`(새 모델 · 모드 한도로 넘치는 것만 **뒤에서부터** 빼고
+  역할을 새 모드에 맞춤, 남은 칸 id 그대로)이 맡는다. 바꾼 설정 · 뺀 레퍼런스와 까닭은 Model 칸 아래 안내(`data-model-switch-note`), [되돌리기]는 바꾸기 전 모델 · 설정 ·
+  레퍼런스 목록을 그대로(바꾼 뒤 새로 넣은 것은 뒤에 붙임) + 작성 칸 알약(`seedance:model-switch` 이벤트, 바꾼 뒤 작성 칸을 안 고쳤을 때만). 빼도 안 풀리는 것
+  (@멘션이 한도 초과 · 편집/연장에 쓸 영상이 안 남음 · Omni 시작+끝 10초 초과 등)은 빨간 줄. 안내는 확인 · 다음 바꾸기 · 보내기 · 초기화에 닫힌다.
+  레퍼런스 칸에 `width · height · sizeBytes · mime` 이 생겼고 `ensureAssetMeta` 가 캐시 원본을 한 번 재서 채운다 — 값이 없으면 그 기준으로는 빼지 않는다.
+- **보낼 때 재검사**: `prepareSend` 가 예전 검사 뒤에 `refFit` 을 한 번 더 — 모델을 바꾼 뒤 변 · 비율 · 클립 길이가 안 맞는 칸, Kling 3.0 Omni 영상 + 사진 5장 이상은
+  이제 카드 없이 경고로 멈춘다(예전엔 제공처 400 → 실패 카드). 비BytePlus 길의 asset:// 는 예전 문구가 먼저.
+- **send-request 구조**: `sendRequestInner` = `prepareSend`(검사 — 잠금 `io.busy(true)` · Omni 시작은 예전처럼 검사 끝의 같은 실행 안) → `executeSend`(올리기 · 카드 · 요청).
+  한 모델 보내기는 같은 순서 · 같은 요청 · 같은 경고(compare-send 로 확인).
+- **두 모델 동시 생성**: 패널 Model 칸 아래 '+ 동시 생성' → 둘째 모델(`project.dualModel` — GenerationSettings 밖이라 카드 usedSettings 에 안 들어감).
+  후보 = Model 목록 − 첫 모델 · Omni · 출시 예정. 같이 못 보내는 후보는 store `dualFit` 의 까닭과 함께 흐리게(규칙: `settingsForModel` 이 모드 · 길이 · 비율을 바꾸거나,
+  실제로 나갈 비율이 다르거나, `refFit` 이 레퍼런스를 빼거나 막으면 막힘. 해상도 · 형식 · 소리 · Draft · 마지막 프레임 · HDR 은 모델마다 달라도 됨 — 요약 줄 `data-dual-summary` 에 칠해 보임).
+  켜져 있으면 비율 · 길이 칸은 둘 다 되는 값만(`dualCommon` — 값을 `settingsForModel` 에 넣어 B 가 그대로 두는지로 판단, 모델 규칙을 손으로 다시 안 씀).
+  고른 뒤 안 맞게 되면 빨간 줄 + '동시 생성 끄기'. 첫 모델을 둘째 모델로 바꾸면 맞바꿈(안 맞으면 끔), Omni 로 바꾸거나 초기화하면 끈다. 개수 N = 모델마다 N.
+- **sendDual(inA, settingsB, io)**: 개인판 길 · R2 확인은 한 번, **두 모델 검사를 다 지나야** 무엇이든 한다(경고는 'HappyWan: …' 처럼 모델 이름). 4K 되쓰기는 A 만.
+  올리기는 shared(r2 · el · once 맵)로 한 번, 24시간 서명(BytePlus 의 asset:// 바꾸기는 모델마다 그대로라 HappyWan · MiniMax 는 원본 R2 주소). 두 쪽이 올리기를 마치면
+  문(ready)에서 R2 를 `/api/r2-hold` 로 붙잡고, 둘 다 보내기 직전 확인을 지난 뒤 A → B 순으로 카드를 붙여 보낸다 — 한쪽이 그 전에 멈추면 다른 쪽도 안 보냄(과금 없음).
+  한쪽 요청이 거절되면 그쪽 카드만 실패로 닫힘. 카드마다 `pair {id, models}`(usedSettings 밖), 짝 id 는 만들기 요청 **헤더** `x-seedance-pair` 로만(몸통에 넣지 않음 —
+  BytePlus 몸통은 그대로 넘어간다). 서버가 작업마다 적어 시트 보고에 `pair_id`. 시트는 작업마다 한 줄 · 성공만이라 한쪽 실패는 줄 없음(묶음 계산 없음).
+  재생성 · Draft→본편 · 에이전트 작업함은 늘 한 모델(sendRequest 직접). 카드 머리 '동시 생성 · 모델' 칩(`data-pair-chip`, 짝 실패 · 취소 수) · 갤러리 '동시' 배지.
+- **큰 영상 · mov · 4K 재생(알리바바 '다시 시도해야 뜨는' 문제)** — 원인 넷:
+  ① 재생용 사본이 **못 트는 형식**이었다 — libx264 가 10비트 · 4:4:4 를 지원해 `-pix_fmt` 없이 ProRes 4444 → High 4:4:4, HEVC 10비트 → High10(크롬이 못 품).
+  이제 사본은 늘 8비트 H.264 High 4:2:0 · 1080 이하(원본이 8비트 H.264 · 1080 이하 · SDR 일 때만 생략). 예전 사본은 처음 낼 때 검사해 다시 만듦(`previewUsable`).
+  ② 카드가 원본 오류 때 사본을 **안 기다렸다** — 이제 회사판은 '사본 만드는 중' 으로 15초마다 확인하고 생기면 저절로 바뀜 · 4K 코덱 없는 PC 는 사본으로 · 첫 장면 전 20초 멈추면 다음 단.
+  ③ `/api/media` · `/preview` 가 느린 `Readable.fromWeb().pipe()`(약 70KB/s)에 끊김 처리가 없었다 — 이제 `/api/download` 와 같은 `pumpBody`(손님이 끊으면 원격도 끊고,
+  원격이 끊기면 응답을 부숨 — 잘린 파일을 완료로 두지 않음). 사본은 `media-cache/<id>.preview-v2.mp4` 에 남겨 디스크에서(7일 immutable).
+  ④ 보관 중 카드가 썸네일을 먼저 올리면 생기던 **크기 0 자리 줄(stub)** 을 보관본으로 봐 NCP 404 → '보관 기간이 지나' 가 잘못 떴다 — stub 은 보관본으로 안 봄.
+  보관은 멈추면 `.part` 크기부터 Range 로 이어받고, 사본 만들기는 따로 줄을 서서 다음 보관을 막지 않음(ffmpeg 무거운 일은 앱 전체에서 하나씩).
+  이번 실행에서 보관을 포기하면 `/api/media` 409 `archive_gave_up` → 카드 '아직 보관하지 못했어요 — 다시 시도'(POST `/rearchive`).
+- **남은 것**: 되살린 예전 사본은 원본을 NCP 에서 다시 받는다(한 편씩) · 409 는 이번 실행 동안만(다시 켜면 예전 '만료' 문구) · 동시 생성은 에이전트(MCP)에 아직 없다(`settings2` 로 열어 둠).
 
 ### 5-10. Atlas Cloud 길 · MAGI-2 (개인판 전용, 26.12.9~)
 

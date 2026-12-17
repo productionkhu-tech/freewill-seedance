@@ -1441,6 +1441,8 @@ export const defaultSettings: GenerationSettings = {
   // 같은 이유로 명시한다 — 초기화가 이 키도 덮어써야 한다. undefined 는 "모델 기본값을 따름"
   // 이라서 2.5 는 초기화하면 Draft 로 돌아간다.
   draft: undefined,
+  // HDR(26.12.18~)도 같다 — 초기화가 이 키를 덮어써야 Prime 4K 의 HDR 이 기본 720p 로 따라오지 않는다. undefined = SDR.
+  dynamic_range: undefined,
 };
 
 // ── Theme ───────────────────────────────────────────────────────────────────────────
@@ -2793,6 +2795,8 @@ export function settingsForModel(prev: GenerationSettings, model: string, ctx: {
  * keep 은 원래 순서 · 원래 id 그대로다(역할이 바뀐 칸만 새 객체) — 프롬프트 알약이 그 id 로 붙어 있다.
  * 모르는 값(가로 · 세로 · 용량 · 길이가 없는 칸)으로는 빼지 않는다 — 보낼 때 검사가 본다. @어셋 멘션은 이미지 칸을 같이 쓰고 프롬프트에 있어
  * 뺄 수 없다 — 멘션만으로 넘치면 blockers.
+ * 다른 방법으로 풀 수 있는 것은 빼지 않고 blockers 로 둔다(26.12.18 리뷰): 멘션 + 패널 이미지가 칸을 넘음 · 오디오만(이미지나 영상을 더 넣으면 됨) ·
+ * Omni 결과 길이에 따른 참조 영상 수(길이를 줄이면 됨). 빼는 것은 그 칸 자체가 못 가는 것(종류 · 클립 길이 · 크기 · asset:// · 개수 한도)뿐이다.
  */
 export function refFit(model: string, settings: GenerationSettings, assets: Asset[], ctx?: { mentionedElementImages?: number }): { keep: Asset[]; drop: RefDrop[]; blockers: string[] } {
   const name = modelNameOf(model);
@@ -2812,10 +2816,8 @@ export function refFit(model: string, settings: GenerationSettings, assets: Asse
     caps = { ...omniTaskRefCaps(model, task) };
     const [lo, hi] = modelDurationRange(model);
     outSec = Math.max(lo, Math.min(hi, Math.round(settings.duration || 5)));   // sendOmni 와 같은 셈
-    if (task === 'reference_to_video') {
-      caps.video = Math.min(caps.video, omniRefVideoMax(model, outSec));
-      mentionCap = caps.image;
-    }
+    // 결과 길이에 따라 줄어드는 영상 수(omniRefVideoMax — 1.2 는 10초를 넘으면 1개)는 빼지 않고 아래 blockers 로 — 길이를 줄이면 풀린다.
+    if (task === 'reference_to_video') mentionCap = caps.image;
     frames = task === 'image_to_video' ? 2 : 0;
     needsVideo = task === 'edit' || task === 'extend';
   } else {
@@ -2831,8 +2833,9 @@ export function refFit(model: string, settings: GenerationSettings, assets: Asse
       ? `프롬프트의 @어셋 이미지 ${mentions}장은 ${what} 에서 못 보내요 — 멘션을 지우거나 레퍼런스 모드로 바꿔 주세요`
       : `프롬프트의 @어셋 이미지 ${mentions}장 — ${name} 는 이미지 ${mentionCap}장까지예요. 멘션을 줄여 주세요`);
   }
-  const imgCap = mentionCap > 0 ? Math.max(0, caps.image - mentions) : caps.image;
-  const totCap = total !== undefined ? Math.max(0, total - (mentionCap > 0 ? mentions : 0)) : undefined;
+  // 개수 칸은 패널 레퍼런스만으로 센다 — @어셋 멘션과 합쳐 넘치는 것은 빼지 않고 아래 blockers 로(멘션을 줄여도 풀린다. 사용자가 고른다).
+  const imgCap = caps.image;
+  const totCap = total;
   // BytePlus 에셋(asset://)을 원본 없이 넣은 칸은 BytePlus(시댄스 · 원천 길)로만 간다 — send-request offBp 와 같은 규칙.
   const offBp = isOmni || modelProvider(model) !== 'byteplus' || sendRoute() === 'atlas';
   // 3.0 Omni — 영상이 있으면 사진은 4장까지(src/lib/kling.ts klPayload 의 규칙, 레퍼런스 · 편집).
@@ -2911,11 +2914,9 @@ export function refFit(model: string, settings: GenerationSettings, assets: Asse
     const cap = a.type === 'image_url' ? imgCap : rawCap;
     if (n[a.type] >= cap) {
       if (frames && a.type === 'image_url') return frames === 1 ? `${what} 는 사진 1장` : `${what} 는 사진 2장(시작 · 끝)`;
-      if (a.type === 'image_url' && mentionCap > 0 && mentions > 0) return `이미지 최대 ${caps.image}장 — @어셋 ${mentions}장 포함(${name})`;
-      if (isOmni && a.type === 'video_url' && task === 'reference_to_video' && caps.video < omniTaskRefCaps(model, task).video) return `${outSec}초 영상에서는 영상 레퍼런스 최대 ${caps.video}개(${name})`;
       return `${kind} 레퍼런스 최대 ${cap}개(${name})`;
     }
-    if (totCap !== undefined && kept.length >= totCap) return `레퍼런스 합계 최대 ${total}개${mentionCap > 0 && mentions ? ` — @어셋 ${mentions}장 포함` : ''}(${name})`;
+    if (totCap !== undefined && kept.length >= totCap) return `레퍼런스 합계 최대 ${total}개(${name})`;
     if (klOmni) {
       const imgsNow = n.image_url + (mentionCap > 0 ? mentions : 0);
       if (a.type === 'image_url' && n.video_url > 0 && imgsNow >= 4) return `${name} 는 영상과 같이 넣으면 사진 4장까지`;
@@ -2943,15 +2944,24 @@ export function refFit(model: string, settings: GenerationSettings, assets: Asse
     else { kept.push(a); n[a.type] = (n[a.type] || 0) + 1; }
   }
   // 오디오만 — 이 모델은 레퍼런스 모드에서 오디오만으로 못 만든다(2.0 계열 · send-request 와 같은 규칙: 패널 칸만 센다).
+  // 오디오는 빼지 않는다 — 이미지나 영상을 더 넣으면 풀린다(blockers).
   if (!isOmni && mode === 'multimodal_reference' && !modelAllowsAudioOnly(model) && kept.length > 0 && kept.every(a => a.type === 'audio_url')) {
-    for (const a of kept) dropped.set(a, '오디오만은 안 됨 — 이 모델은 영상·이미지와 같이만');
-    kept.length = 0;
+    blockers.push(`${name} 는 오디오만으로는 못 만들어요 — 이미지나 영상을 함께 넣어야 해요`);
+  }
+  // @어셋 멘션 + 패널 레퍼런스가 칸을 넘음(멘션만으로 넘친 것은 위에서 이미 말했다) — 패널 칸은 그대로 두고 막는다.
+  if (mentionCap > 0 && mentions > 0 && mentions <= mentionCap) {
+    const nImg = kept.filter(a => a.type === 'image_url').length;
+    if (nImg + mentions > caps.image) blockers.push(`이미지 ${nImg}장 + @어셋 ${mentions}장 — ${name} 는 ${caps.image}장까지예요. 사진이나 멘션을 줄여 주세요`);
+    else if (total !== undefined && kept.length + mentions > total) blockers.push(`레퍼런스 ${kept.length}개 + @어셋 ${mentions}장 — ${name} 는 합쳐 ${total}개까지예요. 레퍼런스나 멘션을 줄여 주세요`);
   }
   // 역할 — 프레임 모드는 남은 사진 1번째 = 시작 · 2번째 = 끝(이미 시작 · 끝이던 사진은 그 자리 그대로), 그 밖은 종류대로 reference_*.
+  // 끝 프레임 하나만 남은 첫+끝 모드는 끝 프레임 그대로 — 그 역할은 첫+끝 모드(시댄스) · Image to Video(Omni)에서만 생기므로 하던 일이 같다.
+  // (시작 프레임이 없다는 것은 보낼 때 검사가 말한다.) 사진 1장 모드로 가면 시작 프레임이 된다.
   const frameRole = new Map<Asset, AssetRole>();
   if (frames) {
     const ki = list.filter(a => a.type === 'image_url' && kept.includes(a));
-    const head = ki.length > 1 ? ki.find(a => a.role === 'first_frame') ?? ki.find(a => a.role !== 'last_frame') ?? ki[0] : ki[0];
+    const loneEnd = frames === 2 && ki.length === 1 && ki[0].role === 'last_frame';
+    const head = loneEnd ? undefined : ki.length > 1 ? ki.find(a => a.role === 'first_frame') ?? ki.find(a => a.role !== 'last_frame') ?? ki[0] : ki[0];
     for (const a of ki) frameRole.set(a, a === head ? 'first_frame' : 'last_frame');
   }
   const roleFor = (a: Asset): AssetRole => a.type === 'video_url' ? 'reference_video' : a.type === 'audio_url' ? 'reference_audio' : frameRole.get(a) ?? 'reference_image';
@@ -2964,6 +2974,14 @@ export function refFit(model: string, settings: GenerationSettings, assets: Asse
   if (needsVideo && had('video_url') && !has('video_url')) blockers.push(`${what} 에 쓸 영상이 남지 않아요 — ${name} 에 맞는 영상을 다시 넣어 주세요`);
   if (frames && had('image_url') && !has('image_url')) blockers.push(`시작 프레임으로 쓸 사진이 남지 않아요 — ${name} 에 맞는 사진을 다시 넣어 주세요`);
   if (isOmni && task === 'reference_to_video' && has('video_url') && !has('image_url') && mentions === 0) blockers.push('Reference to Video 는 이미지가 1장 이상 필요해요 — 이미지를 넣거나 @어셋을 멘션해 주세요');
+  // 결과 길이에 따른 참조 영상 수(1.2: 10초를 넘으면 1개) — 영상을 빼지 않고 길이를 고르게 한다(패널 omniDurWarn · sendOmni 와 같은 규칙).
+  if (isOmni && task === 'reference_to_video') {
+    const nv = keep.filter(a => a.type === 'video_url').length, vmax = omniRefVideoMax(model, outSec);
+    if (nv > vmax) {
+      const long = MODELS.find(m => m.id === model)?.refVideoLong;
+      blockers.push(`${outSec}초에서는 참조 영상이 ${vmax}개까지예요(지금 ${nv}개) — ${long ? `길이를 ${long.overSec}초로 줄이거나` : '길이를 줄이거나'} 영상을 빼 주세요`);
+    }
+  }
   // 시작 + 끝 프레임 길이 한도(Omni 1.2 10초) — 사진을 빼서 풀 일이 아니라 길이를 고를 일이다(sendOmni 와 같은 규칙).
   if (isOmni && task === 'image_to_video' && modelHasFirstLastFrame(model) && keep.filter(a => a.type === 'image_url').length >= 2 && outSec > modelFirstLastMaxSec(model)) {
     blockers.push(`시작 · 끝 프레임을 둘 다 넣으면 ${modelFirstLastMaxSec(model)}초까지예요(지금 ${outSec}초) — 길이를 줄이거나 끝 프레임을 빼 주세요`);
@@ -3244,6 +3262,15 @@ export function isModelAllowed(model: string, state: {
   const grant = MODEL_GRANTS[model];
   if (!grant) return true;
   return findBillingProject(state.billingProjects, state.billingProjectKey)?.[grant] === true;
+}
+/**
+ * 동시 생성의 둘째 모델로 지금 고를 수 있나(26.12.18~) — 패널 Model 목록(selectableModels: 길 · 키 · 권한)에 있고, 출시 예정 · Omni 가 아님.
+ * 패널은 목록으로 같은 판정을 한다(dualOptions). 전송 단추(ChatArea dualSendOk) · 재사용 맞바꾸기가 이 함수로 같은 답을 낸다.
+ */
+export function dualPickable(model: string | undefined, state: { billingProjectKey: string; billingProjects: BillingProject[] }): boolean {
+  if (!model || !PICKABLE_MODELS.some(m => m.id === model) || modelProvider(model) === 'gemini' || modelComingSoon(model)) return false;
+  if (!modelOnRoute(model) || (sendRoute() !== 'atlas' && !providerKeyOn(model))) return false;
+  return !state.billingProjectKey || isModelAllowed(model, state);
 }
 export function modelGrant(model: string): 'allow25' | undefined {
   return MODEL_GRANTS[model];

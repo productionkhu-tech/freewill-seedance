@@ -640,11 +640,12 @@ function failArchive(job: Job, label: string, e: any) {
     // (앱 실행 시 소급 보관에서 24시간 지난 옛 영상들이 여기로 들어온다.)
     // 26.12.18~ 링크가 죽었다고 답한 것(403 · 404 · 410 — e.dead)만 세 번에 포기한다. 멈춤 · 끊김은 이어받기(.part)가 있어 여섯 번까지 —
     // 큰 원본을 느린 회선으로 받다 세 번 끊겼다고 살아 있는 링크를 버리지 않게(24시간이 지나면 링크가 죽어 그때 dead 로 끝난다).
-    if (job.tries >= (e?.dead ? 3 : 6) && !(job.localPath && fs.existsSync(job.localPath))) {
+    // 개인판(썸네일만 — keepPosterOnly)은 예전 그대로 세 번.
+    if (job.tries >= (PERSONAL || e?.dead ? 3 : 6) && !(job.localPath && fs.existsSync(job.localPath))) {
       queue.delete(job.taskId);
       gaveUp.add(job.taskId);
-      // 링크가 죽어서 포기한 것은 다시 시도해도 같다 — '보관 기간이 지남' 쪽(archiveState 'dead')으로 둔다.
-      if (!e?.dead) gaveUpNow.set(job.taskId, { ...job });
+      // 링크가 죽어서 포기한 것은 다시 시도해도 같다 — '보관 기간이 지남' 쪽(archiveState 'dead')으로 둔다. 개인판은 보관하지 않으니 넣지 않는다.
+      if (!PERSONAL && !e?.dead) gaveUpNow.set(job.taskId, { ...job });
       saveDead();
       console.warn(`[NCP] 포기 ${label} — ${e?.dead ? '원본 링크가 만료된 것으로 보입니다' : '원본을 끝내 받지 못했습니다'}`);
     }
@@ -1070,8 +1071,53 @@ export async function presignPoster(
 // 이번 실행에서 사본 만들기가 실패한 작업(26.12.18~) — 카드가 기다리기를 멈추게 false 로 답한다. 색인에는 안 적는다(다음 실행의
 // 다시 줄 세우기가 한 번 더 해 본다 — 바쁜 PC 의 시간 초과 같은 일시적 실패를 영구로 굳히지 않게).
 const previewFailedNow = new Set<string>();
+// 옛 조리법 사본이라 다시 만드는 중(26.12.18 검수) — 색인은 preview:true 그대로 두고(pv 없음 → 다음 실행이 다시 본다) 이번 실행에서만 기억한다.
+// 예전엔 preview 를 지웠는데, 다시 만들기가 조용히 멈추면(원본 못 받음 · NCP 없음) 아무도 다시 안 봤다.
+const previewBadNow = new Set<string>();
+// 사본이 아직 필요한가 — 없음(undefined) · 옛 조리법으로 판정됨(previewBadNow).
+const previewWanted = (taskId: string, row: IndexRow | undefined) =>
+  !!row && !isStub(row) && (row.preview === undefined || (row.preview === true && previewBadNow.has(taskId)));
 export function previewState(taskId: string): boolean | 'skipped' | undefined {
-  return mediaIndex.get(taskId)?.preview ?? (previewFailedNow.has(taskId) ? false : undefined);
+  if (previewFailedNow.has(taskId)) return false;
+  const p = mediaIndex.get(taskId)?.preview;
+  return p === true && previewBadNow.has(taskId) ? undefined : p;   // 다시 만드는 중은 '아직 없음'
+}
+/** /preview 가 NCP 에서 사본 404 를 받음(수명 규칙이 지움, 26.12.18 검수). 로컬 원본이 있으면 다시 만들고, 없으면 이번 실행에서는 '없음'. */
+export function markPreviewMissing(taskId: string) {
+  const row = mediaIndex.get(taskId);
+  if (row?.preview === true && row.local && fs.existsSync(row.local) && !PERSONAL) {
+    previewBadNow.add(taskId);
+    enqueueDerivatives(taskId, row.local);
+  } else previewFailedNow.add(taskId);
+}
+/**
+ * 사본 표시가 없는 보관본(26.12.18 검수) — 힌트로 되살린 줄 · 다른 PC 가 올린 것. 예전엔 /preview 가 영영 404(state null)라 카드가
+ * 40분을 기다렸다. 로컬 원본이 있으면 만들게 줄 세우고, 없으면 NCP 에 사본이 있는지 한 번만 HEAD — 있으면 받아들이고(pv 없음 →
+ * previewUsable 이 처음 낼 때 본다) 없으면 이번 실행에서는 '없음'(false).
+ */
+const previewHeadTried = new Set<string>();
+export async function previewLookup(taskId: string): Promise<void> {
+  const row = mediaIndex.get(taskId);
+  if (PERSONAL || !row || isStub(row) || row.preview !== undefined || previewFailedNow.has(taskId) || derivPending(taskId)) return;
+  if (running.has(taskId) || queue.has(taskId)) return;
+  if (row.local && fs.existsSync(row.local)) { enqueueDerivatives(taskId, row.local); return; }
+  if (previewHeadTried.has(taskId)) return;
+  const ncp = await ensureNcp();
+  if (!ncp) return;   // 지금 못 물음 — 다음 요청에
+  previewHeadTried.add(taskId);
+  try {
+    // 사본은 makeDerivatives 가 올리는 자리(ncp.bucket · 마스터 key 의 .preview.mp4) — presignPreview 와 같다.
+    const head = await ncp.client.send(new HeadObjectCommand({ Bucket: ncp.bucket, Key: row.key.replace(/\.[A-Za-z0-9]+$/, '.preview.mp4') }));
+    if ((Number(head.ContentLength) || 0) > 1024) {
+      const cur = mediaIndex.get(taskId);
+      if (cur && cur.preview === undefined) { cur.preview = true; saveIndex(); }
+      return;
+    }
+  } catch (e: any) {
+    // 없음(404)만 '없음' 으로 — 잠깐 못 물은 것(네트워크 · 5xx)은 다음 요청에 다시.
+    if (e?.$metadata?.httpStatusCode !== 404 && e?.name !== 'NotFound') { previewHeadTried.delete(taskId); return; }
+  }
+  previewFailedNow.add(taskId);
 }
 
 /** 프록시 서명 URL. 없으면 null — 호출부는 마스터로 넘어간다. */
@@ -1096,6 +1142,8 @@ const previewChecks = new Map<string, Promise<boolean>>();
 export function previewUsable(taskId: string): Promise<boolean> {
   const row = mediaIndex.get(taskId);
   if (!row || row.preview !== true) return Promise.resolve(false);
+  // 이미 판정 — 다시 만드는 중 · 못 만듦 · NCP 에서 사라짐(이번 실행). 같은 404 를 NCP 에 또 묻지 않는다.
+  if (previewBadNow.has(taskId) || previewFailedNow.has(taskId)) return Promise.resolve(false);
   if (row.pv === PREVIEW_V) return Promise.resolve(true);
   const running0 = previewChecks.get(taskId);
   if (running0) return running0;
@@ -1107,7 +1155,7 @@ export function previewUsable(taskId: string): Promise<boolean> {
     const cur = mediaIndex.get(taskId);
     if (ok === null || !cur) return true;
     if (ok) { cur.pv = PREVIEW_V; saveIndex(); return true; }
-    cur.preview = undefined; delete cur.pv; saveIndex();
+    previewBadNow.add(taskId);   // 색인은 그대로(preview:true · pv 없음) — 다시 만들기가 멈춰도 다음 실행이 다시 본다
     try { fs.rmSync(lp, { force: true }); } catch { /* 다음에 */ }
     console.log(`[NCP] 옛 재생용 사본이 크롬이 못 푸는 모양(10비트 · 4:4:4)이라 다시 만듭니다 ${taskId}`);
     enqueueDerivatives(taskId, '', true);
@@ -1123,9 +1171,11 @@ export function previewUsable(taskId: string): Promise<boolean> {
 type DerivJob = { taskId: string; local: string; fetchMaster: boolean };
 const derivQueue: DerivJob[] = [];
 let derivRunning = false;
+let derivActive = '';   // 지금 만드는 작업 — 겹침 거르기에 같이 본다(켤 때 다시 줄 세우기가 두 번 만들지 않게)
+const derivPending = (taskId: string) => derivActive === taskId || derivQueue.some(j => j.taskId === taskId);
 function enqueueDerivatives(taskId: string, local: string, fetchMaster = false) {
   if (PERSONAL) return;
-  if (derivQueue.some(j => j.taskId === taskId)) return;
+  if (derivPending(taskId)) return;
   derivQueue.push({ taskId, local, fetchMaster });
   void runDerivatives();
 }
@@ -1134,14 +1184,19 @@ async function runDerivatives() {
   derivRunning = true;
   try {
     for (let job; (job = derivQueue.shift());) {
+      derivActive = job.taskId;
       try {
         const row = mediaIndex.get(job.taskId);
         if (!row || isStub(row)) continue;
         let local = job.local && fs.existsSync(job.local) ? job.local : (row.local && fs.existsSync(row.local) ? row.local : '');
-        if (!local && job.fetchMaster && row.preview === undefined) local = await fetchMasterToCache(job.taskId, row);
-        if (!local) continue;
-        await makeDerivatives(job.taskId, local, row.key);
+        if (!local && job.fetchMaster && previewWanted(job.taskId, row)) local = await fetchMasterToCache(job.taskId, row);
+        if (local) await makeDerivatives(job.taskId, local, row.key);
       } catch (e: any) { console.warn(`[NCP] 파생물 실패 ${job.taskId}: ${e?.message || e}`); }
+      finally {
+        // 사본이 아직 필요한데 못 만들었다(원본 없음 · NCP 없음 · ffmpeg 실패) — 이번 실행에서는 카드가 기다리기를 멈추게(다음 실행에 다시).
+        if (previewWanted(job.taskId, mediaIndex.get(job.taskId)) && !fs.existsSync(localPreviewPath(job.taskId))) previewFailedNow.add(job.taskId);
+        derivActive = '';
+      }
     }
   } finally { derivRunning = false; }
 }
@@ -1201,7 +1256,7 @@ async function makeDerivatives(taskId: string, local: string, key: string) {
     finally { try { fs.rmSync(out, { force: true }); } catch {} }
   }
 
-  if (row?.preview === undefined) {
+  if (previewWanted(taskId, row)) {
     // 26.12.18~ 사본은 media-cache 에 남긴다(localPreviewPath — /preview 가 디스크에서 바로 낸다). .part 로 만들고, NCP 에 올린 뒤에
     // 이름을 바꾼다 — 화면이 '사본 있음' 을 보는 때가 색인(preview: true)과 같게. 올리기가 실패해도 이름은 바꾼다(이 PC 에서는 튼다).
     const final = localPreviewPath(taskId), part = `${final}.part`;
@@ -1210,7 +1265,8 @@ async function makeDerivatives(taskId: string, local: string, key: string) {
       const r0 = fs.existsSync(final) ? 'made' : (fs.rmSync(part, { force: true }), await makePreview(local, part));
       const r = mediaIndex.get(taskId);
       if (r0 === 'skipped') {
-        if (r) { r.preview = 'skipped'; saveIndex(); }
+        if (r) { r.preview = 'skipped'; delete r.pv; saveIndex(); }
+        previewBadNow.delete(taskId);
         console.log('[NCP] 프록시 불필요 (원본이 이미 8비트 H.264 · 1080 이하 · SDR)');
       } else if (r0 === 'failed') {
         previewFailedNow.add(taskId);   // 카드는 '사본 없음' 으로 기다리기를 멈춘다(색인은 그대로 — 다음 실행에 다시)
@@ -1227,7 +1283,8 @@ async function makeDerivatives(taskId: string, local: string, key: string) {
         } catch (e: any) { console.warn('[NCP] 프록시 업로드 실패:', e?.message); }
         if (file === part) fs.renameSync(part, final);
         const cur = mediaIndex.get(taskId);
-        if (cur && uploaded) { cur.preview = true; cur.pv = PREVIEW_V; saveIndex(); }
+        if (cur && uploaded) { cur.preview = true; cur.pv = PREVIEW_V; saveIndex(); previewBadNow.delete(taskId); }
+        previewFailedNow.delete(taskId);
         console.log(`[NCP] 프록시 ${(size / 1048576).toFixed(1)}MB (8비트 H.264 High · 어디서나 재생)${uploaded ? '' : ' — 이 PC 에만'}`);
       }
     } catch (e: any) { console.warn('[NCP] 프록시 실패:', e?.message); }

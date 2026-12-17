@@ -115,9 +115,11 @@ const serveFile = (req, res, file) => {
 //   걸리는 작업: 프롬프트에 SLOWCUT 이 든 작업(BytePlus · HappyWan) 또는 작업 번호에 match 가 든 작업.
 //   { padMB: 뒤에 붙일 free 상자(MB — 재생 가능한 mp4 그대로 커진다), bps: 초당 바이트(0 = 제한 없음),
 //     cutAt: 한 응답에서 이만큼(바이트) 보낸 뒤 소켓을 끊음, cuts: 끊을 응답 수(기본 1 — 다 쓰면 끝까지 준다),
-//     noRange: true 면 Range 를 무시하고 처음부터 200(이어받기를 안 받는 원본 서버), match: 작업 번호 일부 }
-//   요청마다 state.slowCutLog 에 { path, range, status, sent, cut, at } — 시험이 이어받기(Range 시작 = 앞에서 받은 크기)를 본다.
+//     noRange: true 면 Range 를 무시하고 처음부터 200(이어받기를 안 받는 원본 서버), match: 작업 번호 일부,
+//     status: 이 HTTP(예: 503)로만 답한다 — 원본 서버 오류(보관 포기 시험, cases/big-video) }
+//   요청마다 state.slowCutLog 에 { path, range, status, sent, cut, at } — 시험이 이어받기(Range 시작 = 앞에서 받은 크기)를 본다. 읽기: /__slowcut
 const serveSlow = (req, res, file, sc) => {
+  if (Number(sc.status) >= 400) { (state.slowCutLog ||= []).push({ path: req.url.split('?')[0], range: req.headers.range || '', status: Number(sc.status), sent: 0, cut: false, at: Date.now() }); return send(res, Number(sc.status), { error: 'fake source error' }); }
   const body = fs.readFileSync(file);
   const pad = Math.max(0, Math.round((Number(sc.padMB) || 0) * 1048576));
   const padHead = Buffer.alloc(8);
@@ -142,15 +144,19 @@ const serveSlow = (req, res, file, sc) => {
   res.writeHead(status, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': e - s + 1, 'Access-Control-Allow-Origin': '*',
     ...(status === 206 ? { 'Content-Range': `bytes ${s}-${e}/${size}` } : {}) });
   const left = sc.cuts === undefined ? 1 : Number(sc.cuts) || 0;
-  const cut = Number(sc.cutAt) > 0 && left > 0;
-  if (cut) sc.cuts = left - 1;
+  // 끊을 차례(cuts)는 정말 끊을 때 쓴다 — cutAt 보다 짧은 응답(bytes=0-0 같은 확인)이 차례를 먹지 않게.
+  let cut = Number(sc.cutAt) > 0 && left > 0;
   const log = { path: req.url.split('?')[0], range: req.headers.range || '', status, sent: 0, cut: false, at: Date.now() };
   (state.slowCutLog ||= []).push(log);
   let pos = s;
   const tick = () => {
     if (res.destroyed) return;
     if (pos > e) return res.end();
-    if (cut && log.sent >= sc.cutAt) { log.cut = true; return res.destroy(); }
+    if (cut && log.sent >= sc.cutAt) {
+      const l = sc.cuts === undefined ? 1 : Number(sc.cuts) || 0;
+      if (l > 0) { sc.cuts = l - 1; log.cut = true; return res.destroy(); }
+      cut = false;   // 그사이 다른 응답이 차례를 다 썼다 — 끝까지 준다
+    }
     let n = Math.min(64 * 1024, e - pos + 1);
     if (cut) n = Math.min(n, sc.cutAt - log.sent);
     const chunk = slice(pos, pos + n);
@@ -173,7 +179,11 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === '/__down') { send(res, 200, { ok: true }); setTimeout(() => { server.close(); server.closeAllConnections(); setTimeout(() => server.listen(FAKE_PORT, '127.0.0.1'), Number(u.searchParams.get('ms')) || 3000); }, 50); return; }
   if (u.pathname === '/__marks') return send(res, 200, state.marks || []);
   if (u.pathname === '/__tasks') return send(res, 200, state.tasks);
+  if (u.pathname === '/__slowcut') return send(res, 200, { log: state.slowCutLog || [], cuts: state.slowCut ? state.slowCut.cuts ?? null : null });   // state.slowCut 기록(cases/big-video)
   if (u.pathname === '/__hw') return send(res, 200, { seen: state.hwSeen || [], usage: state.usageSec || [], usagePosts: state.usageSecPosts || 0, cancels: state.hwCancels || [] });
+  // 동시 생성(26.12.18~, cases/dual) — 시트 시댄스 줄(usage_log · total_tokens)과 x-seedance-pair 헤더가 온 요청(가짜까지 오면 안 된다 — 앱 서버에서 멈춰야)
+  if (req.headers['x-seedance-pair']) (state.pairHdrs ||= []).push({ path: u.pathname, v: String(req.headers['x-seedance-pair']) });
+  if (u.pathname === '/__usage') return send(res, 200, { rows: state.usageLog || [], pairHdrs: state.pairHdrs || [] });
   // HappyWan — 만들기 · 조회 · 취소(/api/v1/*). 만들기: PENDING(hwPendMs) → RUNNING(hwRunMs) → SUCCEEDED. 프롬프트 HWFAIL → FAILED ·
   //   HWUNK → 늘 UNKNOWN · HWPEND → 2분 PENDING. state.hwRefuse → 429 · state.hw5xx → 500(남은 수만큼).
   // ── 가짜 Atlas Cloud(개인판 26.12.9~) — 모델 페이지의 원본 Input 스키마(tests/harness/atlas/schemas.json)를 어기면 400.
@@ -414,6 +424,7 @@ const server = http.createServer(async (req, res) => {
     if (clip && fs.existsSync(path.join(DIR, clip))) return serveFile(req, res, path.join(DIR, clip));
     return send(res, 404, { error: 'no clip' });
   }
+  if (req.method === 'POST' && body.includes('"total_tokens"') && body.includes('"task_id"')) { try { (state.usageLog ||= []).push(JSON.parse(body)); } catch { /* 모양이 달라도 받음 */ } return send(res, 200, { ok: true }); }
   if (req.method === 'POST') return send(res, 200, { ok: true });
   // 보관함이 담아 둔 재생용 사본(.preview.mp4)을 내준다(12/12 — 플레이어가 사본으로 바꾸는지 보려고). 사본만 담는다(메모리).
   if (req.method === 'GET' && state.store && state.store[u.pathname]) {

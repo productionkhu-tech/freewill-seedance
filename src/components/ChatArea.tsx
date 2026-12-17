@@ -11,7 +11,7 @@ import { RevealSourceButton, REVEAL_ON_THUMB } from './RevealSource';
 import { findSourcePath, sourcePathOf } from '../lib/source-path';
 import { Send, Loader2, AlertCircle, Play, UploadCloud, Video, Music, Image as ImageIcon, Download, RefreshCw, X, Trash2, Search, LayoutGrid, ArrowUp, ArrowDown, Eye, ChevronDown, ChevronUp, Copy, Check, FolderOpen, Sparkles, Star, ArrowLeftRight, ClipboardCopy, ImageDown, ShieldCheck, Hourglass } from 'lucide-react';
 import { PICKABLE_MODELS, modelExtendAddRange, modelMediaShape } from '../store';
-import { dualFit } from '../store';
+import { dualFit, dualPickable, modelHdrAt } from '../store';
 import { getAssetNames, getPlainText, OMNI_TASK_LABELS, sendRequest, attachFilesTo, projectAssetSink, memoryAssetSink, attachAssetRefTo } from '../lib/send-request';
 import { sendDual } from '../lib/send-request';
 import { agentSettings, buildAgentManual, AGENT_COMMANDS, AGENT_FEATURES } from '../lib/agent-inbox';
@@ -105,6 +105,8 @@ type CaptureClip = { taskId?: string; videoUrl?: string; usedSettings?: any; vid
 const isProxySrc = (src: string) => /^\/api\/media\/[^/?]+\/preview$/.test(src);
 // 마스터 단(보관 원본 · 로컬 사본 — mediaSrcFor). 사본 · 썸네일 · 장면 주소는 뒤에 /… 가 붙어 빠진다.
 const isMasterSrc = (src: string) => /^\/api\/media\/[^/?]+(\?|$)/.test(src);
+// 마스터의 답이 '보관 기간이 지남' 인가. 404 중 보관 중 · 줄에 있음 · 보관됨(서명만 못 함)은 아니다 · 503(NCP 에 지금 못 닿음)도 아니다.
+const isGone = (status: number, j: any) => status === 404 && !['queued', 'running', 'archived'].includes(j?.archive) && j?.code !== 'archive_unavailable';
 const frameUrlFor = (clip: CaptureClip, t: number) => {
   const [p, q] = mediaSrcFor(clip).split('?');
   return `${p}/frame?${q ? `${q}&` : ''}t=${t.toFixed(4)}`;
@@ -233,6 +235,8 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
   const [noPictureGaveUp, setNoPictureGaveUp] = useState(false);
   // 보관을 포기했다(/api/media 409 archive_gave_up, 26.12.18~) — '보관 기간이 지남' 이 아니라 '아직 보관하지 못함 — 다시 시도'.
   const [archiveGaveUp, setArchiveGaveUp] = useState(false);
+  // 4K HEVC 를 기다렸는데 사본이 안 온다(보관 없음 · 만료 · 서버 오류 — 26.12.18 검수) — 예전의 고정 안내(받아서 · 코덱 설치)로 돌아간다.
+  const [hevcGate, setHevcGate] = useState(false);
   // 사본을 틀었는데 못 풀었다(옛 조리법 사본 — High 4:4:4 · 10비트). 그 사본이 '있다' 는 답으로는 다시 틀지 않는다(15초마다 헛돎).
   const proxyBadRef = useRef(false);
   // 기다리다 마스터가 살아난 것을 보고 저절로 다시 튼 횟수 — 계속 끊기는 원본에 15초마다 다시 붙지 않게(사람이 누르면 0).
@@ -243,7 +247,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
   const genRef = useRef(0);
   useEffect(() => {
     idxRef.current = 0; setSrcIdx(0); setFailed(false); setNoPicture(false); setNoPictureGaveUp(false);
-    setArchiveGaveUp(false); proxyBadRef.current = false; autoRetriesRef.current = 0; masterKnownRef.current = null; genRef.current++;
+    setArchiveGaveUp(false); setHevcGate(false); proxyBadRef.current = false; autoRetriesRef.current = 0; masterKnownRef.current = null; genRef.current++;
   }, [chain]);
   // 다음 단으로. ref 로 세는 이유는 onError 와 fetch 의 catch 가 같은 렌더의 낡은
   // srcIdx 를 함께 보면 한 단을 건너뛰거나 같은 단을 두 번 쓰기 때문이다.
@@ -262,7 +266,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
   const retry = (auto?: unknown) => {
     idxRef.current = 0; setSrcIdx(0); setFailed(false); setRetryTick(t => t + 1);
     setFailPosterGone(false); setFailPosterOk(false); setMasterGone(false);
-    setNoPicture(false); setNoPictureGaveUp(false); setArchiveGaveUp(false);
+    setNoPicture(false); setNoPictureGaveUp(false); setArchiveGaveUp(false); setHevcGate(false);
     masterKnownRef.current = null; genRef.current++;
     if (auto !== true) { proxyBadRef.current = false; autoRetriesRef.current = 0; }
   };
@@ -271,13 +275,13 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
     if (mediaId) void fetch(`/api/media/${mediaId}/rearchive`, { method: 'POST' }).catch(() => {});
     retry();
   };
-  // 마스터의 상태만 묻는다(첫 1바이트). 404 중 '보관 중 · 줄에 있음' 은 만료가 아니다 — 그것만 빼고 404 를 만료로 읽는다(예전과 같게).
+  // 마스터의 상태만 묻는다(첫 1바이트). 404 중 '보관 중 · 줄에 있음 · 보관됨' 은 만료가 아니다 — 그것만 빼고 404 를 만료로 읽는다(예전과 같게).
+  // 503 archive_unavailable(보관본은 있는데 NCP 에 지금 못 닿음)은 잠깐 못 불러옴이다 — 만료로 읽지 않는다(26.12.18 검수).
   const masterStatus = async () => {
     const r = await fetch(masterSrc, { headers: { Range: 'bytes=0-0' } });
     if (r.ok || r.status === 206) { r.body?.cancel().catch(() => {}); return { ok: true, gone: false, gaveUp: false }; }
     const j: any = await r.json().catch(() => null);
-    return { ok: false, gone: r.status === 404 && j?.archive !== 'queued' && j?.archive !== 'running',
-      gaveUp: r.status === 409 && j?.code === 'archive_gave_up' };
+    return { ok: false, gone: isGone(r.status, j), gaveUp: r.status === 409 && j?.code === 'archive_gave_up' };
   };
   // 목록 끝까지 못 불러왔다(26.12.18~). 진짜 만료(마스터 404)와 보관 포기(409)는 그 안내로. 그 밖은 회사판 · 사본 단이 있으면
   // '사본 만드는 중' 으로 기다린다 — 큰 mov · 4K 는 보관 · 사본이 끝나면 아래 확인이 알아서 다시 튼다. 상태를 아직 모르면(4K 는 blob 을
@@ -285,7 +289,8 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
   const chainEnded = async () => {
     const gen = genRef.current;
     let known = masterKnownRef.current;
-    if (!known && masterSrc) known = await masterStatus().catch(() => null);
+    // 개인판은 묻지 않는다 — 예전 그대로 '지금 못 불러옴 · 다시 시도'(blob 단에서 본 404 만 만료로).
+    if (!known && masterSrc && !PERSONAL) known = await masterStatus().catch(() => null);
     if (gen !== genRef.current) return;
     if (known?.gone) setMasterGone(true);
     if (known?.gaveUp) setArchiveGaveUp(true);
@@ -296,14 +301,16 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
   // 4K HEVC 원본인데 이 PC 에 코덱이 없다. 사본(H.264)을 트는 중이면 상관없다 — 예전엔 사본이 있어도 안내만 띄웠다.
   const hevcBlocked = !!is4k && !CAN_PLAY_HEVC && !isProxySrc(activeSrc);
   useEffect(() => {
-    if (mounted && hevcBlocked && !PERSONAL && proxySrc && !failed) setWait(w => w ?? 'hevc');
-  }, [mounted, hevcBlocked, proxySrc, failed]);
+    if (mounted && hevcBlocked && !PERSONAL && proxySrc && !failed && !hevcGate) setWait(w => w ?? 'hevc');
+  }, [mounted, hevcBlocked, proxySrc, failed, hevcGate]);
   // 사본이 생겼나 — 첫 1바이트만 묻는다(Range). HEAD 로 물으면 서버가 사본 전체를 NCP 에서 끌어온다. 40분까지만(1GB 받기 · 올리기 · 바꾸기).
   // 26.12.18~ 없으면 서버가 까닭을 싣는다(state · archive). 보관을 포기했으면 그만 · 사본을 안 만드는 영상(skipped · 실패)이면 그만 —
   // 못 불러와 기다리는 것(error)은 보관이 끝나면(archived) 마스터를 한 번 물어 살아 있으면 다시 튼다(세 번까지).
+  // 사본이 생겨 다시 트는 것도 같은 세 번에 센다 — 사본이 자꾸 끊기면 15초마다 다시 붙지 않고 '다시 확인' 으로 멈춘다(26.12.18 검수).
+  // 사본이 안 올 것이 확실하면(보관 없음 none · 만료 dead · 서버가 JSON 아닌 5xx) 40분을 기다리지 않고 그만둔다.
   useEffect(() => {
     if (!noPicture || !proxySrc || PERSONAL) return;
-    let n = 0, stop = false;
+    let n = 0, stop = false, noneSeen = 0;
     const t = window.setInterval(() => {
       if (++n > 160) { window.clearInterval(t); setNoPictureGaveUp(true); return; }
       void (async () => {
@@ -311,12 +318,19 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
         if (stop) { r.body?.cancel().catch(() => {}); return; }
         if (r.ok || r.status === 206) {
           r.body?.cancel().catch(() => {});
-          if (!proxyBadRef.current) { window.clearInterval(t); retry(true); return; }
+          if (!proxyBadRef.current) {
+            window.clearInterval(t);
+            if (autoRetriesRef.current >= 3) { setNoPictureGaveUp(true); return; }
+            autoRetriesRef.current++; retry(true); return;
+          }
         }
         const j: any = r.ok || r.status === 206 ? null : await r.json().catch(() => null);
         if (stop) return;
         if (j?.archive === 'gave_up') { window.clearInterval(t); setArchiveGaveUp(true); setNoPictureGaveUp(true); return; }
-        const noProxy = proxyBadRef.current || j?.state === 'skipped' || j?.state === false;
+        // none 은 두 번 연속일 때만(생성 직후 보관 줄에 들어가기 전 한순간을 건너뛰게).
+        noneSeen = j?.archive === 'none' ? noneSeen + 1 : 0;
+        const never = j?.archive === 'dead' || noneSeen >= 2 || (r.status >= 500 && !j);
+        const noProxy = never || proxyBadRef.current || j?.state === 'skipped' || j?.state === false;
         if (waitRef.current === 'error' && masterSrc && (j?.archive === 'archived' || noProxy) && autoRetriesRef.current < 3) {
           const m = await masterStatus().catch(() => null);
           if (stop) return;
@@ -324,8 +338,11 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
         }
         if (!noProxy) return;
         window.clearInterval(t);
-        // 사본이 안 생긴다. 못 불러와 기다리던 것은 실패 화면(다시 시도)으로, 못 푸는 원본 · 4K 는 '사본이 아직 없어요' 로.
-        if (waitRef.current === 'error') { setWait(null); setFailed(true); } else setNoPictureGaveUp(true);
+        // 사본이 안 생긴다. 못 불러와 기다리던 것은 실패 화면(다시 시도)으로, 4K 는 예전 고정 안내(받아서 · 코덱 설치)로,
+        // 못 푸는 원본은 '사본이 아직 없어요' 로.
+        if (waitRef.current === 'error') { setWait(null); setFailed(true); }
+        else if (waitRef.current === 'hevc') { setHevcGate(true); setWait(null); }
+        else setNoPictureGaveUp(true);
       })().catch(() => { /* 다음 차례에 */ });
     }, 15000);
     return () => { stop = true; window.clearInterval(t); };
@@ -584,7 +601,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
         // 없으므로 여기 걸리지 않는다 — 그 차이가 아래 문구와 버튼을 가른다.
         // 26.12.18~ 단 '보관 중 · 줄에 있음' 404 는 빼고(만료 아님), 409 는 보관 포기(다시 시도로 다시 줄 세움).
         if (isMasterSrc(src) && err?.status) {
-          const gone = err.status === 404 && err.archive !== 'queued' && err.archive !== 'running';
+          const gone = isGone(err.status, err);
           const gaveUp = err.status === 409 && err.code === 'archive_gave_up';
           masterKnownRef.current = { gone, gaveUp };
           if (gone) setMasterGone(true);
@@ -645,7 +662,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
           actually work: download it, or install the free codec. The video still exists
           and is still downloadable; only in-app preview is unavailable. */}
       {/* 26.12.18~ 사본(H.264)을 트는 중이면 막지 않는다 · 회사판에 사본 단이 있으면 막는 대신 '사본 만드는 중' 으로 기다린다(아래). */}
-      {mounted && hevcBlocked && !noPicture && (PERSONAL || !proxySrc) ? (
+      {mounted && hevcBlocked && !noPicture && (PERSONAL || !proxySrc || hevcGate) ? (
         <div className="w-full h-full flex flex-col items-center justify-center gap-2 px-4 text-center">
           <p className="text-[13px] text-white/80 leading-snug">
             이 PC에서는 4K(HEVC) 미리보기를 재생할 수 없습니다.
@@ -760,7 +777,8 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
           // 사본을 받아 놓고(blob · 메타데이터까지 옴) 못 풀었으면 옛 조리법 사본이다 — 그 사본이 '있다' 는 답으로는 다시 틀지 않는다.
           onError={(e) => {
             const v = e.currentTarget;
-            if (isProxySrc(activeSrc) && (metaRef.current || v.error?.code === 3 || !!blobSrc?.startsWith('blob:'))) proxyBadRef.current = true;
+            // 못 푼 것(3 DECODE · 4 SRC_NOT_SUPPORTED)만 — 네트워크 끊김(2)은 사본 탓이 아니다(26.12.18 검수).
+            if (isProxySrc(activeSrc) && (v.error?.code === 3 || v.error?.code === 4)) proxyBadRef.current = true;
             if (!goFallback()) void chainEnded();
           }}
           // 멈춤 감시의 박동 — 무엇이든 오고 있으면 멈춘 게 아니다.
@@ -2180,11 +2198,25 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   // 동시 생성(26.12.18~) — 둘째 모델이 지금 설정 · 레퍼런스로 같이 나갈 수 있으면 전송 버튼이 '2개 모델로 생성'(패널과 같은 dualFit). 보낼 때 handleSend 가 다시 대 본다.
   const billingProjectsNow = useAppStore(s => s.billingProjects);
   const mentionedImagesNow = useAppStore(s => s.mentionedElementImages);
-  const dualSendOk = useMemo(() => {
-    if (!project?.dualModel || isOmni) return false;
-    try { return !dualFit(project.settings, project.dualModel, project.assets, { allow4k: isFourKAllowed({ billingProjectKey, billingProjects: billingProjectsNow }), mentionedElementImages: mentionedImagesNow }).reasons.length; }
-    catch { return false; }
-  }, [project?.dualModel, project?.settings, project?.assets, isOmni, billingProjectKey, billingProjectsNow, mentionedImagesNow]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // 패널의 빨간 줄과 같은 판정 — 둘째 모델을 지금 고를 수 있나(권한 · 보내는 길 · 키 · 출시 예정, store dualPickable)까지. 키 · 길이 바뀌면 다시 본다.
+  const dualPickKey = useAppStore(s => `${s.happywanOn}|${s.minimaxOn}|${s.klingOn}|${s.klingOpen}|${s.personalRoute}`);
+  // 같이 나갈 수 있으면 B 가 Draft 로 나가는지도(전송 단추의 Draft 표시는 모델마다), 아니면 null.
+  const dualSend = useMemo(() => {
+    if (!project?.dualModel || isOmni) return null;
+    const bill = { billingProjectKey, billingProjects: billingProjectsNow };
+    if (!dualPickable(project.dualModel, bill)) return null;
+    try {
+      const fit = dualFit(project.settings, project.dualModel, project.assets, { allow4k: isFourKAllowed(bill), mentionedElementImages: mentionedImagesNow });
+      return fit.reasons.length ? null : { draftB: draftEffective(fit.settings.model, fit.settings.draft) };
+    } catch { return null; }
+  }, [project?.dualModel, project?.settings, project?.assets, isOmni, billingProjectKey, billingProjectsNow, mentionedImagesNow, dualPickKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const dualSendOk = !!dualSend;
+  // 아래 pairById 가 지난번 짝 배열을 물려주는 자리(훅이라 'if (!project) return null' 보다 위에 둔다).
+  const pairPrevRef = useRef(new Map<string, any[]>());
+  // Draft 표시 — 한 모델이면 예전 그대로('Draft'), 두 모델이면 실제로 Draft 로 나가는 모델 이름만.
+  const draftNames = dualSend && project
+    ? [sendAsDraft ? project.settings.model : '', dualSend.draftB ? project.dualModel! : ''].filter(Boolean).map(id => MODELS.find(m => m.id === id)?.name || id).join(' · ')
+    : '';
   // Task is always explicit; coerce empty/legacy/other-model values to text_to_video.
   // Resolved against the project's model so 1.1's Extend can't drive the preview's UI.
   const omniTask = project ? resolveOmniTask(project.settings.model, project.settings.omniTask) : '';
@@ -2200,7 +2232,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   const isGenerating = useAppStore(s => (s.sendingProjects[projectId] || 0) > 0);
   // 이 칸이 아직 떠 있나 — 내려간 칸의 토스트는 안 보인다(경고를 손대는 칸으로 넘긴다, warnFor).
   const aliveRef = useRef(true);
-  useEffect(() => () => { aliveRef.current = false; }, []);
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false; }; }, []);   // 개발판 StrictMode 는 붙였다 떼었다 다시 붙인다 — 다시 붙을 때 살려 둔다
   const [isDragging, setIsDragging] = useState(false);
   const [dragVideo, setDragVideo] = useState(false);                       // 끄는 것에 영상이 있다 → 막이 셋으로
   const [dropZone, setDropZone] = useState<'prompt' | 'restore' | 'attach' | null>(null);
@@ -2985,9 +3017,13 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     return { finalOfDraft, draftByTaskId };
   }, [project.messages]);
   // 동시 생성 짝(26.12.18~, ChatMessage.pair) — pair.id → 같이 보낸 카드 전부(두 모델 · 출력 수만큼). 카드 머리 칩이 다른 모델 쪽을 여기서 찾는다.
+  // 짝마다 배열을 그대로 물려준다 — 그 짝의 카드가 하나도 안 바뀌었으면 지난번 배열(같은 객체)이라, 다른 카드가 바뀌어도 memo 카드가 다시 안 그려진다.
   const pairById = useMemo(() => {
     const m = new Map<string, any[]>();
     for (const x of project.messages) if (x.pair?.id) { const l = m.get(x.pair.id); if (l) l.push(x); else m.set(x.pair.id, [x]); }
+    const prev = pairPrevRef.current;
+    for (const [id, l] of m) { const o = prev.get(id); if (o && o.length === l.length && o.every((x, i) => x === l[i])) m.set(id, o); }
+    pairPrevRef.current = m;
     return m;
   }, [project.messages]);
 
@@ -3996,13 +4032,48 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   };
 
   // 되살린 값을 그 프로젝트의 작성 칸 · 설정 · 레퍼런스에 넣는다.
-  // 동시 생성(26.12.18~): 카드의 모델이 첫 모델로 돌아온다 — 그게 둘째 모델과 같거나 Omni 면 동시 생성을 끈다(다르면 둔다).
+  // 동시 생성(26.12.18~): 카드의 모델이 첫 모델로 돌아온다 — 그게 둘째 모델과 같으면(B 카드) 맞바꾼다(둘째 = 옛 첫 모델, 같이 나갈 수 있을 때),
+  // 안 되면 끈다. Omni 면 끈다. 어느 쪽이든 토스트 한 줄. 다른 모델이면 둔다(안 맞으면 패널 빨간 줄).
+  // HDR: 카드 설정은 병합이라 1080p 카드에는 dynamic_range 가 없어 지금 값이 남는다 — 그 모델 · 해상도에 HDR 이 없으면 지운다.
   const applyReuse = (pid: string, r: Reused) => {
-    const dual = useAppStore.getState().projects.find(p => p.id === pid)?.dualModel;
-    if (dual && r.settings?.model && (r.settings.model === dual || modelProvider(r.settings.model) === 'gemini')) useAppStore.getState().setDualModel(pid, undefined);
-    if (r.settings) useAppStore.getState().updateProjectSettings(pid, r.settings);
-    if (r.assets) useAppStore.getState().replaceAllAssets(pid, r.assets);   // 알약이 묶인 그 id 그대로
+    const st = useAppStore.getState();
+    const before = st.projects.find(p => p.id === pid);
+    const dual = before?.dualModel, prevA = before?.settings.model;
+    if (r.settings) {
+      const merged = { ...(before?.settings || {}), ...r.settings } as GenerationSettings;
+      st.updateProjectSettings(pid, merged.dynamic_range && !modelHdrAt(merged.model, merged.resolution) ? { ...r.settings, dynamic_range: undefined } : r.settings);
+    }
+    if (r.assets) st.replaceAllAssets(pid, r.assets);   // 알약이 묶인 그 id 그대로
     if (r.html !== undefined) putPromptHtml(pid, r.html);
+    const cardModel = r.settings?.model;
+    if (!dual || !cardModel || (cardModel !== dual && modelProvider(cardModel) !== 'gemini')) return;
+    const tell = (msg: string, ok: boolean) => { if (paneProjectRef.current === pid) showToast(msg, ok); else window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg, ok } })); };
+    let why = '';
+    if (modelProvider(cardModel) === 'gemini') why = 'Omni(구글)는 동시 생성을 할 수 없어요';
+    else {
+      const prevName = MODELS.find(m => m.id === prevA)?.name || prevA || '';
+      const now = useAppStore.getState().projects.find(p => p.id === pid);
+      if (!prevA || prevA === cardModel || !now || !dualPickable(prevA, billingOf(useAppStore.getState(), pid))) why = `${prevName || '첫 모델'} 은(는) 두 번째 모델로 고를 수 없어요`;
+      else {
+        // 프롬프트 멘션 — 되살린 글(r.html)의 @어셋 그림 수(DOMParser 는 그림을 안 읽는다). 글이 없으면 이 칸 작성 칸 그대로.
+        let mentions = 0;
+        try {
+          if (r.html === undefined) mentions = paneProjectRef.current === pid ? mentionedElementStats().count : 0;
+          else {
+            const ids = new Set<string>();
+            new DOMParser().parseFromString(r.html, 'text/html').querySelectorAll('.element-pill').forEach(p => {
+              const id = p.getAttribute('data-element-id');
+              if (id && !ids.has(id)) { ids.add(id); mentions += elementAssets.find(e => e.id === id)?.images.length || 0; }
+            });
+          }
+        } catch { /* 못 세면 0 — 보낼 때 다시 본다 */ }
+        try { why = dualFit(now.settings, prevA, now.assets, { allow4k: isFourKAllowed(billingOf(useAppStore.getState(), pid)), mentionedElementImages: mentions }).reasons[0] || ''; }
+        catch { why = '동시 생성 확인에 실패했어요'; }
+        if (!why) { useAppStore.getState().setDualModel(pid, prevA); tell(`동시 생성 모델을 맞바꿈 — 두 번째 모델은 이제 ${prevName}`, true); return; }
+      }
+    }
+    useAppStore.getState().setDualModel(pid, undefined);
+    tell(`동시 생성 끔 — ${why}`, false);
   };
   // 카드의 설정을 이 칸의 작성 칸 · 설정 · 레퍼런스에 넣는다(재사용 · 받은 영상 불러오기).
   // Returns false if any reference asset could not be restored (already alerted).
@@ -4039,6 +4110,8 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
       try { fit = dualFit(project.settings, project.dualModel, project.assets, { allow4k: isFourKAllowed(billingOf(st, pid)), mentionedElementImages: mentionedElementStats().count }); }
       catch (e) { console.warn('[동시 생성] 확인 실패', e); fit = { settings: project.settings, reasons: ['동시 생성 확인에 실패했어요'] }; }
       const nameB = MODELS.find(m => m.id === project.dualModel)?.name || project.dualModel;
+      // 패널의 빨간 줄과 같은 순서 — 고를 수 없는 모델(권한 · 키 · 보내는 길)이 먼저다.
+      if (!dualPickable(project.dualModel, billingOf(st, pid))) fit = { ...fit, reasons: [`${nameB} 은(는) 지금 고를 수 없어요 — 권한 · 키 · 보내는 길을 확인해 주세요`, ...fit.reasons] };
       if (fit.reasons.length) { warnFor(pid)(`동시 생성(${nameB})을 보낼 수 없어요 — ${fit.reasons[0]}\n설정 패널에서 맞추거나 동시 생성을 꺼 주세요.`); return; }
       settingsB = fit.settings;
     }
@@ -5394,11 +5467,13 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
                     것이 480p 초안인지 전송 직전에 알 수 있어야 한다. */}
                 {/* 동시 생성(26.12.18~)이 맞으면 '2개 모델로 생성' — Enter 도 같은 handleSend 라 두 모델로 나간다. */}
                 <button onClick={handleSend} disabled={!hasText || isGenerating || needsBillingSelection} data-send-dual={dualSendOk ? true : undefined}
-                  title={needsBillingSelection ? '프로젝트를 먼저 선택하세요' : dualSendOk ? `${MODELS.find(m => m.id === project.settings.model)?.name || project.settings.model} · ${MODELS.find(m => m.id === project.dualModel)?.name || project.dualModel} 두 모델로 같이 만듭니다 (Enter)` : sendAsDraft ? 'Draft (480p) — 마음에 들면 카드에서 1080p 본편을 만듭니다' : '전송'}
+                  title={needsBillingSelection ? '프로젝트를 먼저 선택하세요' : dualSendOk ? `${MODELS.find(m => m.id === project.settings.model)?.name || project.settings.model} · ${MODELS.find(m => m.id === project.dualModel)?.name || project.dualModel} 두 모델로 같이 만듭니다 (Enter)${draftNames ? ` — Draft(480p): ${draftNames}` : ''}` : sendAsDraft ? 'Draft (480p) — 마음에 들면 카드에서 1080p 본편을 만듭니다' : '전송'}
                   className={`shrink-0 flex items-center gap-1.5 bg-indigo-500 hover:bg-indigo-600 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed text-white p-2.5 rounded-xl transition-all duration-200 mb-0.5 mr-0.5 active:scale-95 ${sendAsDraft || dualSendOk ? 'px-3' : ''}`}>
                   {isGenerating ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
                   {dualSendOk && <span className="text-[13px] font-semibold leading-none whitespace-nowrap">2개 모델로 생성</span>}
-                  {sendAsDraft && <span className="text-[13px] font-semibold leading-none">Draft</span>}
+                  {dualSendOk
+                    ? draftNames && <span data-send-draft={draftNames} className="text-[11px] font-medium leading-none whitespace-nowrap opacity-90">Draft · {draftNames}</span>
+                    : sendAsDraft && <span className="text-[13px] font-semibold leading-none">Draft</span>}
                 </button>
               </div>
             </div>

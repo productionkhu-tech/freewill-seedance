@@ -254,7 +254,8 @@ function AssetRow({ asset, name, locked, bpOk, onReplaceFile, onRemove, dragOver
 const MODES = GENERATION_MODES;   // store.ts (위 주석)
 
 // 모델 바꾸기 안내(26.12.18~) — Model 칸 바로 아래. 바꾼 설정 · 뺀 레퍼런스와 까닭, 빼도 안 풀리는 것(빨강). 되돌리기는 바꾸기 전 모델 ·
-// 설정 통째 · 레퍼런스 목록 그대로(id · 순서 · 역할 · 주소 · 모양 — 다시 올리지 않는다). 닫힘: 확인 · 다음 모델 바꾸기 · 보내기 · 초기화.
+// 설정 통째 · 레퍼런스 목록 그대로(id · 순서 · 역할 · 주소 · 모양 — 다시 올리지 않는다). 닫힘: 확인 · 다음 모델 바꾸기 · 보내기 · 초기화 ·
+// 바꾼 뒤의 다른 손질(설정 · 레퍼런스가 after 와 다른 객체가 됨 — 모드 · 작업 · 재사용 · 레퍼런스 넣기 · 빼기 · 설정 칸 하나라도).
 type SwitchNote = {
   projectId: string;
   title: string;
@@ -262,8 +263,21 @@ type SwitchNote = {
   blockers: string[];
   // dual: 바꾸면서 동시 생성을 맞바꾸거나 껐으면 그 전 값(되돌리기가 같이 되살린다). 안 건드렸으면 없음.
   undo: { settings: GenerationSettings; assets: Asset[]; dual?: { model: string | undefined } };
+  // 바꾼 직후 스토어의 그 객체(참조) — 지금 것이 이것과 다르면 사용자가 손댄 것이라 닫는다. dual 은 바꾼 직후의 동시 생성 모델.
+  after: { settings: GenerationSettings; assets: Asset[]; dual: string | undefined };
   lastMsgId: string;   // 이 값이 바뀌면(보냄) 닫는다
 };
+// 레퍼런스 모양 재기(store ensureAssetMeta)만 바뀐 것인가 — 바꾸기 직후 재기가 끝나 칸이 새 객체가 되어도 안내는 그대로 둔다.
+// 같은 길이 · 같은 자리의 칸이 같은 객체이거나, 다르면 모양 칸(width · height · sizeBytes · mime · durationSec)만 다를 때(얕게만 본다).
+const META_FILL = new Set(['width', 'height', 'sizeBytes', 'mime', 'durationSec']);
+const metaFillOnly = (was: Asset[], now: Asset[]) => was.length === now.length && was.every((a, i) => {
+  const b = now[i];
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const k of keys) if (!META_FILL.has(k) && (a as any)[k] !== (b as any)[k]) return false;
+  return true;
+});
 // 작성 칸 알약(26.12.18~) — 모델을 바꾸며 뺀 레퍼런스의 알약을 되돌리기에서 다시 살린다. ChatArea 가 듣는다:
 // before = 바꾸기 직전 작성 칸을 적어 둠 · undo = 그 뒤로 작성 칸을 안 고쳤으면 적어 둔 것으로 · dismiss = 버림.
 const modelSwitchEvent = (projectId: string, phase: 'before' | 'undo' | 'dismiss') =>
@@ -550,6 +564,20 @@ export function SettingsPanel() {
     window.addEventListener('seedance:reset', onReset);
     return () => window.removeEventListener('seedance:reset', onReset);
   }, []);
+  // 바꾼 뒤 다른 손질도 닫는다(26.12.18 리뷰) — 설정 · 레퍼런스가 바꾼 직후의 그 객체(after)가 아니면 사용자가 손댄 것이다(모드 · 작업 ·
+  // 재사용 · 레퍼런스 넣기 · 빼기 · 설정 칸 하나라도). 깊게 견주지 않는다 — 객체가 바뀌었으면 손댄 것. 모양 재기만 끝난 것은 예외(after 를 새것으로).
+  // 닫으면서 ChatArea 에 'dismiss' — 되돌리기가 없으니 작성 칸 기억도 버린다.
+  useEffect(() => {
+    const n = switchNote;
+    if (!n || !project || n.projectId !== project.id) return;
+    if (project.settings === n.after.settings && project.assets === n.after.assets) return;
+    if (project.settings === n.after.settings && metaFillOnly(n.after.assets, project.assets)) {
+      setSwitchNote({ ...n, after: { ...n.after, assets: project.assets } });
+      return;
+    }
+    setSwitchNote(null);
+    modelSwitchEvent(n.projectId, 'dismiss');
+  }, [switchNote, project?.id, project?.settings, project?.assets]);   // eslint-disable-line react-hooks/exhaustive-deps
   // 동시 생성(26.12.18~) — '+ 동시 생성'을 눌러 둘째 모델을 고르는 중(아직 project.dualModel 없음). 프로젝트를 바꾸면 접는다.
   const [dualPicking, setDualPicking] = useState(false);
   useEffect(() => { setDualPicking(false); }, [currentProjectId]);
@@ -886,11 +914,14 @@ export function SettingsPanel() {
     return n || `${i + 1}번째`;
   };
   const handleModelChange = (val: string) => {
+    // 지금 모델을 다시 누름 — 아무것도 안 한다(안내 · 되돌리기 · 작성 칸 기억을 그대로 둔다).
+    if (val === settings.model) return;
     const before = { settings: { ...settings }, assets: [...assets] };
-    // Omni 의 Image to Video 는 첫 · 첫+끝 둘 다다 — 끝 프레임이 있으면 시댄스 쪽 첫+끝으로 이어 간다(settingsForModel 은 남은 모드로 안다).
+    // Omni 의 Image to Video 는 첫 · 첫+끝 둘 다다 — 모드를 늘 정해 넘긴다: 끝 프레임이 있으면 첫+끝, 없으면 첫 프레임.
+    // (settingsForModel 은 남은 모드로 아는데, Omni 로 오기 전의 첫+끝이 남아 있으면 끝 프레임 없이 첫+끝으로 갔다.)
     const curTask = isOmni ? resolveOmniTask(settings.model, settings.omniTask) : '';
-    const prev: GenerationSettings = curTask === 'image_to_video' && modelProvider(val) !== 'gemini' && assets.some(a => a.role === 'last_frame')
-      ? { ...settings, mode: 'image_to_video_first_last' } : settings;
+    const prev: GenerationSettings = curTask === 'image_to_video' && modelProvider(val) !== 'gemini'
+      ? { ...settings, mode: assets.some(a => a.role === 'last_frame') ? 'image_to_video_first_last' : 'image_to_video_first' } : settings;
     let next: ReturnType<typeof settingsForModel>;
     try {
       next = settingsForModel(prev, val, { allow4k });
@@ -943,12 +974,15 @@ export function SettingsPanel() {
     }
     if (!lines.length && !fit.blockers.length) { setSwitchNote(null); return; }
     const name = MODELS.find(m => m.id === val)?.name || val;
+    // 바꾼 직후의 그 객체 — 이것과 다르면(위 효과) 사용자가 손댄 것이라 안내를 닫는다.
+    const now = useAppStore.getState().projects.find(p => p.id === project.id);
     setSwitchNote({
       projectId: project.id,
       title: lines.length ? `${name} 으로 바꾸며 정리했어요` : `${name} 으로 바꿨어요 — 보내기 전에 확인해 주세요`,
       lines,
       blockers: fit.blockers,
       undo: dualNext !== dualModel ? { ...before, dual: { model: dualModel } } : before,
+      after: { settings: now?.settings ?? next.settings, assets: now?.assets ?? fit.keep, dual: dualNext },
       lastMsgId,
     });
   };
@@ -966,9 +1000,24 @@ export function SettingsPanel() {
       for (const k of Object.keys(cur.settings) as (keyof GenerationSettings)[]) if (!(k in restore)) (restore as any)[k] = undefined;
       const had = new Set(n.undo.assets.map(a => a.id));
       const added = cur.assets.filter(a => !had.has(a.id));
+      const restoredAssets = [...n.undo.assets, ...added];
+      // 동시 생성 — 바꾸며 맞바꾸거나 껐으면 그 전 값으로(그 뒤 사용자가 둘째 모델을 또 바꿨으면 그것을 둔다).
+      // 되살린 첫 모델이 둘째 모델과 같아지면(바꾼 뒤 옛 모델을 둘째로 고름) 맞바꾼다 — 둘째 = 되돌리기 전 첫 모델(같이 나갈 수 있을 때), 안 되면 끈다.
+      let dual = n.undo.dual && cur.dualModel === n.after.dual ? n.undo.dual.model : cur.dualModel;
+      let dualMsg = '';
+      if (dual && dual === n.undo.settings.model) {
+        const other = cur.settings.model;
+        const otherName = MODELS.find(m => m.id === other)?.name || other;
+        let why = other === dual || !selectableModels.some(m => m.id === other) || soonIds.has(other) || modelProvider(other) === 'gemini'
+          ? `${otherName} 은(는) 두 번째 모델로 고를 수 없어요` : '';
+        if (!why) { try { why = dualFit(n.undo.settings, other, restoredAssets, dualCtx).reasons[0] || ''; } catch { why = '확인 실패'; } }
+        dual = why ? undefined : other;
+        dualMsg = why ? `동시 생성 끔 — ${why}` : `동시 생성 모델을 맞바꿈 — 두 번째 모델은 이제 ${otherName}`;
+      }
       updateProjectSettings(n.projectId, restore);
-      replaceAllAssets(n.projectId, [...n.undo.assets, ...added]);
-      if (n.undo.dual) setDualModel(n.projectId, n.undo.dual.model);
+      replaceAllAssets(n.projectId, restoredAssets);
+      if (dual !== cur.dualModel) { setDualModel(n.projectId, dual); if (!dual) setDualPicking(false); }
+      if (dualMsg) window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: dualMsg, ok: !!dual } }));
       // 뺐던 레퍼런스의 알약 — ChatArea 가 바꾼 뒤로 작성 칸을 안 고쳤으면 적어 둔 작성 칸으로 되돌린다.
       modelSwitchEvent(n.projectId, 'undo');
     } catch (e) {
@@ -984,11 +1033,14 @@ export function SettingsPanel() {
     // shows up looking like a bug in another. Assets go too — the modes take different
     // reference kinds, and a leftover clip either blocks the new upload or gets sent as
     // the wrong role.
+    const modeDefaults = settingsDefaultsFor(settings.model, newMode);
     updateProjectSettings(project.id, {
       mode: newMode,
-      ...settingsDefaultsFor(settings.model, newMode),
+      ...modeDefaults,
       // Disable return_last_frame if not applicable for the new mode
       ...(RETURN_LAST_FRAME_MODES.includes(newMode) ? {} : { return_last_frame: false }),
+      // HDR 은 4K 를 떠나면 지운다(모드 기본 해상도가 4K 가 아니면) — 다시 4K 를 골라도 SDR 에서 시작한다.
+      ...(!modelHdrAt(settings.model, modeDefaults.resolution) ? { dynamic_range: undefined } : {}),
     });
     assets.forEach(a => removeAsset(project.id, a.id));
     setAssetIdType('image_url');
@@ -1396,7 +1448,7 @@ export function SettingsPanel() {
                 className={`rounded-lg px-3 py-2 space-y-1.5 ring-1 ring-inset ${dualBad ? 'bg-red-50 ring-red-100' : 'bg-gray-50 ring-gray-100'}`}>
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-gray-600">두 번째 모델</span>
-                  <button type="button" data-dual-toggle onClick={dualOff} title="동시 생성 끄기"
+                  <button type="button" data-dual-off-toggle onClick={dualOff} title="동시 생성 끄기"
                     className="text-[11px] text-gray-400 hover:text-red-500 px-1.5 py-0.5 rounded-md hover:bg-red-50 active:scale-95 transition-all">끄기</button>
                 </div>
                 {!isOmni && (
