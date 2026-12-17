@@ -1014,6 +1014,11 @@ export interface GenerationSettings {
   //   true/false = 사용자가 해상도 드롭다운에서 직접 고른 것. 모델·모드를 바꾸거나 초기화하면
   //   undefined 로 돌아가 기본값을 다시 따른다.
   draft?: boolean;
+  // Kling(26.12.15~, src/lib/kling.ts) 만 읽는다 — 다른 모델은 이 셋이 있어도 보내지 않는다(요청이 바이트 그대로).
+  //   audio_mode  소리: native(새로 만듦) · off(없음) · original(넣은 영상의 소리 유지). 없으면 그 모델 · 모드의 기본(klAudioChoices 첫 값).
+  //   multi_shot  3.0 · 3.0 Omni 의 멀티샷(한 편 안에서 컷 나눔). 없으면 켜짐(문서 기본 true).
+  audio_mode?: 'native' | 'off' | 'original';
+  multi_shot?: boolean;
 }
 
 export interface ChatMessage {
@@ -1312,6 +1317,9 @@ interface AppState {
   // Transient: MiniMax 키가 있나(26.12.12~) — 회사판은 /api/team 의 minimax(게이트웨이 키), 개인판은 '내 키' 상태. happywanOn 과 같은 까닭으로 저장하지 않는다.
   minimaxOn: boolean;
   setMinimaxOn: (v: boolean) => void;
+  // Transient: Kling 키가 있나(26.12.15~) — minimaxOn 과 같은 규칙(회사판 /api/team 의 kling · 개인판 '내 키'). 저장하지 않는다.
+  klingOn: boolean;
+  setKlingOn: (v: boolean) => void;
   // Transient(개인판 26.12.9~): 보내는 길 · Atlas 키가 있나 — 서버 '내 키' 상태(/api/personal/status)를 App.tsx 가 올린다. 저장하지 않는다(서버가 원본).
   personalRoute: 'direct' | 'atlas';
   atlasOn: boolean;
@@ -1689,8 +1697,16 @@ const MINIMAX = {
   noAdaptive: ['text_to_video'] as GenerationMode[],
 };
 
+// ── Kling 3.0 · 3.0 Omni (26.12.15~) — 다섯 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────────────
+// 모델 × 모드 규칙의 원본은 src/lib/kling.ts 머리 주석과 KL_SPEC 이다(여기 숫자는 패널 · 첨부 검사용 사본 — 바꿀 땐 둘 다).
+//   비율이 민감하다: 글→영상은 adaptive 없음(noAdaptive) · 프레임 모드는 비율 칸이 없다(첫 사진을 따름 — adaptiveOnly) · 편집은 원본을 따름(adaptiveOnly) ·
+//   3.0 Omni 레퍼런스는 비율을 꼭 적는다(noAdaptive). 비율은 16:9 · 9:16 · 1:1 셋.
+//   4.0 · 4.0 Flash 는 12/16 뺐다(리소스 팩을 따로 사야 쓴다 — 넣었던 판은 커밋 ff56bba).
+//   소리 · 멀티샷은 Kling 칸(audio_mode · multi_shot — 패널의 Kling 블록)으로 — 넣은 영상에 따라 고를 수 있는 값이 달라진다(klAudioChoices · klMultiShot).
+const KLING_SHAPE_3 = { image: { minPx: 300, maxPx: 20000, maxRatio: 2.5 }, video: { minPx: 700, maxPx: 4553, maxRatio: 2, maxMB: 200 } } as MediaShape;
+const KLING = { provider: 'kling' as const, noLastFrame: true, audMax: 0, editVidMax: 1, editRefVideoMinSec: 3 };
 export const MODELS: {
-  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax';
+  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' | 'kling';
   //   noAdaptive   비율 adaptive 를 받지 않는 모드(26.12.12~ MiniMax 글→영상). 그 모드에서는 목록에서 빠지고, 남은 adaptive 는 기본 비율로 나간다.
   //   refTotalMax  레퍼런스 모드에서 이미지 · 영상 · 오디오를 합친 개수 상한(MiniMax 12). 없으면 종류별 한도만.
   noAdaptive?: GenerationMode[]; refTotalMax?: number;
@@ -1776,6 +1792,24 @@ export const MODELS: {
     defaults: { resolution: '768p', ratio: '16:9', duration: 5 },
     notes: ['MiniMax H3 의 빠른 판 — 기능은 같고 해상도는 480p · 768p 까지(2k 없음). 같은 해상도면 H3 보다 싸다(768p 기준 약 3/4).',
       '팀에 MiniMax 키가 있을 때만 보인다. 동시 30개 한도(계정)를 H3 와 같이 쓴다.'] },
+  // ── Kling (26.12.15~) — 위 KLING 주석. 3.0(글 · 프레임) · 3.0 Omni(프레임 · 레퍼런스 · 편집), 멀티샷 칸이 있다. ──
+  { id: 'kling-3.0', name: 'Kling 3.0', ...KLING, res: ['720p', '1080p', '4k'], dur: [3, 15] as [number, number], noAutoDuration: true,
+    modes: ['text_to_video', 'image_to_video_first', 'image_to_video_first_last'] as GenerationMode[],
+    ratios: ['16:9', '9:16', '1:1'], noAdaptive: ['text_to_video'] as GenerationMode[],
+    adaptiveOnly: ['image_to_video_first', 'image_to_video_first_last'] as GenerationMode[],
+    imgMax: 2, vidMax: 0, mediaShape: KLING_SHAPE_3,
+    defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
+    notes: ['Kling 3.0 — 글→영상 · 첫(+끝) 프레임만. 팀에 Kling 키가 있을 때만 보인다(개인판은 내 키). 720p · 1080p · 4k · 길이 3~15초(자동 없음) · 비율 16:9 · 9:16 · 1:1 · 프롬프트 3072자.',
+      '소리는 audio_mode native(켬) · off(끔, 기본) · 멀티샷 multi_shot(기본 켜짐) — 켜 두면 프롬프트에 "shot 1, 3, …; shot 2, 2, …;" 처럼 컷(1~6개 · 초 합 = 전체 길이)을 적을 수 있다.'] },
+  { id: 'kling-3.0-omni', name: 'Kling 3.0 Omni', ...KLING, res: ['720p', '1080p', '4k'], dur: [3, 15] as [number, number], noAutoDuration: true,
+    modes: ['image_to_video_first', 'image_to_video_first_last', 'multimodal_reference', 'edit_video'] as GenerationMode[],
+    ratios: ['16:9', '9:16', '1:1'], noAdaptive: ['multimodal_reference'] as GenerationMode[],
+    adaptiveOnly: ['image_to_video_first', 'image_to_video_first_last', 'edit_video'] as GenerationMode[],
+    imgMax: 7, vidMax: 1, refTotalMax: 8, refVideoSec: 15.5, mediaShape: KLING_SHAPE_3,
+    defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
+    notes: ['Kling 3.0 의 레퍼런스 · 편집 판 — 글→영상은 없다. 720p · 1080p · 4k · 길이 3~15초(자동 없음) · 레퍼런스는 비율을 꼭 고른다(16:9 · 9:16 · 1:1).',
+      '레퍼런스: 사진 7(영상을 넣으면 4) · 영상 1(3~15.5초). 영상을 넣으면 소리는 없음(off)만 · 멀티샷은 켜짐만. 편집: 영상 1개 · 소리는 off 또는 original(원본 유지) · 멀티샷 없음.',
+      '프롬프트의 [Image 1] · [Video 1] 은 보낼 때 @image_01 · @video_1 로 바뀐다. 생성 중 취소는 없다(Kling 에 취소 API 가 없음). BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다.'] },
   // ── Seedance 2.6 · 2.6 Flash (BytePlus 모델 페이지 공개 2026-12-15 · API 는 아직 'coming soon') — 2.5 · 2.5 Flash 와 같은 계열 ──
   // 모델 페이지(ark 콘솔 model/detail, 2026-12-16 확인)가 2.5 와 다르게 적은 것만 덮어쓴다. 나머지(편집 · 연장 · 오디오만 레퍼런스 · 비율 ·
   // 길이 자동 · mov/mp4 · omni_reference_task_type)는 SEEDANCE_25 그대로 — 페이지의 Task Types(Multimodality-to-Video · Edit ·
@@ -2442,8 +2476,10 @@ export function settingsDefaultsFor(model: string, mode: GenerationMode): { reso
 // Which backend a model routes to. Gemini Omni → Interactions API (server
 // /api/gemini/*, key NANOBANANA_STUDIO_KEY); everything else → BytePlus. This is
 // the single switch the send path / settings UI branch on. Default byteplus.
-export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' {
-  return MODELS.find(m => m.id === model)?.provider || 'byteplus';
+// 표에 없는 kling-* (12/16 뺀 4.0 · 4.0 Flash — 12/15 시험판에서 저장된 프로젝트 · 카드)는 BytePlus 로 떨어지지 않고 Kling 길에 남는다 —
+// 거기서 klPayload 가 '없는 모델' 로 거절한다(나가지 않음 · 과금 없음). 예전엔 BytePlus 에 model 'kling-4.0' 으로 나갔다(시험 cases/kling 10-1).
+export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' | 'kling' {
+  return MODELS.find(m => m.id === model)?.provider || (/^kling-/.test(String(model || '')) ? 'kling' : 'byteplus');
 }
 // 작업 조회 · 취소 주소 — 카드의 모델로 고른다(26.12.08~ HappyWan · 26.12.12~ MiniMax). 서버가 그 회사 응답을 BytePlus 모양으로 바꿔 주므로
 // 폴링 · 취소 코드는 같다. 모르는 모델 · 옛 카드는 BytePlus 그대로. 카드의 모델(usedSettings.model)은 저장되므로 껐다 켜도 같은 길로 묻는다.
@@ -2451,13 +2487,14 @@ export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' 
 export function taskApiBase(model?: string, taskId?: string): string {
   if (isAtlasTaskId(taskId)) return '/api/atlas/tasks';
   const p = modelProvider(model || '');
-  return p === 'alibaba' ? '/api/happywan/tasks' : p === 'minimax' ? '/api/minimax/tasks' : '/api/byteplus/tasks';
+  return p === 'alibaba' ? '/api/happywan/tasks' : p === 'minimax' ? '/api/minimax/tasks' : p === 'kling' ? '/api/kling/tasks' : '/api/byteplus/tasks';
 }
 // 그 모델의 키가 지금 있나(원천 길) — 팀 · 내 키로 받는 회사(HappyWan · MiniMax)만 따진다. 나머지는 늘 true.
 export function providerKeyOn(model: string): boolean {
   const p = modelProvider(model);
   if (p === 'alibaba') return (useAppStore.getState() as any).happywanOn === true;
   if (p === 'minimax') return (useAppStore.getState() as any).minimaxOn === true;
+  if (p === 'kling') return (useAppStore.getState() as any).klingOn === true;
   return true;
 }
 
@@ -2729,6 +2766,8 @@ export const useAppStore = create<AppState>()(
       setHappywanOn: (v) => { if (get().happywanOn !== v) set({ happywanOn: v }); },
       minimaxOn: false,
       setMinimaxOn: (v) => { if (get().minimaxOn !== v) set({ minimaxOn: v }); },
+      klingOn: false,
+      setKlingOn: (v) => { if (get().klingOn !== v) set({ klingOn: v }); },
       personalRoute: 'direct',
       atlasOn: false,
       setPersonalRoute: (route, atlasOn) => { if (get().personalRoute !== route || get().atlasOn !== atlasOn) set({ personalRoute: route, atlasOn }); },
@@ -3464,7 +3503,7 @@ export const useAppStore = create<AppState>()(
               detail: {
                 taskId,
                 // Atlas Cloud 는 취소 API 가 없다(26.12.9~) · MiniMax 는 생성 중 · 끝난 작업을 취소하지 않는다(26.12.12~) — 서버가 그 까닭을 글로 준다.
-                message: (code === 'AtlasNoCancel' || code.startsWith('MiniMax')) && said ? said
+                message: (code === 'AtlasNoCancel' || code === 'KlingNoCancel' || code.startsWith('MiniMax')) && said ? said
                   : running
                   ? '이미 생성이 시작되어 취소할 수 없습니다. 완료될 때까지 진행됩니다 (크레딧은 소모됩니다).'
                   : `취소 실패 (${res.status}). 작업은 계속 진행됩니다.`,

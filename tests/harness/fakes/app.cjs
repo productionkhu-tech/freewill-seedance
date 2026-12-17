@@ -34,6 +34,9 @@ Object.assign(process.env, {
   // MiniMax(26.12.12~) — 가짜 서버의 /v2/* 로(server.ts mmBase 는 http://127.0.0.1:포트 만 받는다)
   SEEDANCE_MINIMAX_KEY: 'mm-test-company',
   SEEDANCE_MINIMAX_BASE: FAKE,
+  // Kling(26.12.15~) — 가짜 서버의 /{text-to-video|image-to-video|omni-video}/* · /tasks 로(server.ts klBase 는 http://127.0.0.1:포트 만 받는다)
+  SEEDANCE_KLING_KEY: 'kl-test-company',
+  SEEDANCE_KLING_BASE: FAKE,
 });
 
 app.setPath('userData', path.join(ROOT, 'user'));

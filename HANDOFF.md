@@ -1199,9 +1199,77 @@ HappyWan(§5-9)과 같은 짜임이다 — 화면은 시댄스 보내기 길을 
   단가 탭에 MiniMax-H3 · Highspeed 해상도별 초당 값 + 입력 사진 5장 넘으면 장당 값. ③ NCP 버킷에 `minimax/` 폴더를 만들고 Lifecycle 을 다른 폴더와 같게. ④ `real-smoke.mjs` 로 한 편
   실측 → 위 미확인을 이 절에 적는다. 키가 없는 팀은 모델이 안 보이므로 앱이 ①보다 먼저 나가도 안전하다.
 
-### 5-13. Seedance 2.6 · 2.6 Flash (가지 `seedance26` 준비 · 2026-12-16 · 배포 안 함 — BytePlus API 가 아직 안 열림)
+### 5-12. Kling (다섯 번째 제공처 · 회사판 · 개인판, 26.12.15~ — 가지 `kling` · **배포 안 함 · 진짜 키로 한 편도 안 만듦**)
 
-(§5-12 는 Kling 가지가 쓴다 — 두 가지가 다 들어오면 번호가 이어진다.)
+MiniMax(§5-11)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 그대로 타고(요청 몸통만 다름), 서버가 Kling 응답을 BytePlus 모양으로 바꿔 준다.
+요청 · 응답 · 오류 코드 · 모델 × 모드 규칙은 `src/lib/kling.ts` 한 곳(머리 주석이 문서 요약의 원본). 문서는 kling.ai/document-api(2026-12-15 읽음 —
+사본 94개는 저장소 밖 `시댄스 api\kling_문서사본_20261215\`, 도입 준비 글은 `클링_도입_준비.md`).
+
+- **4.0 · 4.0 Flash 는 12/16 뺐다**(사용자 "패키지 따로 사야되더라" — 4.0 계열은 리소스 팩을 따로 사야 쓴다). 지금 모델은 **3.0 · 3.0 Omni 둘**.
+  넣었던 판(4.0 규칙 · HDR · adaptive · 자동 길이 · usage 기다림 · 패널 · 시험)은 커밋 `ff56bba` — 다시 넣을 땐 거기서 가져온다.
+  표에 없는 `kling-*`(12/15 시험판에서 4.0 으로 저장된 프로젝트 · 카드)는 `modelProvider` 가 Kling 길에 둬서 '없는 모델' 로 거절한다(BytePlus 로 새지 않음 · 과금 없음 —
+  그 전엔 모르는 모델이라 BytePlus 에 `model: kling-4.0` 으로 나갔다. 시험 cases/kling 10-1).
+
+- **주소 · 키**: `https://api-singapore.klingai.com`(싱가포르 · 옛 `api.klingai.com` 아님) · `Authorization: Bearer <API 키>`(새 API 키 하나 — 옛 AK/SK JWT 는 401 · 1002 로 거절, 12/15 실측).
+  회사판 `SEEDANCE_KLING_KEY`(게이트웨이 `PC_SEEDANCE_KLING_KEY[__<팀>]`, `worker/setup-kling-keys.mjs`), 개인판은 설정 › 내 키 의 Kling 칸(저장할 때 없는 작업 조회로 확인 —
+  401 · 1000~1004 면 거절 — 403 의 1103 권한 · 1305 IP 허용 목록은 키가 맞으므로 까닭을 보이고 저장). `SEEDANCE_KLING_BASE` 는 시험의 `http://127.0.0.1:<포트>` 만 받는다(설치본은 지움). **키가 있을 때만 모델이 보인다**(`klingOn` — `providerKeyOn` 한 곳).
+  ★ 팀마다 키 이름을 팀 이름으로 — Kling 차감 내역(리소스 팩)에 `api_key_name` 이 찍혀 팀별 실청구를 나눌 수 있다.
+- **드롭다운 자리**: 회사 묶음 ByteDance → Alibaba → **Kling** → MiniMax → Google(12/15 사용자 "알리바바 아래" — `model-groups.ts COMPANY_ORDER`). 대표(★)는 Kling 3.0 Omni(12/16 4.0 을 빼며).
+- **모델 둘 × 모드**(문서 그대로 — 패널 · 보내기 · 에이전트가 같은 표 `KL_SPEC` 를 본다):
+
+  | 모델 | 해상도 | 길이 | 글→영상 비율 | 첫 · 첫+끝 프레임 | 레퍼런스 · 편집 | 소리 | 멀티샷 |
+  |---|---|---|---|---|---|---|---|
+  | `kling-3.0` | 720p(기본) · 1080p · 4k | 3~15(기본 5 · 자동 ✗) | 16:9 · 9:16 · 1:1 | image-to-video · 비율 칸 없음 | ✗ | 소리 만들기 / 없음(기본 없음) | 칸 있음(기본 켬) |
+  | `kling-3.0-omni` | 같음 | 같음 | 글→영상 ✗ | omni-video | omni · 사진 7(영상 있으면 4) · 영상 1 · 3~15.5초 | 만들기 / 원본 / 없음 | 칸 있음 |
+
+  - **비율**: 3.0 글→영상 · 3.0 Omni 레퍼런스는 adaptive 를 안 받는다(`noAdaptive` — 16:9 · 9:16 · 1:1 셋, 저장된 adaptive 는 16:9 로).
+    프레임 · 편집 모드는 `adaptiveOnly`(image-to-video 는 비율 칸이 아예 없다 · omni 프레임 · 편집은 원본을 따름).
+    **3.0 Omni 는 첫 프레임도 영상도 없으면 비율을 꼭 적어야** 한다(문서) — 레퍼런스는 참고 영상이 있어도 패널 비율을 그대로 보낸다(문서상 받음 · 빼면 무엇을 따르는지 문서에 없음).
+  - **HDR 은 없다** — 4.0 계열만이라 12/16 패널 칸 · `hdr` 설정 · 에이전트 `hdr` · 카드 태그 · 시트 `dynamic_range` 를 다 뺐다. 시험판에서 저장된 `hdr` 값은 보낼 때 카드 기록에서도 지운다.
+  - **소리 칸 모양은 다른 모델과 같은 체크박스**(12/15 사용자 "아이콘 통일" — 처음엔 소리 없음 · 소리 만들기 알약 버튼이었다): **Generate Audio** = native ↔ off(둘 다 되는 자리에서만 켜고 끔,
+    아니면 잠그고 까닭을 아래 줄에) · **Keep Original Audio** = original(넣은 영상이 있을 때만 보임).
+    칸마다 [체크박스 | 이름 + 그 아래 설명 한두 줄] 한 모양(SettingsPanel klOptions 의 row 하나 — 같은 날 "설명 열도 별로" 로 다시 맞춤). 설명은 이름 바로 아래 같은 줄,
+    못 바꾸는 칸은 잠근 체크박스 + 까닭(실제로 나갈 값을 보인다). 시험 cases/kling 0-1.
+  - **소리**(`audio_mode`): 그 자리에서 안 되는 값을 골라 뒀으면(3.0 Omni 참고 영상 + 소리 · 영상 없는데 '원본 소리' · 3.0 Omni 편집 + 소리 만들기)
+    **화면은 칸을 잠가 실제로 나갈 값(klAudioFor)을 보이고 그 값으로 보낸다** — 12/15 사용자 "버튼 자체를 막아두는 게 낫지 않아?". 처음엔 고른 값을 켠 채 주황 글 +
+    보내면 거절이었다. **에이전트(strictResolution)만 지금도 이유와 함께 거절**(klPayload strict — 시킨 값과 다른 결과를 조용히 만들지 않게, 해상도 규칙과 같은 생각).
+    저장값은 그대로라 모드를 되돌리면 돌아온다. 카드 기록(usedSettings)은 실제로 나간 값.
+  - **멀티샷**(`multi_shot` — 늘 적어 보냄): 3.0 Omni 참고 영상이면 true 고정 · 편집 영상이면 false 고정(문서). 반대로 골라 뒀으면 화면은 잠근 고정 값으로 보내고 에이전트만 거절.
+    컷 적는 법(3.0): `shot 1, 3, 장면…; shot 2, 2, …` — 1~6컷 · 컷마다 1초 이상 · 합이 전체 길이 · 컷마다 512자.
+  - **프레임 사진의 id**: omni-video(3.0 Omni)는 `{type,url,id}`, **3.0 의 image-to-video 는 `{type,url}` 만**(문서 JSON 모양 — id 를 넣으면
+    모르는 칸). 그래서 3.0 은 프롬프트의 `[Start Frame]` · `[Image 1]`(첫 프레임 모드의 사진) 을 `the first frame` 같은 말로 바꾼다. 나머지는 `@start_frame` · `@end_frame` ·
+    `@image_NN`(두 자리 — `@image_1` 이 `@image_10` 의 앞부분이 되지 않게) · `@video_N`, 같은 id 를 contents 에 붙인다.
+  - 프롬프트 한도: 3072자. 오디오 레퍼런스 · 연장 모드는 없다(거절).
+- **보내기**(`send-request.ts`): `isKl` 이 `offBp` 에 들어가 BytePlus 에셋 · 자동 인증 · 대기열 줄 서기를 건너뛴다. 몸통은 `klPayload` — 못 보내는 조합은 카드를 그 이유로 닫는다(charged none).
+  실제로 나간 소리 · 멀티샷을 `usedSettings` 에 되써서 카드 태그(소리/원본 소리/무음 · 멀티샷/단일샷)와 받은 영상 설정 상자가 그 값을 보인다.
+- **서버**(`server.ts` Kling 절): 만들기 `POST /api/kling/tasks` — 개인판 `personalRouteRefusal('direct')` · 키 없으면 409 `no_kling_key` · `billingGate` · settings 칸은
+  다섯(resolution · aspect_ratio · duration · audio · multi_shot)만 통과 · `options.external_task_id = fw-<uuid>` · 워터마크 끔 · 64MB · `fetchUnlessSent` · 401 이면 키 다시 받고 한 번.
+  **보낸 뒤 답이 끊기면 `external_task_ids` 로 다시 물어 작업 번호를 찾는다**(`klFindByExternal` — 0 · 2 · 4 · 8 · 12초에 다섯 번 · `external_id` 가 같은 줄만 · 못 찾으면 '과금됐을 수 있음' + 로그에 외부 번호). 과금 판정 `klCreateCharged`: 문서의 만들기 전 거절
+  (1000~1004 · 1100~1103 · 1200~1203 · 1300~1305) = none, 5000~5002 · 5xx · 번호 없음 = unknown. 조회 `GET` — 15초 기억 · 없는 작업은 30일(1시간 여유) 안이면 running · 넘으면 expired.
+  시트의 길이는 보낼 때 고른 길이(요청값 — 없는 옛 기록은 실제 파일 초 `outputs[].duration`). **취소 API 가 없다** → `DELETE` 는 409 `KlingNoCancel`(카드는 계속 · "끝날 때까지 진행되고 청구" 토스트).
+  **실패 작업의 과금은 문서에 없다 → charged 를 싣지 않는다.** 시트는 `usage_sec` 길(`provider:'kling'` · sound 더함 — dynamic_range 는 12/16 뺐다).
+- **결과 주소**: 30일 보관 · 주소는 만료될 수 있고 다시 물으면 새 주소(문서). MiniMax 와 같은 세 길(보관 `setSourceRefresher` · `/api/media` · `/api/download`)로 403 · 410 이면 다시 묻는다.
+  받기 허용 호스트는 `klingai.com` · `inkwai.com` · `kechuangai.com` 아래(점 경계 — 문서 예시의 Kuaishou 도메인 셋 · **진짜 결과 호스트 미확인**).
+- **오류 글**(`translate-error.ts klErrorText` · 표 `KL_CODE_INFO`): `kl_<코드>` 만들기 거절 · `kltask_failed` 생성 실패(조회 message 원문) · `http_<n>` JSON 아닌 답. '과금 없음' 은 만들기 전 거절만.
+  1102(리소스 팩 소진 · 만료) · 1301(검수) · 1303(동시 한도 — 줄 서지 않고 거절) · 1002(옛 AK/SK) 는 할 일까지 적는다.
+- **시험**: `tests/harness/kling/payload-check.ts`(units `kl-payload` — 앱을 안 띄움 · 몇 초). 문서표를 사람이 옮긴 `fakes/kling-rules.mjs`(앱 코드를 안 읽는다)에
+  모델(3.0 · 3.0 Omni) × 모드 × 레퍼런스 × 해상도 × 비율 × 길이 × 소리 × 멀티샷 × 넣은 영상 길이 13만 조합(4.0 이 있던 12/15 엔 28만)을 대 본다 — 앱이 만든 요청은 문서를 지켜야 하고, 앱이 막은 것은 사람이 고른 그대로
+  보낸 요청도 문서가 막아야 한다(괜히 막지 않게). 고른 값이 그대로 나갔나 · 태그 · 응답 · 시트 값 · 오류 문구 · 과금 판정도.
+  `tests/harness/cases/kling.mjs`(회사판 화면 → 가짜 Kling 끝까지 — 모드 × 모델 열 가지 요청 · 4K · 멀티샷 · 프레임 id · 끝 · 시트 · NCP `kling/` · 받기 · 죽은 주소 ·
+  취소 없음 · 1102 · 1303 · 5000 · 생성 실패 · 패널이 막는 조합 · 3072자 · **답이 끊긴 만들기 되찾기** · Enter 두 번 · 에이전트(작은 영상은 700px 이유로 거절) · 키 없음 · 옛 4.0 프로젝트는 안 나감).
+  가짜 Kling 은 `fakes/kling-fake.mjs`(가짜 서버가 부름 · 규칙은 같은 `kling-rules.mjs` — 어기면 400 · 1201), 시험 앱 키 `kl-test-company`. 시험 영상 `kl-720p.mp4`(변 700px 이상 — fixtures 5판).
+- **결과(도장 `f56ee3553a`, 12/15)**: `verify.mjs` 필요한 25가지 모두 통과 — types 59 · gateway 218 · atlas 10,076 · atlas-e2e 95(개인판 키 창에 Kling 칸) · mm-payload 16,788 · mm-personal 23 · hw-errors 172 · **kl-payload 847,267** · 기존 시험 16가지 그대로 · **kling 42**. tsc 오류 82(기준 그대로). `compare-send` 시댄스 12가지 모두 같음.
+  독립 리뷰(서브에이전트, 문서 사본과 대조) — 지적 7개 중 6개 고침: 끊긴 만들기 되찾기를 다섯 번 · `external_id` 가 같은 줄만 · 403 의 1103 · 1305 는 틀린 키가 아님 · 4.0 usage 가 30분 넘게 없으면 파일 초 · 결과 호스트 둘 더 · 설명서의 비율 기본값(안 적으면 16:9).
+  그대로 둔 것: 없는 작업을 Kling 이 4xx 로 답하면 화면이 계속 물음(문서는 빈 목록 · 조회는 돈 · 한도 없음) · 작업 기록(14일)이 없어진 뒤의 조회는 모델을 몰라 시트에 안 보냄.
+- **아직 미확인**(진짜 키가 생기면 한 편으로 메울 것): 결과 주소 호스트 · 수명 · 4K 파일 크기 · 실패 · 검수 작업의 과금 ·
+  `api_key_name` 이 차감 내역에 실제로 찍히는지 · 없는 작업 조회의 실제 답 모양 · 3.0 Omni 프롬프트의 `@image_NN` 을 모델이 잘 따르는지.
+- **키는 두 종류로(12/15 사용자 "하나는 조회용 키로")**: Kling 에는 어드민 · 읽기 전용 키가 없다(문서 — API 키 한 종류, 조회 API 셋도 같은 Bearer 키, 키마다 걸 수 있는 건 IP 허용 목록뿐,
+  키를 만드는 API 도 없다). 그래서 ⓐ 팀 키 — 콘솔에서 팀 이름 그대로(시트 팀 이름과 같게) 만들어 게이트웨이 `PC_SEEDANCE_KLING_KEY__<팀>` 로만 · ⓑ **조회 전용 키 하나** —
+  리포트 CI 비밀에만 두고 게이트웨이 · 앱에는 절대 안 넣는다(차감 내역 · 팩 잔량 읽기만). ⓑ 는 생성도 할 수 있는 키라 IP 제한(CI 는 주소가 바뀜) 대신 **차감 내역에
+  그 키 이름이 한 줄이라도 나오면 = 새어 나간 것** 으로 리포트가 경고하게 한다(정상이면 0줄). 어느 키로 불러도 계정 전체 차감이 보이는지는 진짜 키로 확인할 것.
+- **결정 대기(사용자)**: ① 리소스 팩 구매 · 키 발급(팀마다 이름 붙여) ② 개인판에 넣을지 ③ 4K 를 누구에게나 열지(지금은 열림 — 시댄스 4K 처럼 프로젝트 권한으로 묶을지) ④ 시트 단가 ⑤ 4.0 계열을 다시 넣을지(패키지를 사면 — `ff56bba` 에서).
+
+### 5-13. Seedance 2.6 · 2.6 Flash (가지 `seedance26` 준비 · 2026-12-16 · 배포 안 함 — BytePlus API 가 아직 안 열림)
 
 - **근거는 모델 페이지뿐이다**(ark 콘솔 `model/detail?Id=dreamina-seedance-2-6` · `…-2-6-flash`, 2026-12-16 크롬으로 읽음). 생성 문서(2607688)는
   "Online model trials and API access are coming soon" 이고 2.6 칸이 아직 없다. 모델 ID `dreamina-seedance-2-6-261215` · `dreamina-seedance-2-6-flash-261215`.

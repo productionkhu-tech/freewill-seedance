@@ -10,9 +10,9 @@ import { makeFixtures } from './lib/fixtures.mjs';
 import { CASES, changedFiles, diffText, select, unlisted } from './lib/select.mjs';
 import { checklist } from './lib/checklist.mjs';
 import { friction, typicalSeconds } from './lib/friction.mjs';
-import { types, gateway, atlas, atlasE2e, mmPayload, mmPersonal, hwErrors } from './lib/units.mjs';
+import { types, gateway, atlas, atlasE2e, mmPayload, mmPersonal, hwErrors, klPayload } from './lib/units.mjs';
 // 앱 슬롯을 쓰지 않는(또는 따로 쓰는) 확인 — 늘 돈다. atlas-e2e 는 슬롯 9, mm-personal 은 슬롯 10 으로 개인판을 혼자 띄운다(아래 시험들보다 먼저 끝난다).
-const UNITS = ['types', 'gateway', 'atlas', 'atlas-e2e', 'mm-payload', 'mm-personal', 'hw-errors'];
+const UNITS = ['types', 'gateway', 'atlas', 'atlas-e2e', 'mm-payload', 'mm-personal', 'hw-errors', 'kl-payload'];
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : (process.argv[i + 1] || '').startsWith('--') || i + 1 >= process.argv.length ? true : process.argv[i + 1]; };
 const base = String(arg('base', 'HEAD')), RESULTS = path.join(HARNESS, '.results');
@@ -56,7 +56,7 @@ if (arg('plan', false)) {
 const d = load();
 const keep = (c, r) => { d.results[c] = r; fs.mkdirSync(RESULTS, { recursive: true }); fs.writeFileSync(file, JSON.stringify(d, null, 1)); };
 const same = () => stampOf() === stamp;
-for (const [c, fn] of [['types', types], ['gateway', gateway], ['atlas', atlas], ['atlas-e2e', atlasE2e], ['mm-payload', mmPayload], ['mm-personal', mmPersonal], ['hw-errors', hwErrors]]) {
+for (const [c, fn] of [['types', types], ['gateway', gateway], ['atlas', atlas], ['atlas-e2e', atlasE2e], ['mm-payload', mmPayload], ['mm-personal', mmPersonal], ['hw-errors', hwErrors], ['kl-payload', klPayload]]) {
   const r = await fn();
   keep(c, { ...r, at: Date.now(), void: !same() });
   console.log(`${r.pass ? 'ok  ' : 'FAIL'} ${c}  ${r.note || ''}`);

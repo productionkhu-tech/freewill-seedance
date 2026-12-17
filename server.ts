@@ -20,6 +20,7 @@ import { AgentInputError, agentText, findPowerShellObject, kindOf, AGENT_LIMITS,
 import { PERSONAL_BILLING } from './src/lib/edition';
 import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
 import { MM_MODEL_RE, MM_TASK_RE, MM_KEEP_MS, mmNormalize, mmErrorOf, mmNotFound, mmCreateCharged, mmResultHostOk, type MmUsage } from './src/lib/minimax';
+import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
 import { stripSettingsBoxes } from './src/lib/settings-box-strip';
 import { assetImageProblem, ASSET_SPEC_HEAD_BYTES } from './src/lib/asset-image-spec';
 import { normalizeAssetRef } from './src/lib/byteplus-asset';
@@ -47,7 +48,7 @@ if (PERSONAL) {
   for (const k of ['SEEDANCE_API_KEY', 'R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'NANOBANANA_STUDIO_KEY', 'SEEDANCE_GEMINI_KEY',
     'SEEDANCE_TRACKER_URL', 'SEEDANCE_TRACKER_SECRET', 'SEEDANCE_TEAM', 'SEEDANCE_TEAM_LABEL',
     'SEEDANCE_NCP_ACCESS_KEY_ID', 'SEEDANCE_NCP_SECRET_ACCESS_KEY', 'SEEDANCE_NCP_ENDPOINT', 'SEEDANCE_NCP_BUCKET',
-    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY', 'SEEDANCE_MINIMAX_KEY']) delete process.env[k];
+    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY', 'SEEDANCE_MINIMAX_KEY', 'SEEDANCE_KLING_KEY']) delete process.env[k];
 }
 
 // 키 · 주소는 쓸 때마다 process.env 에서 읽는다(26.10.802~). 설치본은 앱을 켤 때 게이트웨이(electron/gateway.cjs)에서
@@ -82,6 +83,14 @@ const mmBase = () => {
   return /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : MM_BASE_DEFAULT;
 };
 const mmReady = () => !!mmKey();
+// Kling(26.12.15~, src/lib/kling.ts) — MiniMax 와 같은 규칙: 회사판은 게이트웨이 묶음(PC_SEEDANCE_KLING_KEY · PC_SEEDANCE_KLING_KEY__<팀>), 개인판은 '내 키'.
+// 주소는 싱가포르 하나(api-singapore.klingai.com) — SEEDANCE_KLING_BASE 는 격리 시험의 가짜 서버(127.0.0.1)만 받는다.
+const klKey = () => process.env.SEEDANCE_KLING_KEY || '';
+const klBase = () => {
+  const b = (process.env.SEEDANCE_KLING_BASE || '').trim().replace(/\/+$/, '');
+  return /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : KL_BASE_DEFAULT;
+};
+const klReady = () => !!klKey();
 // Atlas Cloud(개인판 · 26.12.9~, src/lib/atlas.ts) — 본인 키는 '내 키' 파일에서만 올린다(applyPersonalKeys). 주소는 하나뿐이다.
 // SEEDANCE_ATLAS_BASE 는 격리 시험의 가짜 서버(이 PC 127.0.0.1)만 받는다 — 키가 다른 곳으로 나가지 않게.
 const atlasKey = () => process.env.SEEDANCE_ATLAS_KEY || '';
@@ -185,7 +194,9 @@ type PersonalKeys = { byteplus?: string; gemini?: string; r2?: { endpoint: strin
   /** Atlas Cloud API 키(26.12.9~) · 보내는 길 — 앱을 껐다 켜도 · 업데이트해도 그대로(키와 같은 암호 파일). */
   atlas?: string; route?: 'direct' | 'atlas';
   /** MiniMax API 키(26.12.12~) — 원천 길에서만 쓴다(Atlas 길에는 MiniMax 가 없다). */
-  minimax?: string };
+  minimax?: string;
+  /** Kling API 키(26.12.15~) — 원천 길에서만(Atlas 에 Kling 이 없다). */
+  kling?: string };
 const personalKeysFile = () => process.env.SEEDANCE_PERSONAL_KEYS_FILE
   || path.join(path.dirname(process.env.MEDIA_CACHE_DIR || path.join(process.cwd(), 'media-cache')), 'personal-keys.bin');
 function personalSafeStorage(): any {
@@ -278,6 +289,8 @@ function applyPersonalKeys(k: PersonalKeys) {
   put('SEEDANCE_ATLAS_KEY', k.atlas);
   // MiniMax(26.12.12~) — 본인 키 하나(GroupId 없음).
   put('SEEDANCE_MINIMAX_KEY', k.minimax);
+  // Kling(26.12.15~) — 본인 API 키 하나(옛 AK/SK 는 새 API 가 받지 않는다).
+  put('SEEDANCE_KLING_KEY', k.kling);
   personalRoute = k.route === 'atlas' ? 'atlas' : 'direct';
 }
 let personalRefused: string | undefined;   // 켤 때 저장된 키를 지운 이유(화면 띠에 한 번)
@@ -293,6 +306,7 @@ function personalStatus() {
     happywan: { set: hwReady(), tail: tail4(process.env.SEEDANCE_HAPPYWAN_KEY), host: (() => { try { return hwReady() ? new URL(hwBase()).hostname : ''; } catch { return ''; } })() },
     atlas: { set: !!atlasKey(), tail: tail4(atlasKey()) },
     minimax: { set: mmReady(), tail: tail4(mmKey()) },
+    kling: { set: klReady(), tail: tail4(klKey()) },
     route: personalRoute,
     ...(personalRefused ? { refused: personalRefused } : {}),
     ...(personalLoaded ? {} : { pending: true }),   // 저장된 키를 아직 여는 중 — 화면은 '키 넣기' 띠를 띄우지 않는다
@@ -377,6 +391,22 @@ async function verifyMiniMax(key: string): Promise<string> {
     const e = mmErrorOf(j, r.status);
     if (r.status === 401 || r.status === 403 || (e && (e.code === '1004' || e.code === '2049'))) return 'invalid';
     return r.status < 500 ? 'ok' : `HTTP ${r.status}`;
+  } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
+}
+// Kling(26.12.15~) — 없는 작업을 조회해 본다(만들지 않으니 과금 0). 401 · 403 · 코드 1000~1004(인증)면 틀린 키, 그 밖의 답이면 통하는 키.
+// 키 없이 부른 답(12/15 실측): HTTP 401 · 1002 'current API does not support AK/SK' — 옛 AK/SK 를 넣어도 같은 답이라 '틀림' 으로 본다.
+async function verifyKling(key: string): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 15000);
+  try {
+    const r = await fetch(`${klBase()}/tasks?task_ids=fw-key-check-${crypto.randomBytes(6).toString('hex')}`, { headers: { Authorization: `Bearer ${key}` }, signal: ac.signal });
+    const j: any = await r.json().catch(() => null);
+    const e = klErrorOf(j, r.status);
+    // 틀린 키는 401 · 1000~1004(인증)뿐. 403 의 1103(API · 모델 권한) · 1305(IP 허용 목록)는 키는 맞고 계정 설정 문제 — 그대로 알린다(저장은 함).
+    if (r.status === 401 || (e && /^100[0-4]$/.test(e.code))) return 'invalid';
+    if (e?.code === '1305') return 'IP 허용 목록에 이 PC 가 없음 — Kling 콘솔에서 IP 제한 확인(1305)';
+    if (e?.code === '1103') return '이 키에 API · 모델 권한이 없음(1103)';
+    return r.status < 500 && r.status !== 403 ? 'ok' : `HTTP ${r.status}`;
   } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
 }
 // R2 — 작은 파일을 올리고, 서명 주소로 받아 보고(BytePlus 가 가져가는 길), 지운다. 셋 다 돼야 쓸 수 있다.
@@ -472,8 +502,9 @@ function signedTrackerUrl(base: string): string {
 // hw: HappyWan 이 성공했을 때의 사용량(초 · 해상도). 알리바바는 작업 기록을 24시간만 두므로 보고에 필요한 값을 처음 본 순간
 //   디스크에 남긴다 — 시트 보고가 늦어져도(GAS 가 아직 안 나감 · 연결 끊김) 알리바바에 다시 묻지 않고 이 값으로 보낸다.
 // provider: 'minimax'(26.12.12~)도 같은 모양 — hw 에 MiniMax 사용량(나온 초 · 해상도 · 넣은 사진 수 images)을 남겨 같은 시트 탭(usage_sec)으로 보낸다.
-type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number };
-type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax'; model?: string; hw?: HwUsage };
+// provider: 'kling'(26.12.15~)도 같은 모양 — hw 에 소리(sound)를 더 남겨 시트 탭 usage_kl 로 보낸다. kl = 보낼 때 고른 값(길이 · 소리 — 조회 답에 없다).
+type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number; sound?: string };
+type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax' | 'kling'; model?: string; hw?: HwUsage; kl?: KlReq };
 const taskToProject = new Map<string, TaskProject>();
 // Same directory CACHE_DIR resolves to further down (userData/media-cache in the packaged
 // app), resolved independently because that constant is declared inside startServer().
@@ -488,20 +519,23 @@ function loadTaskProjects() {
   try {
     // 옛 모양({ project, at })도 읽는다 — 업데이트 순간 진행 중이던 작업의 보고가 프로젝트를
     // 잃지 않게. 그때는 projectId 가 '' 이고, 트래커는 이름으로 찾는다.
-    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage }>;
+    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq }>;
     const now = Date.now();
     let kept = 0;
     for (const [id, v] of Object.entries(raw || {})) {
       // 보고한 표시는 프로젝트가 비어 있어도 남긴다 — 다시 보고하지 않는 것이 그 줄의 일이다.
-      if ((!v?.project && !v?.projectId && !v?.reported && v?.provider !== 'atlas' && v?.provider !== 'minimax') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
+      if ((!v?.project && !v?.projectId && !v?.reported && v?.provider !== 'atlas' && v?.provider !== 'minimax' && v?.provider !== 'kling') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
       const hw = v.hw && typeof v.hw === 'object' && Number.isFinite(Number(v.hw.outSec)) ? {
         model: String(v.hw.model || ''), resolution: String(v.hw.resolution || ''), ratio: String(v.hw.ratio || ''),
         inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0,
-        ...(Number.isFinite(Number(v.hw.images)) && v.hw.images !== undefined ? { images: Number(v.hw.images) } : {}) } : undefined;
+        ...(Number.isFinite(Number(v.hw.images)) && v.hw.images !== undefined ? { images: Number(v.hw.images) } : {}),
+        ...(typeof v.hw.sound === 'string' && v.hw.sound ? { sound: v.hw.sound } : {}) } : undefined;
+      const kl = v.kl && typeof v.kl === 'object' ? { res: String(v.kl.res || ''), dur: Number(v.kl.dur) || 0, audio: String(v.kl.audio || ''),
+        inSec: Number(v.kl.inSec) || 0, ...(typeof v.kl.ratio === 'string' && v.kl.ratio ? { ratio: v.kl.ratio } : {}) } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
         ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}),
-        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}) });
+        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : v.provider === 'kling' ? { provider: 'kling' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}), ...(kl ? { kl } : {}) });
       taskProjectAt.set(id, v.at);
       if (v.reported) reportedTasks.add(id);
       kept++;
@@ -515,10 +549,10 @@ function loadTaskProjects() {
 // a task created seconds before the app quits is precisely the one that needs the write.
 function saveTaskProjects() {
   try {
-    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage }> = {};
+    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq }> = {};
     for (const [id, t] of taskToProject) out[id] = { project: t.project, projectId: t.projectId, at: taskProjectAt.get(id) || Date.now(),
       ...(t.reported ? { reported: true } : {}), ...(t.done ? { done: true } : {}), ...(t.sweep ? { sweep: true } : {}),
-      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}) };
+      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}), ...(t.kl ? { kl: t.kl } : {}) };
     if (!fs.existsSync(TASK_PROJECT_DIR)) fs.mkdirSync(TASK_PROJECT_DIR, { recursive: true });
     fs.writeFileSync(TASK_PROJECT_FILE, JSON.stringify(out));
   } catch (e: any) {
@@ -586,7 +620,63 @@ async function mmFreshUrl(taskId: string, force = false): Promise<string> {
   return url;
 }
 // 보관(ncp.ts)이 원본 주소가 죽었다고 하면 — MiniMax 작업만 새 주소를 준다(보관 폴더 이름 = brandOf = 'minimax').
-setSourceRefresher(async (taskId, provider) => (provider === 'minimax' ? mmFreshUrl(taskId, true) : ''));
+// ── Kling 조회 · 새 결과 주소 (26.12.15~, src/lib/kling.ts) — MiniMax 와 같은 짜임. 결과는 30일 보관 · 주소는 만료될 수 있어 다시 물으면 새 주소(문서) ──
+let klRefreshAt = 0;
+const klUrlTask = new Map<string, string>();   // 결과 주소(쿼리 뺌) → 작업 번호(이 실행 안) — 자동 다운로드가 죽은 주소를 받을 때
+const klEndLogged = new Set<string>();
+const isKlTask = (id: string, hint?: unknown) => KL_TASK_RE.test(id) && (taskToProject.get(id)?.provider === 'kling' || hint === 'kling');
+async function klQuery(taskId: string, timeoutMs: number, modelHint = ''): Promise<MmQ> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${klBase()}/tasks?task_ids=${encodeURIComponent(taskId)}`, { headers: { Authorization: `Bearer ${klKey()}` }, signal: ac.signal });
+    if (r.status === 401 && Date.now() - klRefreshAt > 10 * 60_000) { klRefreshAt = Date.now(); refreshKeys('Kling 401').catch(() => {}); }
+    const j: any = await r.json().catch(() => null);
+    const e = klErrorOf(j, r.status);
+    if (e || !r.ok) return { ok: false, status: r.ok ? 502 : (r.status || 502), error: { code: e?.code ? `kl_${e.code}` : `http_${r.status}`, message: e?.message || '' } };
+    // 문서: 단건 조회는 data[], 목록 조회는 data.result[] — 둘 다 읽는다.
+    const list: any[] = Array.isArray(j?.data) ? j.data : Array.isArray(j?.data?.result) ? j.data.result : [];
+    const t = list.find((x: any) => String(x?.id ?? '') === taskId);
+    const tp = taskToProject.get(taskId);
+    const model = tp?.model || (KL_MODEL_RE.test(modelHint) ? modelHint : '');
+    if (!t) {
+      // 없는 작업 — 30일이 지났거나 다른 계정 키. 만든 지 30일(한 시간 여유)이 안 됐으면 다른 까닭(키가 바뀜 등) — 닫으면 과금된 영상 · 보고를 잃는다.
+      // 진행 중으로 두고 계속 묻는다. 만든 때를 모르면 만료로.
+      const madeAt = taskProjectAt.get(taskId) || 0;
+      if (madeAt && Date.now() - madeAt < KL_KEEP_MS - 3600_000) return { ok: true, data: { id: taskId, model, status: 'running', provider: 'kling', raw_status: 'not_found_young' } };
+      return { ok: true, data: { id: taskId, model, status: 'expired', provider: 'kling', raw_status: 'not_found',
+        error: { code: 'TaskNotFound', message: 'Kling 에서 이 작업을 더는 찾을 수 없어요(결과 보관 30일 · 다른 계정 키).' } } };
+    }
+    const data = klNormalize(t, model, tp?.kl);
+    // 처음 성공을 본 때 한 줄 — 사용량 · 차감(billing) 모양 · 결과 주소 호스트(주소 전체 · 키는 안 적음). 시트 숫자 · 단가 대조에 쓴다.
+    if (data.status === 'succeeded' && !klEndLogged.has(taskId)) {
+      klEndLogged.add(taskId);
+      let host = ''; try { host = new URL(String(data.content?.video_url || '')).host; } catch { /* 주소 없음 */ }
+      const bill = Array.isArray(t.billing) ? t.billing.map((b: any) => `${b?.charge_type || '?'}:${b?.amount ?? '?'}${b?.currency ? ' ' + b.currency : ''}`).join(',') : '';
+      console.log(`[Kling] 끝 ${taskId} · ${model} · 사용량 ${JSON.stringify(t.usage || {})} · 차감 ${bill || '없음'} · 주소 ${host || '없음'}`);
+    }
+    if (data.no_url) {
+      const madeAt = taskProjectAt.get(taskId) || 0;
+      if (!madeAt || Date.now() - madeAt > KL_KEEP_MS) { data.status = 'expired'; data.error = { code: 'MediaExpired', message: 'Kling 이 성공이라고 했지만 결과 주소를 주지 않아요(결과 보관 30일이 지남).' }; }
+    }
+    if (data.content?.video_url) klUrlTask.set(urlKeyOf(String(data.content.video_url)), taskId);
+    return { ok: true, data };
+  } catch (e: any) {
+    return { ok: false, status: 502, error: { code: 'network', message: e?.name === 'AbortError' ? 'Kling 이 제때 답하지 않았어요' : String(e?.message || e) } };
+  } finally { clearTimeout(timer); }
+}
+const klFresh = new Map<string, { at: number; url: string }>();
+async function klFreshUrl(taskId: string, force = false): Promise<string> {
+  if (!klReady() || !KL_TASK_RE.test(taskId)) return '';
+  const c = klFresh.get(taskId);
+  if (c && !force && Date.now() - c.at < 60_000) return c.url;
+  const q = await klQuery(taskId, 10_000);
+  const url = q.ok && q.data?.status === 'succeeded' ? String(q.data?.content?.video_url || '') : '';
+  if (url) klFresh.set(taskId, { at: Date.now(), url });
+  return url;
+}
+// 보관(ncp.ts)이 원본 주소가 죽었다고 하면 — MiniMax · Kling 작업만 새 주소를 준다(보관 폴더 이름 = brandOf).
+setSourceRefresher(async (taskId, provider) => (provider === 'minimax' ? mmFreshUrl(taskId, true) : provider === 'kling' ? klFreshUrl(taskId, true) : ''));
 
 // Map: BytePlus task id → R2 object keys uploaded for this task.
 // extend_video can carry up to 3 videos, so this is string[] not string.
@@ -796,8 +886,11 @@ async function startServer() {
   const ATLAS_RESULT_DOMAIN = 'atlascloud.ai';
   // MiniMax(26.12.12~) 결과 — 문서 예시의 두 호스트만 정확히(mmResultHostOk, 미확인). 격리 시험은 가짜 서버(SEEDANCE_MINIMAX_BASE 가 127.0.0.1 일 때만 그 호스트).
   const mmTestHost = () => { const b = mmBase(); return b === MM_BASE_DEFAULT ? '' : new URL(b).hostname; };
+  // Kling(26.12.15~) 결과 — klingai.com 아래만(점 경계, 진짜 호스트 미확인). 격리 시험은 가짜 서버(SEEDANCE_KLING_BASE 가 127.0.0.1 일 때만).
+  const klTestHost = () => { const b = klBase(); return b === KL_BASE_DEFAULT ? '' : new URL(b).hostname; };
   const downloadHostOk = (h: string) => ALLOWED_DOWNLOAD_HOSTS.some(d => h === d || h.endsWith('.' + d)) || ALIBABA_RESULT_HOST.test(h)
     || mmResultHostOk(h) || (!!mmTestHost() && h === mmTestHost())
+    || klResultHostOk(h) || (!!klTestHost() && h === klTestHost())
     || (PERSONAL && (h === ATLAS_RESULT_DOMAIN || h.endsWith('.' + ATLAS_RESULT_DOMAIN) || atlasResultHosts.has(h)));
 
   app.get('/api/download', async (req, res) => {
@@ -824,8 +917,8 @@ async function startServer() {
       let response = await fetch(url, { signal: upstreamController.signal });
       // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 그 작업을 다시 물어 새 주소로 한 번 더(26.12.12~). 이 실행에서 조회로 본 주소만(mmUrlTask).
       if (response.status === 403 || response.status === 410) {
-        const tid = mmUrlTask.get(urlKeyOf(url));
-        const fresh = tid ? await mmFreshUrl(tid, true) : '';
+        const tid = mmUrlTask.get(urlKeyOf(url)), ktid = tid ? '' : klUrlTask.get(urlKeyOf(url));
+        const fresh = tid ? await mmFreshUrl(tid, true) : ktid ? await klFreshUrl(ktid, true) : '';
         if (fresh && fresh !== url) {
           try { if (downloadHostOk(new URL(fresh).hostname)) { try { await response.body?.cancel(); } catch { /* 버림 */ } response = await fetch(fresh, { signal: upstreamController.signal }); } } catch { /* 주소가 아니면 처음 답 그대로 */ }
         }
@@ -1857,11 +1950,12 @@ async function startServer() {
   // process.exit(1) 이다. 그래서 known:false 는 '키는 있는데 모르는 키' 하나뿐이다.
   // happywan — 이 팀에 HappyWan 키 · 주소가 왔나(26.12.08~). 없으면 화면이 모델 목록에서 HappyWan 을 숨긴다(팀별 키라 없는 팀이 있다).
   // minimax — 이 팀(개인판은 내 키)에 MiniMax 키가 있나(26.12.12~). 없으면 화면이 MiniMax 두 줄을 숨긴다.
-  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady() }) : res.json({
+  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady(), kling: klReady() }) : res.json({
     team: teamName(),
     known: teamName() !== 'UNKNOWN',
     happywan: hwReady(),
     minimax: mmReady(),
+    kling: klReady(),
   }));
 
   // ── 개인판 내 키(26.10.2005~) ── 회사판에서는 없다. 값은 받기만 하고 돌려주지 않는다(끝 네 글자만).
@@ -1891,7 +1985,7 @@ async function startServer() {
       let changed = false;
       const looksLikeKey = (v: string) => /^[\x21-\x7e]{8,512}$/.test(v);
       for (const w of Array.isArray(b.clear) ? b.clear : []) {
-        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas' && w !== 'minimax') continue;
+        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas' && w !== 'minimax' && w !== 'kling') continue;
         if ((cur as any)[w]) { delete (cur as any)[w]; changed = true; }
         results[w] = { saved: true, ok: true, message: '지웠어요.' };
       }
@@ -1957,10 +2051,20 @@ async function startServer() {
           else { cur.minimax = k; changed = true; results.minimax = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 MiniMax 가 다시 확인해요.` }; }
         }
       }
+      // Kling(26.12.15~) — 없는 작업을 조회해 확인(돈 안 듦). 틀린 키(401 · 1000~1004)만 거절하고, 확인을 못 하면(403 권한 · IP 포함) 까닭과 함께 저장한다.
+      if (typeof b.kling === 'string' && b.kling.trim()) {
+        const k = b.kling.trim();
+        if (!looksLikeKey(k)) results.kling = { saved: false, ok: false, message: '키 모양이 아니에요 — 공백 · 한글이 섞이지 않았는지 확인해 주세요.' };
+        else {
+          const v = await verifyKling(k);
+          if (v === 'invalid') results.kling = { saved: false, ok: false, message: 'Kling 이 이 키를 받지 않아요(401). 새 API 키(kling.ai › 개발자 › API Key)를 다시 복사해 주세요 — 옛 Access Key · Secret Key 는 안 돼요.' };
+          else { cur.kling = k; changed = true; results.kling = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 Kling 이 다시 확인해요.` }; }
+        }
+      }
       // 보내는 길 — 키 없이도 바꿀 수 있다(먼저 고르고 키를 넣어도 된다). 같은 값이면 쓰지 않는다.
       if (b.route === 'direct' || b.route === 'atlas') {
         if ((cur.route || 'direct') !== b.route) { cur.route = b.route; changed = true; }
-        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · MiniMax · Google 키)로 보내요.' };
+        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · MiniMax · Kling · Google 키)로 보내요.' };
       }
       if (b.r2 && typeof b.r2 === 'object') {
         const raw = b.r2 as Record<string, unknown>;
@@ -2571,19 +2675,23 @@ async function startServer() {
     }
     // 4. MiniMax(26.12.12~) — 보관본 · 보관 전 원본이 없으면 MiniMax 에 다시 물어 새 결과 주소로(작업 기록 7일 안). 개인판은 보관하지 않으므로 늘 이 길이다.
     const mm = isMmTask(rawId, req.query.provider);
+    // Kling(26.12.15~)도 같은 길 — 결과 보관 30일 안이면 다시 물어 새 주소로.
+    const kl = !mm && isKlTask(rawId, req.query.provider);
+    const freshOf = (force = false) => mm ? mmFreshUrl(rawId, force) : kl ? klFreshUrl(rawId, force) : Promise.resolve('');
     // MiniMax 주소가 죽었고 새 주소도 못 받음 — 404(화면은 404 를 '남아 있지 않음' 으로 읽는다)에 이유 글을 싣는다(받기 버튼이 토스트로 보인다).
     const mmGone = { error: 'MiniMax 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 작업 기록(7일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'mm_url_expired' };
-    if (!url && mm) url = await mmFreshUrl(rawId);
-    if (!url) return res.status(404).json(mm ? mmGone : { error: 'not archived' });
+    const klGone = { error: 'Kling 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 결과 보관(30일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'kl_url_expired' };
+    if (!url && (mm || kl)) url = await freshOf();
+    if (!url) return res.status(404).json(mm ? mmGone : kl ? klGone : { error: 'not archived' });
 
     try {
       const range = req.headers.range;
       let upstream = await fetch(url, { headers: range ? { Range: range } : {} });
       // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 다시 물어 새 주소로 한 번 더.
-      if (mm && (upstream.status === 403 || upstream.status === 410)) {
-        const fresh = await mmFreshUrl(rawId, true);
+      if ((mm || kl) && (upstream.status === 403 || upstream.status === 410)) {
+        const fresh = await freshOf(true);
         if (fresh && fresh !== url) { try { await upstream.body?.cancel(); } catch { /* 버림 */ } upstream = await fetch(fresh, { headers: range ? { Range: range } : {} }); }
-        if (upstream.status === 403 || upstream.status === 410) return res.status(404).json(mmGone);
+        if (upstream.status === 403 || upstream.status === 410) return res.status(404).json(mm ? mmGone : klGone);
       }
       if (!upstream.ok && upstream.status !== 206) {
         // NCP(또는 보관 전 원본 주소)가 '없다'(404) — 30일 수명 규칙이 지운 보관본이다. 화면에도 404 로 넘긴다: 화면(VideoPlayer)은
@@ -3536,13 +3644,15 @@ async function startServer() {
       project_id: t.projectId || '',
       task_id: taskId,
       // MiniMax(26.12.12~)도 같은 탭 · 같은 칸 — provider 로 가른다. 넣은 사진 수(input_image_count)는 MiniMax 만(5장 넘으면 장당 값이 붙는다).
-      provider: t.provider === 'minimax' ? 'minimax' : 'alibaba',
+      // Kling(26.12.15~)은 시트 탭 usage_kl — 소리(sound) 칸이 더 있다(트래커_보고_규격.md 3-2-1). HDR(dynamic_range)은 4.0 계열만이라 12/16 4.0 을 빼며 안 보낸다.
+      provider: t.provider === 'minimax' ? 'minimax' : t.provider === 'kling' ? 'kling' : 'alibaba',
       model: t.hw.model,
       resolution: t.hw.resolution,
       ratio: t.hw.ratio,
       input_video_sec: t.hw.inSec,
       output_video_sec: t.hw.outSec,
       ...(t.provider === 'minimax' && t.hw.images !== undefined ? { input_image_count: t.hw.images } : {}),
+      ...(t.provider === 'kling' ? { sound: t.hw.sound || 'off' } : {}),
       source: 'app',
       // 끝난 시각으로 적는다(알리바바 end_time) — 늦게 보내도 그날 · 그 주에 들어가게. 모르면 지금.
       timestamp: t.hw.endAt > 0 ? t.hw.endAt : Date.now(),
@@ -3551,7 +3661,7 @@ async function startServer() {
 
   function handleTaskStatus(taskId: string, data: any, via: 'client' | 'sweep' = 'client') {
     // HappyWan · MiniMax(26.12.12~) — 처음 성공을 본 순간 사용량(초)을 디스크에 남기고 보고(위 reportHappyWan — usage_sec). 아래 토큰 보고는 시댄스만.
-    const isHw = taskToProject.get(taskId)?.provider === 'happywan' || taskToProject.get(taskId)?.provider === 'minimax';
+    const isHw = taskToProject.get(taskId)?.provider === 'happywan' || taskToProject.get(taskId)?.provider === 'minimax' || taskToProject.get(taskId)?.provider === 'kling';
     if (!PERSONAL && isHw && data?.status === 'succeeded' && !reportedTasks.has(taskId)) {
       if (!taskToProject.get(taskId)?.hw && data?.hw) markTask(taskId, { hw: data.hw });
       reportHappyWan(taskId);
@@ -3665,6 +3775,25 @@ async function startServer() {
         // HappyWan(26.12.08~) — 알리바바에 묻는다. 성공 사용량을 이미 디스크에 남겼으면(보고만 아직) 묻지 않고 다시 보낸다 —
         // 알리바바는 작업 기록을 24시간만 두므로 그 뒤엔 물어도 UNKNOWN 이다.
         // MiniMax(26.12.12~) — HappyWan 과 같은 규칙(사용량을 남겼으면 다시 보내기만 · 키가 없으면 다음에). 7일 지난 작업은 'invalid task_id' → mmQuery 가 만료로 닫는다.
+        // Kling(26.12.15~) — MiniMax 와 같은 규칙. 결과 보관 30일 — 없는 작업은 klQuery 가 30일 뒤 만료로 닫는다.
+        if (t.provider === 'kling') {
+          if (t.hw) {
+            if (hwResendLeft > 0 && ((t.reportTries || 0) < 20 || sweepRound % 10 === 0)) { hwResendLeft--; reportHappyWan(taskId); }
+            continue;
+          }
+          if (!klReady()) continue;
+          try {
+            const q = await klQuery(taskId, 8_000);
+            if (!q.ok) {
+              const s = q.status || 0;
+              if (s >= 400 && s < 500 && s !== 401 && s !== 429 && now - (taskProjectAt.get(taskId) || 0) > KL_KEEP_MS) markTask(taskId, { done: true });
+              continue;
+            }
+            if (q.data.status === 'succeeded' && !t.reported) console.log(`[Tracker] 화면이 묻지 않던 Kling 작업 ${taskId} 를 서버가 확인해 보고`);
+            handleTaskStatus(taskId, q.data, 'sweep');
+          } catch { /* 다음 확인에 */ }
+          continue;
+        }
         if (t.provider === 'minimax') {
           if (t.hw) {
             if (hwResendLeft > 0 && ((t.reportTries || 0) < 20 || sweepRound % 10 === 0)) { hwResendLeft--; reportHappyWan(taskId); }
@@ -3925,6 +4054,141 @@ async function startServer() {
     } catch (e: any) {
       res.status(500).json({ error: { code: 'network', message: String(e?.message || e) } });
     }
+  });
+
+  // ── Kling 길 (26.12.15~ — src/lib/kling.ts) ─────────────────────────────────────────────────────────────
+  // MiniMax 와 같은 짜임: 화면은 시댄스 보내기 길 그대로(요청 몸통만 klPayload) · 서버는 키를 붙여 넘기고 응답을 BytePlus 모양으로(klNormalize).
+  // 만들기 POST /{kind}/{model} → { data:{ id } }. kind 는 화면이 모델 · 모드로 정하고(klKindOf) 서버가 그 모델이 받는 길인지 다시 본다(klKindOk).
+  // 만들기는 fetchUnlessSent 로 한 번만 — 보내던 중 끊기면 다시 보내지 않는다(두 번 과금). 대신 우리가 붙인 external_task_id 로 한 번 물어 작업 번호를 되찾는다.
+  // 조회는 위 klQuery(진행 중 15초 기억). 취소 API 는 없다(아래 DELETE 가 409 로 답한다). 개인판은 원천 길에서만(personalRouteRefusal).
+  const klSeen = new Map<string, { at: number; data: any }>();
+  // 보낼 때 고른 값(시트 usage_kl 의 길이 · 소리 · 넣은 영상 초) — 조회 답에 없는 것만.
+  const klReqOf = (kind: string, model: string, settings: Record<string, unknown>, inSec: number): KlReq => ({
+    res: String(settings.resolution || ''), dur: Number(settings.duration) || 0,
+    // 소리 칸을 안 보냈으면 문서 기본 off — '요청에서 뺐으면 기본값을 적어 보낸다'(트래커 규격).
+    audio: typeof settings.audio === 'string' ? settings.audio : 'off',
+    inSec: Number.isFinite(inSec) && inSec > 0 ? Math.round(inSec * 100) / 100 : 0,
+    ...(typeof settings.aspect_ratio === 'string' ? { ratio: settings.aspect_ratio } : kind === 'text-to-video' ? {} : { ratio: 'adaptive' }),
+  });
+  async function klFindByExternal(extId: string): Promise<string> {
+    try {
+      const r = await fetch(`${klBase()}/tasks?external_task_ids=${encodeURIComponent(extId)}`, { headers: { Authorization: `Bearer ${klKey()}` }, signal: AbortSignal.timeout(10_000) });
+      const j: any = await r.json().catch(() => null);
+      const list: any[] = Array.isArray(j?.data) ? j.data : Array.isArray(j?.data?.result) ? j.data.result : [];
+      // external_id 가 우리가 붙인 번호와 같은 줄만 — 모양이 달라 못 맞추면 찾지 못한 것으로(남의 작업을 이 카드 · 시트 줄에 붙이지 않는다).
+      const t = list.find((x: any) => String(x?.external_id ?? '') === extId);
+      const id = t?.id !== undefined && t?.id !== null ? String(t.id) : '';
+      return KL_TASK_RE.test(id) ? id : '';
+    } catch { return ''; }
+  }
+  app.post('/api/kling/tasks', async (req, res) => {
+    const psIn = findPowerShellObject(req.body);
+    if (psIn) return res.status(400).json({ error: { message: `${psIn} 칸이 PowerShell 객체입니다 — 글자로 보내 주세요. ${POWERSHELL_HINT}`, code: 'powershell_object' }, charged: 'none' });
+    const { project: billingProject, project_id: rawProjectId, kind: rawKind, kl_in_sec: rawInSec, ...body } = (req.body && typeof req.body === 'object') ? req.body : {} as any;
+    const billingProjectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
+    const model = String(body?.model || '');
+    const kind = String(rawKind || '');
+    if (!KL_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `Kling 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
+    if (!klKindOk(model, kind)) return res.status(400).json({ error: { code: 'bad_kind', message: `${model} 에는 이 길(${kind.slice(0, 30)})이 없어요.` }, charged: 'none' });
+    { const rr = personalRouteRefusal('direct'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
+    if (!klReady()) return res.status(409).json({ error: { code: 'no_kling_key', message: PERSONAL ? '설정 › 내 키 에서 본인 Kling API 키를 넣어 주세요.' : '이 팀에는 Kling 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
+    const st: Record<string, unknown> = body.settings && typeof body.settings === 'object' ? body.settings : {};
+    const gate = await billingGate(billingProject, billingProjectId, model, String(st.resolution || '').toLowerCase());
+    if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
+    // 보내는 칸은 문서에 있는 것만(모르는 칸은 거절될 수 있다) — 화면이 만든 값 그대로(검사는 화면 klPayload · Kling 이 한다).
+    const settings: Record<string, unknown> = {};
+    for (const k of ['resolution', 'aspect_ratio', 'duration', 'audio', 'multi_shot']) if (st[k] !== undefined) settings[k] = st[k];
+    const contents = Array.isArray(body.contents) ? body.contents : [];
+    const send: Record<string, unknown> = kind === 'text-to-video' ? { prompt: String(body.prompt || '') } : { contents };
+    send.settings = settings;
+    // external_task_id — 계정 안에서 하나뿐이어야 한다(문서). 만들기 답이 끊기면 이 값으로 작업을 되찾는다. 워터마크 사본은 만들지 않는다.
+    const extId = `fw-${crypto.randomUUID()}`;
+    send.options = { external_task_id: extId, watermark_info: { enabled: false } };
+    const text = JSON.stringify(send);
+    if (Buffer.byteLength(text) > 64 * 1024 * 1024) return res.status(413).json({ error: { code: 'too_large', message: '요청이 64MB 를 넘어요.' }, charged: 'none' });
+    const inSec = Number(rawInSec);
+    // 작업 번호를 받은 뒤 — R2 붙잡기 · 디스크 기록 · 답(만들기 답이 끊겨 되찾은 경우도 같은 길).
+    const accept = (taskId: string, requestId?: string, recovered = false) => {
+      const keys = contents.map((c: any) => c?.url).filter((u: any) => typeof u === 'string' && isR2Url(u)).map((u: string) => extractR2Key(u)).filter((k: any): k is string => !!k);
+      if (keys.length) {
+        taskToR2Keys.set(taskId, keys);
+        for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
+      }
+      taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'kling', model, kl: klReqOf(kind, model, settings, inSec) });
+      taskProjectAt.set(taskId, Date.now());
+      saveTaskProjects();
+      console.log(`[Kling] 만듦${recovered ? '(끊긴 답에서 되찾음)' : ''} ${taskId} (${model} · ${kind} · ${String(settings.resolution || '')} · ${settings.duration === undefined ? '자동' : `${String(settings.duration)}초`} · 소리 ${String(settings.audio ?? '-')} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
+      res.json({ id: taskId, status: 'queued', provider: 'kling', request_id: requestId });
+    };
+    try {
+      const create = () => fetchUnlessSent(() => fetch(`${klBase()}/${kind}/${model}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${klKey()}` },
+        body: text,
+      }));
+      let response = await create();
+      // 401 = 키가 틀렸다(게이트웨이에서 바꿈). 401 이면 작업이 안 생기므로 다시 보내도 두 번 만들어지지 않는다(같은 external_task_id 그대로).
+      if (response.status === 401 && await refreshKeys('Kling 401') && klReady()) response = await create();
+      const raw = await response.text();
+      let j: any = null; try { j = JSON.parse(raw); } catch { /* 아래 */ }
+      const idRaw = j?.data?.id;
+      const taskId = typeof idRaw === 'string' ? idRaw : typeof idRaw === 'number' ? String(idRaw) : '';
+      const e = klErrorOf(j, response.status);
+      if (!response.ok || e || !taskId || !KL_TASK_RE.test(taskId)) {
+        const charged = klCreateCharged(response.ok && !e ? 200 : (e?.http || response.status), e?.code || '');
+        console.warn(`[Kling] 만들기 실패 HTTP ${response.status} ${e?.code || ''} ${String(e?.message || raw).slice(0, 200)}`);
+        const stt = response.ok ? 502 : response.status;
+        const plain = j ? '' : raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+        return res.status(stt).json({
+          error: { code: e?.code ? `kl_${e.code}` : `http_${response.status}`, message: String(e?.message || (response.ok ? '작업 번호를 읽지 못했어요 — 만들어졌는지 몰라요. 다시 만들기 전에 확인해 주세요.' : `HTTP ${response.status}${plain ? ` — ${plain}` : ''}`)) },
+          request_id: j?.request_id, charged,
+        });
+      }
+      accept(taskId, j?.request_id);
+    } catch (error: any) {
+      console.error('[Kling] 만들기 오류:', error?.message || error);
+      const net = error?.message === 'fetch failed' || error?.name === 'TypeError';
+      if (!neverSent(error) && net) {
+        // 보냈는데 답을 못 받았다 — 우리가 붙인 external_task_id 로 한 번 물어 본다(돈 안 듦). 찾으면 그 작업으로 이어 간다(과금된 영상을 잃지 않게).
+        // Kling 이 작업을 조회에 늦게 보일 수 있고 그 조회도 끊길 수 있다 — 0 · 2 · 4 · 8 · 12초에 물어 본다(모두 약 30초 · 돈 안 듦).
+        let found = '';
+        for (const wait of [0, 2000, 4000, 8000, 12000]) {
+          if (wait) await new Promise((r) => setTimeout(r, wait));
+          found = await klFindByExternal(extId);
+          if (found) break;
+        }
+        if (found) return accept(found, undefined, true);
+        console.error(`[Kling] 끊긴 만들기를 외부 번호 ${extId} 로 찾지 못함 — 과금됐을 수 있음(Kling 콘솔에서 이 번호로 찾기)`);
+      }
+      const msg = neverSent(error) ? `Kling 에 연결하지 못했어요(${error?.cause?.code || '연결 실패'}) — 요청이 나가지 않아 과금이 없어요. 인터넷을 확인하고 재생성(✦)하세요.`
+        : net ? `Kling 에 보내는 중 연결이 끊겨 답을 받지 못했어요(${error?.cause?.code || '끊김'}) — 작업도 찾지 못했어요. 요청이 들어갔다면 과금됐을 수 있어요. 다시 만들기 전에 필요한지 확인해 주세요.`
+        : String(error?.message || error);
+      res.status(500).json({ error: msg, ...(neverSent(error) ? { charged: 'none' } : net ? { charged: 'unknown' } : {}) });
+    }
+  });
+
+  app.get('/api/kling/tasks/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!KL_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    // 이 PC 가 다른 회사로 보낸 작업이면 손대지 않는다.
+    if (taskToProject.has(id) && taskToProject.get(id)?.provider !== 'kling') return res.status(409).json({ error: { code: 'wrong_provider', message: 'Kling 작업이 아니에요.' } });
+    if (!klReady()) return res.status(503).json({ error: { code: 'no_kling_key', message: 'Kling 키가 없어 확인하지 못했어요(다음 확인에 다시).' } });
+    lastClientPoll.set(id, Date.now());
+    const seen = klSeen.get(id);
+    if (seen && Date.now() - seen.at < 15_000) return res.json(seen.data);
+    const q = await klQuery(id, 7000, typeof req.query.model === 'string' ? req.query.model : '');
+    if (!q.ok) return res.status(q.status && q.status >= 400 ? q.status : 502).json({ error: q.error });
+    handleTaskStatus(id, q.data);
+    const { hw: _hw, no_url: _nu, ...forClient } = q.data;
+    if (forClient.status === 'queued' || forClient.status === 'running') klSeen.set(id, { at: Date.now(), data: forClient }); else klSeen.delete(id);
+    res.json(forClient);
+  });
+
+  // 취소 — Kling 에는 취소 API 가 없다(문서). 카드는 계속 묻고, 끝나면 값이 청구된다 — 화면(store cancelTask)이 이 글을 토스트로 보인다.
+  app.delete('/api/kling/tasks/:id', (req, res) => {
+    const id = String(req.params.id || '');
+    if (!KL_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    res.status(409).json({ error: { code: 'KlingNoCancel', message: 'Kling 은 만든 작업을 취소할 수 없어요(취소 API 가 없음) — 끝날 때까지 진행되고 값이 청구돼요. 카드는 계속 확인해요.' } });
   });
 
   // ── MiniMax 길 (26.12.12~ — src/lib/minimax.ts) ─────────────────────────────────────────────────────────────

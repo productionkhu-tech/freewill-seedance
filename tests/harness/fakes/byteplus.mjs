@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { mmInvalid } from './minimax-rules.mjs';
+import { klingRoute } from './kling-fake.mjs';
 const DIR = process.env.FAKE_CLIPS;   // 결과 영상(fixtures 가 만든다)
 const FAKE_PORT = Number(process.env.FAKE_PORT || 3946);   // 슬롯(병렬 시험, 11/24)
 const state = { delayMs: 3500, queue: [], tasks: {}, n: 0, seen: [] };
@@ -183,6 +184,8 @@ const server = http.createServer(async (req, res) => {
   //   결과 주소는 조회할 때마다 새로 — 만료 시각(exp)이 지나면 403(서명 만료 흉내). state.mmUrlTtlMs(기본 60초) · state.mmExpireFirst 면 그 작업의 첫 주소는 이미 죽어 있다.
   //   취소: queued → cancelled · running → 400 오류 · succeeded/failed → 기록을 지운다(문서 그대로 — 앱이 부르면 안 된다). state.mm400 · mm429 · mm5xx → 남은 수만큼 그 답.
   //   /__mm — 받은 요청(seen) · 취소(cancels) · 결과 받기(hits: 403/200) 기록.
+  // 가짜 Kling(26.12.15~) — fakes/kling-fake.mjs(새 API 모양 · 문서 규칙 fakes/kling-rules.mjs)
+  if (klingRoute({ req, res, u, body, state, send, clips, serveFile, fs, path, DIR, FAKE_PORT })) return;
   if (u.pathname === '/__mm') return send(res, 200, { seen: state.mmSeen || [], cancels: state.mmCancels || [], hits: state.mmHits || [], queries: state.mmQueries || 0 });
   const mmErr = (code, http, msg) => send(res, http, { type: 'error', error: { type: http === 401 ? 'authentication_error' : 'invalid_request_error', message: `${msg} (${code})`, http_code: http }, request_id: 'fake' });
   if (u.pathname.startsWith('/v2/') || u.pathname.startsWith('/v1/files')) {

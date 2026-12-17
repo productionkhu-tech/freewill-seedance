@@ -85,7 +85,9 @@ export const BRAND_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^magi-/i, 'sandai'],
   // MiniMax(26.12.12~ H3 · H3 Highspeed). NCP 폴더 minimax/ · 받은 파일 minimax-날짜-id.mp4.
   [/^minimax-/i, 'minimax'],
-  // 새 회사는 여기 한 줄. 예) [/^kling-/i, 'kling'],
+  // Kling(26.12.15~ 3.0 · 3.0 Omni — 4.0 계열은 12/16 뺐다). NCP 폴더 kling/ · 받은 파일 kling-날짜-id.mp4.
+  [/^kling-/i, 'kling'],
+  // 새 회사는 여기 한 줄.
 ];
 
 /**

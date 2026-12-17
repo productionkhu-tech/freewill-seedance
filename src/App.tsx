@@ -107,6 +107,8 @@ export default function App() {
       useAppStore.getState().setHappywanOn(!!personalKeys.happywan?.set);
       // MiniMax(26.12.12~)도 내 키 상태로 보인다(원천 길에서만 — Atlas 길이면 modelOnRoute 가 숨긴다).
       useAppStore.getState().setMinimaxOn(!!personalKeys.minimax?.set);
+      // Kling(26.12.15~)도 같은 규칙.
+      useAppStore.getState().setKlingOn(!!personalKeys.kling?.set);
       // 보내는 길 · Atlas 키(26.12.9~) — 서버 '내 키' 파일이 원본이다. 옛 서버(키 없음)는 원천 길.
       useAppStore.getState().setPersonalRoute(personalKeys.route === 'atlas' ? 'atlas' : 'direct', !!personalKeys.atlas?.set);
     }
@@ -124,6 +126,8 @@ export default function App() {
         if (j) useAppStore.getState().setHappywanOn(j.happywan === true);
         // MiniMax(26.12.12~) — 같은 규칙(게이트웨이 묶음에 키가 오면 보인다). 옛 서버(칸 없음)는 숨긴다.
         if (j) useAppStore.getState().setMinimaxOn(j.minimax === true);
+        // Kling(26.12.15~) — 같은 규칙.
+        if (j) useAppStore.getState().setKlingOn(j.kling === true);
       })
       .catch(() => { /* 확인 실패는 경고하지 않는다 */ });
     void check();
