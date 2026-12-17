@@ -938,7 +938,8 @@ let agentWaitingPrev: Record<string, number> = {};
 // Kling 키 여부(klingOn, 26.12.15~)도 같다.
 let agentManualCache: { hw: boolean; mm: boolean; kl: boolean; m: ReturnType<typeof buildAgentManual> } | null = null;
 const agentManual = () => {
-  const hw = useAppStore.getState().happywanOn, mm = useAppStore.getState().minimaxOn, kl = useAppStore.getState().klingOn;
+  // kl 은 키와 출시 예정 잠금(26.12.17~ klingOpen)을 같이 본다 — 잠금이 풀리면 설명서를 다시 만든다.
+  const hw = useAppStore.getState().happywanOn, mm = useAppStore.getState().minimaxOn, kl = useAppStore.getState().klingOn && useAppStore.getState().klingOpen;
   if (!agentManualCache || agentManualCache.hw !== hw || agentManualCache.mm !== mm || agentManualCache.kl !== kl) agentManualCache = { hw, mm, kl, m: buildAgentManual(__APP_VERSION__) };
   return agentManualCache.m;
 };
@@ -2943,6 +2944,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const model = st.projects.find(p => p.id === pid)?.settings.model;
     const bill = projectBilling(st, pid);
     if (model && !modelOnRoute(model)) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 지금 보내는 길(${sendRoute() === 'atlas' ? 'Atlas Cloud' : '원천 API'})로는 못 보냄(설정 › 내 키)`); return; }
+    if (model && sendRoute() === 'direct' && modelProvider(model) === 'kling' && !st.klingOpen) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 출시 예정(아직 보낼 수 없음)`); return; }
     if (model && sendRoute() === 'direct' && ((modelProvider(model) === 'alibaba' && !st.happywanOn) || (modelProvider(model) === 'minimax' && !st.minimaxOn) || (modelProvider(model) === 'kling' && !st.klingOn))) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
     if (model && bill && !isModelAllowed(model, { billingProjectKey: bill.key, billingProjects: st.billingProjects })) {
       sink.missing.push(`프로젝트 코드 '${bill.project}' 에 ${MODELS.find(m => m.id === model)?.name || model} 권한 없음`);

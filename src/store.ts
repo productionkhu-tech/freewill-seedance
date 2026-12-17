@@ -1320,6 +1320,9 @@ interface AppState {
   // Transient: Kling 키가 있나(26.12.15~) — minimaxOn 과 같은 규칙(회사판 /api/team 의 kling · 개인판 '내 키'). 저장하지 않는다.
   klingOn: boolean;
   setKlingOn: (v: boolean) => void;
+  // Transient: Kling 출시 예정 잠금이 풀렸나(26.12.17~, src/lib/kling.ts klOpenFrom) — 회사판 /api/team 의 klingOpen · 개인판 KL_PERSONAL_OPEN. 저장하지 않는다.
+  klingOpen: boolean;
+  setKlingOpen: (v: boolean) => void;
   // Transient(개인판 26.12.9~): 보내는 길 · Atlas 키가 있나 — 서버 '내 키' 상태(/api/personal/status)를 App.tsx 가 올린다. 저장하지 않는다(서버가 원본).
   personalRoute: 'direct' | 'atlas';
   atlasOn: boolean;
@@ -2494,8 +2497,13 @@ export function providerKeyOn(model: string): boolean {
   const p = modelProvider(model);
   if (p === 'alibaba') return (useAppStore.getState() as any).happywanOn === true;
   if (p === 'minimax') return (useAppStore.getState() as any).minimaxOn === true;
-  if (p === 'kling') return (useAppStore.getState() as any).klingOn === true;
+  // Kling 은 키에 더해 출시 예정 잠금이 풀려야 한다(26.12.17~) — 닫혀 있으면 isModelAllowed · 설명서 · 보내기가 모두 막는다.
+  if (p === 'kling') return (useAppStore.getState() as any).klingOn === true && (useAppStore.getState() as any).klingOpen === true;
   return true;
+}
+// 출시 예정인 모델인가(26.12.17~) — 지금은 Kling 둘(잠금이 닫혀 있을 때). 목록엔 '출시 예정'으로 보이고 고를 수 없다.
+export function modelComingSoon(model: string): boolean {
+  return modelProvider(model) === 'kling' && (useAppStore.getState() as any).klingOpen !== true;
 }
 
 // ── 개인판 보내는 길(26.12.9~) — 원천 API(BytePlus · 알리바바 · Google 직통) / Atlas Cloud ──────────────────────
@@ -2768,6 +2776,8 @@ export const useAppStore = create<AppState>()(
       setMinimaxOn: (v) => { if (get().minimaxOn !== v) set({ minimaxOn: v }); },
       klingOn: false,
       setKlingOn: (v) => { if (get().klingOn !== v) set({ klingOn: v }); },
+      klingOpen: false,
+      setKlingOpen: (v) => { if (get().klingOpen !== v) set({ klingOpen: v }); },
       personalRoute: 'direct',
       atlasOn: false,
       setPersonalRoute: (route, atlasOn) => { if (get().personalRoute !== route || get().atlasOn !== atlasOn) set({ personalRoute: route, atlasOn }); },

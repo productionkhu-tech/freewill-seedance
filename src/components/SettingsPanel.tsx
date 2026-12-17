@@ -304,15 +304,26 @@ function SotaBadge() {
   );
 }
 
+// 출시 예정 배지(26.12.17~) — SOTA 배지와 같은 모양 · 회색.
+function SoonBadge() {
+  return (
+    <span data-soon-badge
+      className="shrink-0 inline-flex items-center px-1.5 py-[3px] rounded-full text-[9.5px] font-semibold leading-none tracking-[0.02em] bg-black/5 text-gray-500 dark:bg-white/10 dark:text-gray-400">
+      출시 예정
+    </span>
+  );
+}
+
 // Model 칸 드롭다운(26.12.12~) — CustomSelect 모양 · 움직임 그대로에 회사 묶음 · SOTA 배지를 더했다(묶음 · 순서 · SOTA 는 lib/model-groups).
 // 모델이 열 개를 넘어 목록이 길다 — 열 때 버튼 아래(모자라면 위)에 남은 높이만큼만 펴고 안에서 굴린다. 고른 모델이 가운데 오게.
 // 회사가 하나만 보여도 머리줄은 그린다(목록 모양이 늘 같게).
-function ModelSelect({ value, options, onChange, placeholder }: { value: string, options: { id: string, name: string, provider?: string }[], onChange: (val: string) => void, placeholder?: string }) {
+// soon(26.12.17~) — 출시 예정 모델: 목록에 흐리게 보이고 누를 수 없다(고른 칸으로도 안 보임 — 저장값이 그 모델이면 placeholder).
+function ModelSelect({ value, options, onChange, placeholder }: { value: string, options: { id: string, name: string, provider?: string, soon?: boolean }[], onChange: (val: string) => void, placeholder?: string }) {
   const [isOpen, setIsOpen] = useState(false);
   const [drop, setDrop] = useState({ up: false, max: 360 });
   const btnRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const selected = options.find(o => o.id === value) || (placeholder ? null : options[0]);
+  const selected = options.find(o => o.id === value && !o.soon) || (placeholder ? null : options.find(o => !o.soon) || null);
   const groups = groupModelsByCompany(options);
   const open = () => {
     const r = btnRef.current?.getBoundingClientRect();
@@ -371,7 +382,21 @@ function ModelSelect({ value, options, onChange, placeholder }: { value: string,
                 {groups.map((g, i) => (
                   <div key={g.provider} role="group" aria-label={g.label} data-model-group={g.provider} className={i ? 'mt-1 border-t border-black/5 dark:border-white/10' : ''}>
                     <div aria-hidden className="px-3 pt-2 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.06em] text-gray-500 select-none">{g.label}</div>
-                    {g.options.map(opt => (
+                    {g.options.map(opt => opt.soon ? (
+                      <div
+                        key={opt.id}
+                        role="option"
+                        aria-selected={false}
+                        aria-disabled
+                        data-model-option={opt.id}
+                        data-model-soon
+                        title="출시 예정 — 아직 고를 수 없어요"
+                        className="w-full flex items-center gap-1.5 text-left pl-5 pr-3 py-1.5 text-[14px] text-gray-400 dark:text-gray-500 cursor-not-allowed select-none"
+                      >
+                        <span className="truncate">{opt.name}</span>
+                        <SoonBadge />
+                      </div>
+                    ) : (
                       <button
                         key={opt.id}
                         type="button"
@@ -409,6 +434,8 @@ export function SettingsPanel() {
   const minimaxOn = useAppStore(s => s.minimaxOn);
   // Kling 키(26.12.15~)도 같다.
   const klingOn = useAppStore(s => s.klingOn);
+  // 출시 예정 잠금(26.12.17~) — 바뀌면 목록을 다시 그린다.
+  const klingOpen = useAppStore(s => s.klingOpen);
   // 개인판 보내는 길(26.12.9~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 modelOnRoute 가 스토어에서 읽는다).
   const personalRoute = useAppStore(s => s.personalRoute);
   // 태스크 찾기(Ctrl+F)가 카드로 갈 때 — 라이브러리에 가려 도착한 카드가 안 보이면 안 된다.
@@ -641,7 +668,10 @@ export function SettingsPanel() {
   const selectableModels = PICKABLE_MODELS.filter(m => modelOnRoute(m.id)
     && (personalRoute === 'atlas' || m.provider !== 'alibaba' || happywanOn)
     && (personalRoute === 'atlas' || m.provider !== 'minimax' || minimaxOn)
-    && (personalRoute === 'atlas' || m.provider !== 'kling' || klingOn) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
+    && (personalRoute === 'atlas' || m.provider !== 'kling' || (klingOn && klingOpen)) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
+  // 출시 예정(26.12.17~): Kling 은 잠금이 닫혀 있으면 키 · 권한과 상관없이 목록에 흐리게만 보인다(누를 수 없음). 순서는 PICKABLE_MODELS 그대로.
+  const soonIds = new Set(PICKABLE_MODELS.filter(m => !klingOpen && m.provider === 'kling' && modelOnRoute(m.id)).map(m => m.id));
+  const modelOptions = PICKABLE_MODELS.filter(m => soonIds.has(m.id) || selectableModels.includes(m)).map(m => soonIds.has(m.id) ? { ...m, soon: true } : m);
   // Shown when the stored model isn't in the list above, so the control reads as "not
   // available to you" instead of silently displaying the first option as if it were picked.
   // Formats this model offers, and which one is in effect right now.
@@ -650,6 +680,7 @@ export function SettingsPanel() {
   const modelPlaceholder = selectableModels.some(m => m.id === settings.model)
     ? undefined
     : !modelOnRoute(settings.model) ? `${modelLabel} (${routeBlockReason(settings.model)})`
+    : soonIds.has(settings.model) || (modelProvider(settings.model) === 'kling' && !klingOpen) ? `${modelLabel} (출시 예정)`
     : keyOff(settings.model) ? `${modelLabel} (${PERSONAL ? '키 없음' : '팀 키 없음'})` : `${modelLabel} (권한 없음)`;
   // Single store write on slider release (no-op if nothing is in flight).
   // Omni 길이 — 범위는 모델에서(1.2: 3~15s, 연장은 붙일 길이 3~10s). 보이는 값 = 보내는 값(send-request 도 같은 범위로 자른다).
@@ -1195,7 +1226,7 @@ export function SettingsPanel() {
                 }
                 updateProjectSettings(project.id, patch);
               }}
-              options={selectableModels}
+              options={modelOptions}
               placeholder={modelPlaceholder}
             />
           </div>

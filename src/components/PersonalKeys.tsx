@@ -1,6 +1,7 @@
 // 개인판의 '내 키' 화면(26.10.2005~) — 설정 패널 카드 · 위쪽 안내 띠 · 키 넣는 창.
 // 값은 서버로만 간다(확인한 뒤 PC 에 암호화 저장). 화면은 저장된 값을 다시 받지 않는다 — 끝 네 글자만 보인다.
 import { useEffect, useState } from 'react';
+import { KL_PERSONAL_OPEN } from '../lib/kling';
 import { KeyRound, Check, ChevronDown, X } from 'lucide-react';
 import { usePersonalKeyStatus, refreshPersonalKeyStatus, openPersonalKeys, onOpenPersonalKeys, savePersonalRoute, type PersonalKeyStatus } from '../lib/personal-keys';
 
@@ -82,7 +83,7 @@ export function PersonalKeysCard() {
                 <Chip on={s.byteplus.set} label="BytePlus" detail={s.byteplus.set ? ` ••••${s.byteplus.tail}` : ' 시댄스용'} />
                 <Chip on={!!s.happywan?.set} label="HappyWan" detail={s.happywan?.set ? ` ••••${s.happywan.tail}` : ' 알리바바'} />
                 <Chip on={!!s.minimax?.set} label="MiniMax" detail={s.minimax?.set ? ` ••••${s.minimax.tail}` : ' H3'} />
-                <Chip on={!!s.kling?.set} label="Kling" detail={s.kling?.set ? ` ••••${s.kling.tail}` : ' 3.0 · 3.0 Omni'} />
+                <Chip on={!!s.kling?.set} label="Kling" detail={(s.kling?.set ? ` ••••${s.kling.tail}` : ' 3.0 · 3.0 Omni') + (KL_PERSONAL_OPEN ? '' : ' · 출시 예정')} />
                 <Chip on={s.gemini.set} label="Gemini" detail={s.gemini.set ? ` ••••${s.gemini.tail}` : ' 옴니용'} />
               </>
             )}

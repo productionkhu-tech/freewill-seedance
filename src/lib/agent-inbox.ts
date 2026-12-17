@@ -239,7 +239,8 @@ export function buildAgentManual(appVersion: string): AgentManual {
   // MiniMax(26.12.12~)도 키가 있을 때만(ChatArea 의 설명서 캐시가 minimaxOn 도 본다).
   const mmOn = (useAppStore.getState() as any).minimaxOn === true;
   // Kling(26.12.15~)도 같다(ChatArea 의 설명서 캐시가 klingOn 도 본다).
-  const klOn = (useAppStore.getState() as any).klingOn === true;
+  // 출시 예정 잠금(26.12.17~)이 닫혀 있으면 키가 있어도 싣지 않는다.
+  const klOn = (useAppStore.getState() as any).klingOn === true && (useAppStore.getState() as any).klingOpen === true;
   const models = PICKABLE_MODELS.filter(m => (modelProvider(m.id) !== 'alibaba' || hwOn) && (modelProvider(m.id) !== 'minimax' || mmOn) && (modelProvider(m.id) !== 'kling' || klOn)).map(m => {
     const id = m.id;
     const omni = modelProvider(id) === 'gemini';

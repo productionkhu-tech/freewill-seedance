@@ -50,6 +50,38 @@ ok('0 표에 없는 kling-* (뺀 4.0 · Flash)도 Kling 길 — BytePlus 로 떨
 
 const pid = (await cmd('project.create', { name: 'KL ' + Date.now() % 100000, open: true }))?.result?.id;
 ok('프로젝트', !!pid);
+
+// ── 0-2. 출시 예정 잠금(26.12.17~) — 시험 앱은 SEEDANCE_KLING_OPEN=1(게이트웨이 값과 같음)로 열려 있다. 닫힌 모습은 화면 값(klingOpen)을 꺼서 본다 ──
+ok('0-2 /api/team 이 klingOpen: true(환경의 SEEDANCE_KLING_OPEN=1)', team.klingOpen === true, team);
+ok('0-2 화면 klingOpen 켜짐', await waitFor(() => S(`return S.getState().klingOpen;`), (v) => v === true, 45000) === true);
+{
+  const shut = await S(`S.getState().setKlingOpen(false); const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects };
+    const A = await import('/src/lib/agent-inbox.ts'); const ids = A.buildAgentManual('t-soon').manual.models.map(y => y.id);
+    return JSON.stringify({ a: M.isModelAllowed('${K3}', b), b: M.isModelAllowed('${KO}', b), mm: M.isModelAllowed('MiniMax-H3', b), soon: M.modelComingSoon('${KO}'), soonMm: M.modelComingSoon('MiniMax-H3'), inManual: ids.some(i => i.startsWith('kling')) });`).then(JSON.parse);
+  ok('0-2 닫힘 → Kling 두 줄 허용 안 됨 · 출시 예정 · 설명서에서 빠짐(MiniMax 는 그대로)', shut.a === false && shut.b === false && shut.mm === true && shut.soon === true && shut.soonMm === false && shut.inManual === false, shut);
+  // 목록: 열어 보면 Kling 둘이 '출시 예정' 으로 흐리게 있고 눌러도 안 바뀐다
+  await setS({ model: 'MiniMax-H3', mode: 'text_to_video', resolution: '768p', duration: 6 });
+  await sleep(400);
+  const list = await main.ev(`(async () => { const b = document.querySelector('[data-model-select]'); if (!b) return JSON.stringify({ none: 1 }); b.click(); await new Promise(r => setTimeout(r, 400));
+    const soon = [...document.querySelectorAll('[data-model-soon]')].map(e => [e.dataset.modelOption, e.tagName, (e.textContent || '').includes('출시 예정')]);
+    const k = document.querySelector('[data-model-option="${KO}"]'); if (k) k.click(); await new Promise(r => setTimeout(r, 300));
+    const still = !!document.querySelector('[data-model-soon]'); if (still) document.querySelector('.fixed.inset-0.z-40')?.click(); await new Promise(r => setTimeout(r, 300));
+    return JSON.stringify({ soon, still }); })()`).then(JSON.parse);
+  const afterClick = await S(`return S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).settings.model;`);
+  ok('0-2 닫힘 → 목록에 Kling 둘이 출시 예정(누를 수 없는 줄) · 눌러도 모델이 안 바뀜', JSON.stringify(list.soon) === JSON.stringify([[K3, 'DIV', true], [KO, 'DIV', true]]) && afterClick === 'MiniMax-H3', { list, afterClick });
+  // 저장값이 Kling 인 프로젝트에서 보내기 → 안 나감 · 출시 예정 이유
+  await setS({ model: K3, mode: 'text_to_video' });
+  await sleep(300);
+  const ph = await main.ev(`(document.querySelector('[data-model-select]')?.textContent || '')`);
+  const wSoon = await send('KL-SOON 출시 예정');
+  await sleep(1200);
+  ok('0-2 닫힘 → 저장값이 Kling 이면 칸에 (출시 예정) · 보내도 Kling 에 안 나감 · 이유', /출시 예정/.test(ph) && wSoon.some((m) => /출시 예정/.test(m)) && (await kl()).seen.filter((q) => textOf(q.body).includes('KL-SOON')).length === 0, { ph, wSoon });
+  const agSoon = await post('/api/agent/jobs', { manual, projectId: pid, prompt: 'KL-AGSOON 출시 예정', settings: { model: K3, mode: 'text_to_video', resolution: '720p', ratio: '16:9', duration: 5 } });
+  await sleep(2500);
+  ok('0-2 닫힘 → 에이전트가 Kling 을 시켜도 안 나감', (await kl()).seen.filter((q) => textOf(q.body).includes('KL-AGSOON')).length === 0, { st: agSoon.st, err: String(agSoon.j?.error || '').slice(0, 200) });
+  await S(`S.getState().setKlingOpen(true); return 1;`);
+  await setS({});
+}
 // 소리 · 멀티샷은 안 적으면 비운다(앞 시험의 값이 남지 않게) — JSON 은 undefined 를 빼므로 화면 쪽에서 undefined 로 넣는다.
 const setS = (o) => S(`const o = ${JSON.stringify({ model: K3, mode: 'text_to_video', ratio: '16:9', resolution: '1080p', duration: 5, output_count: 1, generate_audio: true, return_last_frame: false, ...o })};
   for (const k of ['audio_mode', 'multi_shot']) if (!(k in o)) o[k] = undefined;

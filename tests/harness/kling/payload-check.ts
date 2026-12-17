@@ -4,7 +4,7 @@
 //      만든 요청은 문서를 지켜야 하고, 앱이 막은 것은 '사람이 고른 그대로 보낸 요청'(naive)도 문서가 막아야 한다(앱이 괜히 막지 않게).
 //   ② 고른 값이 그대로 나갔나(해상도 · 길이 · 소리 · 멀티샷 · 비율) ③ 프롬프트 태그 ④ 응답 바꾸기 · 시트 값 ⑤ 오류 코드 · 과금 문구.
 // 실행: node_modules/.bin/tsx tests/harness/kling/payload-check.ts  (verify.mjs 의 units kl-payload 가 부른다)
-import { klPayload, klPromptText, klNormalize, klErrorOf, klCreateCharged, klKindOf, klResultHostOk, KL_SPEC, klHasOf, klAudioProblem, klMultiShotProblem, isKlingModel } from '../../../src/lib/kling';
+import { klPayload, klPromptText, klNormalize, klErrorOf, klCreateCharged, klKindOf, klResultHostOk, KL_SPEC, klHasOf, klAudioProblem, klMultiShotProblem, isKlingModel, klOpenFrom, KL_PERSONAL_OPEN, KL_SOON_TEXT } from '../../../src/lib/kling';
 import { klErrorText } from '../../../src/lib/translate-error';
 // @ts-ignore — 문서 규칙(JS)
 import { klDocInvalid } from '../fakes/kling-rules.mjs';
@@ -250,6 +250,12 @@ for (const [e, re] of [
   ['http_502: <html>', /HTTP 502.*차감 내역/s], ['TaskNotFound: x', /30일/], ['KlingNoCancel: 취소 없음', /^취소 없음$/],
 ] as [string, RegExp][]) ok(re.test(klErrorText(e, false)), `오류 문구: ${e}`, klErrorText(e, false));
 ok(!/과금 없음/.test(klErrorText('kltask_failed: x', false)), '생성 실패는 과금 없음이라 하지 않음');
+// 출시 예정 잠금(26.12.17~) — 회사판은 게이트웨이 값 SEEDANCE_KLING_OPEN 이 딱 '1' 일 때만 열린다 · 개인판은 앱 판(KL_PERSONAL_OPEN) · 개인판은 그 값을 안 본다.
+for (const [env, personal, want] of [[{}, false, false], [{ SEEDANCE_KLING_OPEN: '1' }, false, true], [{ SEEDANCE_KLING_OPEN: ' 1 ' }, false, true], [{ SEEDANCE_KLING_OPEN: '0' }, false, false],
+  [{ SEEDANCE_KLING_OPEN: 'true' }, false, false], [{ SEEDANCE_KLING_OPEN: '' }, false, false], [{ SEEDANCE_KLING_OPEN: '1' }, true, KL_PERSONAL_OPEN], [{}, true, KL_PERSONAL_OPEN]] as [Record<string, string>, boolean, boolean][])
+  ok(klOpenFrom(env, personal) === want, `잠금: ${JSON.stringify(env)} ${personal ? '개인판' : '회사판'} → ${want ? '열림' : '닫힘'}`);
+ok(KL_PERSONAL_OPEN === false, '잠금: 개인판은 아직 닫힘(26.12.17 — 열 때 이 줄도 고친다)');
+ok(/출시 예정/.test(KL_SOON_TEXT) && /과금 없음/.test(KL_SOON_TEXT), '잠금: 거절 글에 출시 예정 · 과금 없음');
 
 console.log(`Kling 문서 규칙 대조 — 만든 요청 ${made} · 거절 ${refused} · 에이전트만 거절 ${strictRefused} · 통과 ${pass} 실패 ${fail}`);
 for (const f of fails) console.log('✗ ' + f);

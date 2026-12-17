@@ -3,6 +3,7 @@ import { Sidebar } from './components/Sidebar';
 import { Workspace } from './components/Workspace';
 import { SettingsPanel } from './components/SettingsPanel';
 import { useAppStore, billingKeyOf, reconcileBillingSelection } from './store';
+import { KL_PERSONAL_OPEN } from './lib/kling';
 import { visibleProjectIds } from './lib/split';
 import { PERSONAL } from './lib/edition';
 import { PersonalKeysDialog, PersonalKeyBanner } from './components/PersonalKeys';
@@ -109,6 +110,8 @@ export default function App() {
       useAppStore.getState().setMinimaxOn(!!personalKeys.minimax?.set);
       // Kling(26.12.15~)도 같은 규칙.
       useAppStore.getState().setKlingOn(!!personalKeys.kling?.set);
+      // 출시 예정 잠금(26.12.17~) — 개인판은 앱 판으로만 연다(게이트웨이가 없다).
+      useAppStore.getState().setKlingOpen(KL_PERSONAL_OPEN);
       // 보내는 길 · Atlas 키(26.12.9~) — 서버 '내 키' 파일이 원본이다. 옛 서버(키 없음)는 원천 길.
       useAppStore.getState().setPersonalRoute(personalKeys.route === 'atlas' ? 'atlas' : 'direct', !!personalKeys.atlas?.set);
     }
@@ -128,6 +131,8 @@ export default function App() {
         if (j) useAppStore.getState().setMinimaxOn(j.minimax === true);
         // Kling(26.12.15~) — 같은 규칙.
         if (j) useAppStore.getState().setKlingOn(j.kling === true);
+        // 출시 예정 잠금(26.12.17~) — 게이트웨이 값 SEEDANCE_KLING_OPEN=1 이 오면 풀린다. 옛 서버(칸 없음)는 닫힘.
+        if (j) useAppStore.getState().setKlingOpen(j.klingOpen === true);
       })
       .catch(() => { /* 확인 실패는 경고하지 않는다 */ });
     void check();

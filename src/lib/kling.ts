@@ -309,3 +309,13 @@ export function klNormalize(t: any, model: string, req?: KlReq): any {
   if (u) out.usage = { output_duration: num(u.output_duration), input_duration: num(u.input_duration) };
   return out;
 }
+
+// ── 출시 예정 잠금(26.12.17~ — 사용자 "kling 은 일단 모델은 올리되 커밍순으로 나중에 쓸 수 있게 일단 잠궈놓자") ──
+// 닫혀 있으면 Kling 두 줄은 모델 목록에 '출시 예정'으로만 보이고(고를 수 없음) 화면 · 에이전트 · 서버 어느 길로도 안 나간다(과금 없음).
+// 팀 키(PC_SEEDANCE_KLING_KEY__<팀>)는 12/17 미리 넣어 두었다 — 열리면 키가 있는 팀부터 바로 쓴다.
+// 여는 법 — 회사판: 게이트웨이 비밀값 PC_SEEDANCE_KLING_OPEN = 1 (앱을 다시 내지 않는다 · 각 PC 는 다음 실행 때 받는다 · 닫기는 그 값을 지운다).
+//           개인판: 게이트웨이가 없어 앱 판으로만 — KL_PERSONAL_OPEN 을 true 로 바꿔 배포.
+export const KL_PERSONAL_OPEN = false;
+export const klOpenFrom = (env: Record<string, string | undefined>, personal: boolean): boolean =>
+  personal ? KL_PERSONAL_OPEN : String(env.SEEDANCE_KLING_OPEN || '').trim() === '1';
+export const KL_SOON_TEXT = 'Kling 은 출시 예정이에요 — 아직 보낼 수 없어요(보내지 않음 · 과금 없음).';

@@ -20,7 +20,7 @@ import { AgentInputError, agentText, findPowerShellObject, kindOf, AGENT_LIMITS,
 import { PERSONAL_BILLING } from './src/lib/edition';
 import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
 import { MM_MODEL_RE, MM_TASK_RE, MM_KEEP_MS, mmNormalize, mmErrorOf, mmNotFound, mmCreateCharged, mmResultHostOk, type MmUsage } from './src/lib/minimax';
-import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
+import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, KL_SOON_TEXT, klOpenFrom, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
 import { stripSettingsBoxes } from './src/lib/settings-box-strip';
 import { assetImageProblem, ASSET_SPEC_HEAD_BYTES } from './src/lib/asset-image-spec';
 import { normalizeAssetRef } from './src/lib/byteplus-asset';
@@ -86,6 +86,8 @@ const mmReady = () => !!mmKey();
 // Kling(26.12.15~, src/lib/kling.ts) — MiniMax 와 같은 규칙: 회사판은 게이트웨이 묶음(PC_SEEDANCE_KLING_KEY · PC_SEEDANCE_KLING_KEY__<팀>), 개인판은 '내 키'.
 // 주소는 싱가포르 하나(api-singapore.klingai.com) — SEEDANCE_KLING_BASE 는 격리 시험의 가짜 서버(127.0.0.1)만 받는다.
 const klKey = () => process.env.SEEDANCE_KLING_KEY || '';
+// 출시 예정 잠금(26.12.17~ — src/lib/kling.ts klOpenFrom): 회사판은 게이트웨이 값 SEEDANCE_KLING_OPEN=1 일 때만 열린다. 요청 때마다 읽는다(묶음은 실행 중에도 새로 온다).
+const klOpen = () => klOpenFrom(process.env, PERSONAL);
 const klBase = () => {
   const b = (process.env.SEEDANCE_KLING_BASE || '').trim().replace(/\/+$/, '');
   return /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : KL_BASE_DEFAULT;
@@ -1950,12 +1952,14 @@ async function startServer() {
   // process.exit(1) 이다. 그래서 known:false 는 '키는 있는데 모르는 키' 하나뿐이다.
   // happywan — 이 팀에 HappyWan 키 · 주소가 왔나(26.12.08~). 없으면 화면이 모델 목록에서 HappyWan 을 숨긴다(팀별 키라 없는 팀이 있다).
   // minimax — 이 팀(개인판은 내 키)에 MiniMax 키가 있나(26.12.12~). 없으면 화면이 MiniMax 두 줄을 숨긴다.
-  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady(), kling: klReady() }) : res.json({
+  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady(), kling: klReady(), klingOpen: klOpen() }) : res.json({
     team: teamName(),
     known: teamName() !== 'UNKNOWN',
     happywan: hwReady(),
     minimax: mmReady(),
     kling: klReady(),
+    // klingOpen(26.12.17~) — 출시 예정 잠금이 풀렸나. 거짓이면 화면이 Kling 을 '출시 예정'으로만 보인다.
+    klingOpen: klOpen(),
   }));
 
   // ── 개인판 내 키(26.10.2005~) ── 회사판에서는 없다. 값은 받기만 하고 돌려주지 않는다(끝 네 글자만).
@@ -4091,6 +4095,8 @@ async function startServer() {
     if (!KL_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `Kling 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
     if (!klKindOk(model, kind)) return res.status(400).json({ error: { code: 'bad_kind', message: `${model} 에는 이 길(${kind.slice(0, 30)})이 없어요.` }, charged: 'none' });
     { const rr = personalRouteRefusal('direct'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
+    // 출시 예정 잠금(26.12.17~) — 화면 · 에이전트가 먼저 막지만 마지막 문은 여기다. 키 확인보다 앞(열리기 전엔 키가 있어도 안 나간다).
+    if (!klOpen()) return res.status(409).json({ error: { code: 'kling_coming_soon', message: KL_SOON_TEXT }, charged: 'none' });
     if (!klReady()) return res.status(409).json({ error: { code: 'no_kling_key', message: PERSONAL ? '설정 › 내 키 에서 본인 Kling API 키를 넣어 주세요.' : '이 팀에는 Kling 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
     const st: Record<string, unknown> = body.settings && typeof body.settings === 'object' ? body.settings : {};
     const gate = await billingGate(billingProject, billingProjectId, model, String(st.resolution || '').toLowerCase());

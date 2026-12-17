@@ -14,7 +14,7 @@ import { bpScopeQuick, assetUrlFor, hasActiveBp, certifiedAssetUrl, certifiedAny
 import { isLineFull, joinLine } from './busy-line';
 import { atlasPayload, atlasSpacedTags } from './atlas';
 import { mmPayload } from './minimax';
-import { klPayload } from './kling';
+import { klPayload, KL_SOON_TEXT } from './kling';
 import { certifyPhoto, certifyVideo, videoAssetUrl, videoKnown, forgetVideoAsset } from './bp-certify';
 import {
   useAppStore, Asset, AssetRole, ElementImage, GenerationSettings, applyAssetUpdate,
@@ -65,6 +65,7 @@ function recheckBeforePost(projectId: string, billingKey: string, model: string,
   const bo = billingOf(st, projectId);
   if (route !== 'atlas' && modelProvider(model) === 'alibaba' && !st.happywanOn) return PERSONAL ? '보내는 사이 HappyWan 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 HappyWan 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (route !== 'atlas' && modelProvider(model) === 'minimax' && !st.minimaxOn) return PERSONAL ? '보내는 사이 MiniMax 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 MiniMax 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
+  if (route !== 'atlas' && modelProvider(model) === 'kling' && st.klingOpen !== true) return KL_SOON_TEXT;
   if (route !== 'atlas' && modelProvider(model) === 'kling' && !st.klingOn) return PERSONAL ? '보내는 사이 Kling 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 Kling 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (!isModelAllowed(model, bo)) {
     return `보내는 사이 프로젝트 코드 "${now.project}" 의 ${MODELS.find(m => m.id === model)?.name || '이 모델'} 권한이 풀려 보내지 않았습니다.`;
@@ -544,6 +545,11 @@ async function sendRequestInner(input: SendInput, io: SendIO): Promise<string[] 
     warn(PERSONAL
       ? 'MiniMax 키가 없어요 — 설정 › 내 키 에서 본인 MiniMax API 키를 넣어 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)'
       : '이 팀에는 MiniMax 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
+    return;
+  }
+  // Kling 출시 예정 잠금(26.12.17~) — 키 이야기보다 먼저(열리기 전엔 키가 있어도 안 나간다).
+  if (!isAtlas && modelProvider(settings.model) === 'kling' && useAppStore.getState().klingOpen !== true) {
+    warn(KL_SOON_TEXT + '\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
     return;
   }
   // Kling(26.12.15~)도 같은 까닭으로 따로 말한다.
