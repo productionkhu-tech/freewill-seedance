@@ -134,7 +134,7 @@ LOG = path.join(os.tmpdir(), 'seedance-ship', `${ver}${GO ? '' : '-rehearsal'}.l
 fs.mkdirSync(path.dirname(work), { recursive: true });
 // 사본 = 그 커밋만 꺼낸 새 저장소(--shared: 객체는 이 저장소 것을 빌림 · 받기 없음). git archive + tar 는 윈도우 tar 가 한글 파일 이름을 못 풀어
 // (scripts/key-check/시댄스 키 확인.bat 등) 12/17 리허설이 멈췄다. 줄바꿈은 평소 체크아웃과 같게(CRLF).
-fs.rmSync(work, { recursive: true, force: true });
+try { fs.rmSync(work, { recursive: true, force: true }); } catch (e) { stop(`지난 사본 ${work} 을 못 지움(${e.code}) — 그 폴더의 exe(리허설로 띄운 앱)가 켜져 있으면 끄고 다시`); }
 { const c = run('git', ['clone', '-q', '--shared', '--no-checkout', REPO, work]); if (c.code) stop('사본 만들기 실패 — ' + c.out.trim().slice(0, 300)); }
 { const c = run('git', ['-C', work, '-c', 'core.autocrlf=true', 'checkout', '-q', '--detach', sha]); if (c.code) stop('사본 체크아웃 실패 — ' + c.out.trim().slice(0, 300)); }
 if (run('git', ['-C', work, 'rev-parse', 'HEAD']).out.trim() !== sha) stop('사본이 그 커밋이 아님');
