@@ -33,6 +33,9 @@ const run = (cmd, args, o = {}) => {
 };
 const git = (...a) => run('git', a);
 const mustGit = (...a) => { const r = git(...a); if (r.code) stop(`git ${a.join(' ')} — ${r.out.trim().slice(0, 300)}`); return r.out.trim(); };
+// 원격과 말하는 git(fetch · push)은 윈도우 자격 증명 창을 기다리며 멈춘다 — 토큰 헬퍼로만, 묻는 창은 끈다.
+const HELPER = ['-c', 'credential.helper=', '-c', 'credential.helper=!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'];
+const gitNet = (...a) => run('git', [...(TOKEN ? HELPER : []), ...a], { env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } });
 // 긴 일(npm ci · 빌드 · 패키징)은 출력을 통째로 파일로 — 파이프 · 체이닝 없이 단독 실행(HANDOFF §2-3 electron-builder 주의).
 const runLogged = (label, cmd, args, o) => {
   const t0 = Date.now();
@@ -58,7 +61,7 @@ say(`이번 판: ${next.title}`);
 const dirty = mustGit('status', '--porcelain', '--untracked-files=no');
 if (dirty) stop(`커밋 안 된 변경이 있음 — 먼저 커밋하거나 치울 것:\n${dirty}`);
 const branch = mustGit('rev-parse', '--abbrev-ref', 'HEAD');
-if (git('fetch', '-q', 'origin', 'main').code) stop('origin 을 못 받음(인터넷 · 인증)');
+if (gitNet('fetch', '-q', 'origin', 'main').code) stop('origin 을 못 받음(인터넷 · 인증)');
 const originMain = mustGit('rev-parse', 'origin/main');
 if (git('merge-base', '--is-ancestor', originMain, 'HEAD').code) stop(`origin/main(${originMain.slice(0, 7)})이 이 가지(${branch})에 없음 — 다른 판이 먼저 나갔다. main 을 병합하고 시험을 다시 돌린 뒤 배포할 것`);
 if (GO && !TOKEN) stop('GH_TOKEN 이 없음(푸시 · 공개에 필요)');
@@ -107,7 +110,7 @@ const bump = (root) => {
   const re = /^> 최종 정리: \*\*\d{4}-\d\d-\d\d\*\* \/ 버전 \*\*([\d.]+)\*\* \(/m;
   const m = re.exec(h);
   if (!m) stop('HANDOFF 첫 줄(> 최종 정리: …) 모양을 못 찾음');
-  h = h.replace(re, `> 최종 정리: **20${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}** / 버전 **${ver}** (${next.handoff} ${m[1]} — `);
+  h = h.replace(re, `> 최종 정리: **20${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}** / 버전 **${ver}** (${next.handoff} 직전 판 ${m[1]} — `);   // 지금까지의 모양: '(새 판 설명. 직전 판 X — 그 판 설명 …)'
   fs.writeFileSync(hp, h);
 };
 
@@ -162,9 +165,9 @@ if (!GO) {
 
 // ── 6. 푸시(공개보다 먼저 — 태그가 가리킬 커밋이 원격에 있어야) ──
 {
-  const r = run('git', ['-c', 'credential.helper=', '-c', 'credential.helper=!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f', 'push', 'origin', `${sha}:refs/heads/main`]);
+  const r = gitNet('push', 'origin', `${sha}:refs/heads/main`);
   if (r.code) stop('푸시 실패 — ' + r.out.trim().slice(0, 400));
-  mustGit('fetch', '-q', 'origin', 'main');
+  if (gitNet('fetch', '-q', 'origin', 'main').code) stop('푸시 뒤 origin 을 다시 못 받음');
   if (mustGit('rev-parse', 'origin/main') !== sha) stop('푸시 뒤 origin/main 이 배포 커밋이 아님');
   say(`✓ 푸시 origin/main = ${sha.slice(0, 7)}`);
 }
