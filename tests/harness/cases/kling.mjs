@@ -51,7 +51,25 @@ ok('0 표에 없는 kling-* (뺀 4.0 · Flash)도 Kling 길 — BytePlus 로 떨
 const pid = (await cmd('project.create', { name: 'KL ' + Date.now() % 100000, open: true }))?.result?.id;
 ok('프로젝트', !!pid);
 
+// 소리 · 멀티샷은 안 적으면 비운다(앞 시험의 값이 남지 않게) — JSON 은 undefined 를 빼므로 화면 쪽에서 undefined 로 넣는다.
+const setS = (o) => S(`const o = ${JSON.stringify({ model: K3, mode: 'text_to_video', ratio: '16:9', resolution: '1080p', duration: 5, output_count: 1, generate_audio: true, return_last_frame: false, ...o })};
+  for (const k of ['audio_mode', 'multi_shot']) if (!(k in o)) o[k] = undefined;
+  S.getState().updateProjectSettings(${JSON.stringify(pid)}, o); return 1;`);
+const add = (type, role, cacheId, name) => S(`S.getState().addAsset(${JSON.stringify(pid)}, { type: ${JSON.stringify(type)}, url: '', role: ${JSON.stringify(role)}, file_name: ${JSON.stringify(name)}, cacheId: ${JSON.stringify(cacheId)}, thumbnailUrl: 'data:image/png;base64,iVBORw0KGgo=' }); return 1;`);
+const panelClear = () => S(`S.getState().replaceAllAssets(${JSON.stringify(pid)}, []); return 1;`);
+let lastWarn = [];
+const send = (text) => S(`const w = []; const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); await R.sendRequest({ projectId: pr.id, promptHtml: ${JSON.stringify(text)}, settings: pr.settings, assets: pr.assets }, { warn: (m) => w.push(m) }); return JSON.stringify(w);`).then(JSON.parse)
+  .then((w) => { lastWarn = w; if (w.length) console.log(`  보내기 경고(${text.slice(0, 14)}): ${w.join(' | ').replace(/\n/g, ' ').slice(0, 300)}`); return w; });
+const cards = (tag) => S(`const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); return JSON.stringify(pr.messages.filter(m => m.role === 'system' && (m.promptText || '').includes(${JSON.stringify(tag)})).map(m => ({ id: m.id, st: m.status, task: m.taskId || '', err: (m.error || '').slice(0, 300), charged: m.charged || '', canceled: m.canceled || '', video: m.videoUrl || '', api: m.apiPrompt || '', used: m.usedSettings || {} })));`).then(JSON.parse);
+const reqs = async (tag) => (await kl()).seen.filter((x) => textOf(x.body).includes(tag));
+const settle = (tag, n = 1, ms = 90000) => waitFor(() => cards(tag), (c) => c.length >= n && c.every((x) => x.st === 'succeeded' || x.st === 'failed'), ms, 1000);
+const one = async (tag, ms = 20000) => (await waitFor(() => reqs(tag), (r) => r.length >= 1, ms))[0];
+
+const cImg1 = await cacheOf(R('A.png'), 'kl_a.png'), cImg2 = await cacheOf(R('B.png'), 'kl_b.png'), cVid = await cacheOf(R('kl-720p.mp4'), 'kl_v.mp4');   // Kling 영상은 변 700px 이상(문서) — 1280×720 4초
+await fakeSet({ klPendMs: 1200, klRunMs: 2000, klExpireFirst: false, kl1102: 0, kl1303: 0, kl5000: 0, klDrop: 0 });
+
 // ── 0-2. 출시 예정 잠금(26.12.17~) — 시험 앱은 SEEDANCE_KLING_OPEN=1(게이트웨이 값과 같음)로 열려 있다. 닫힌 모습은 화면 값(klingOpen)을 꺼서 본다 ──
+// (setS · send 등 위 도구를 쓰므로 그 정의 뒤에 둔다 — 앞에 두면 TDZ 로 멈춘다, 12/17)
 ok('0-2 /api/team 이 klingOpen: true(환경의 SEEDANCE_KLING_OPEN=1)', team.klingOpen === true, team);
 ok('0-2 화면 klingOpen 켜짐', await waitFor(() => S(`return S.getState().klingOpen;`), (v) => v === true, 45000) === true);
 {
@@ -82,22 +100,6 @@ ok('0-2 화면 klingOpen 켜짐', await waitFor(() => S(`return S.getState().kli
   await S(`S.getState().setKlingOpen(true); return 1;`);
   await setS({});
 }
-// 소리 · 멀티샷은 안 적으면 비운다(앞 시험의 값이 남지 않게) — JSON 은 undefined 를 빼므로 화면 쪽에서 undefined 로 넣는다.
-const setS = (o) => S(`const o = ${JSON.stringify({ model: K3, mode: 'text_to_video', ratio: '16:9', resolution: '1080p', duration: 5, output_count: 1, generate_audio: true, return_last_frame: false, ...o })};
-  for (const k of ['audio_mode', 'multi_shot']) if (!(k in o)) o[k] = undefined;
-  S.getState().updateProjectSettings(${JSON.stringify(pid)}, o); return 1;`);
-const add = (type, role, cacheId, name) => S(`S.getState().addAsset(${JSON.stringify(pid)}, { type: ${JSON.stringify(type)}, url: '', role: ${JSON.stringify(role)}, file_name: ${JSON.stringify(name)}, cacheId: ${JSON.stringify(cacheId)}, thumbnailUrl: 'data:image/png;base64,iVBORw0KGgo=' }); return 1;`);
-const panelClear = () => S(`S.getState().replaceAllAssets(${JSON.stringify(pid)}, []); return 1;`);
-let lastWarn = [];
-const send = (text) => S(`const w = []; const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); await R.sendRequest({ projectId: pr.id, promptHtml: ${JSON.stringify(text)}, settings: pr.settings, assets: pr.assets }, { warn: (m) => w.push(m) }); return JSON.stringify(w);`).then(JSON.parse)
-  .then((w) => { lastWarn = w; if (w.length) console.log(`  보내기 경고(${text.slice(0, 14)}): ${w.join(' | ').replace(/\n/g, ' ').slice(0, 300)}`); return w; });
-const cards = (tag) => S(`const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); return JSON.stringify(pr.messages.filter(m => m.role === 'system' && (m.promptText || '').includes(${JSON.stringify(tag)})).map(m => ({ id: m.id, st: m.status, task: m.taskId || '', err: (m.error || '').slice(0, 300), charged: m.charged || '', canceled: m.canceled || '', video: m.videoUrl || '', api: m.apiPrompt || '', used: m.usedSettings || {} })));`).then(JSON.parse);
-const reqs = async (tag) => (await kl()).seen.filter((x) => textOf(x.body).includes(tag));
-const settle = (tag, n = 1, ms = 90000) => waitFor(() => cards(tag), (c) => c.length >= n && c.every((x) => x.st === 'succeeded' || x.st === 'failed'), ms, 1000);
-const one = async (tag, ms = 20000) => (await waitFor(() => reqs(tag), (r) => r.length >= 1, ms))[0];
-
-const cImg1 = await cacheOf(R('A.png'), 'kl_a.png'), cImg2 = await cacheOf(R('B.png'), 'kl_b.png'), cVid = await cacheOf(R('kl-720p.mp4'), 'kl_v.mp4');   // Kling 영상은 변 700px 이상(문서) — 1280×720 4초
-await fakeSet({ klPendMs: 1200, klRunMs: 2000, klExpireFirst: false, kl1102: 0, kl1303: 0, kl5000: 0, klDrop: 0 });
 
 // ── 0-1. 패널 소리 칸 = 다른 모델과 같은 체크박스(Generate Audio · Keep Original Audio) — 12/15 사용자 "아이콘 통일" ──
 //   칸이 모델 × 모드 × 넣은 영상에 맞게 켜지고 꺼지는가 · 누르면 audio_mode 가 맞게 바뀌는가 · 안 되는 칸은 잠가 실제로 나갈 값을 보이는가(12/15 "버튼 자체를 막아두는 게") · HDR 칸은 없다(4.0 만이라 12/16 뺐다).
