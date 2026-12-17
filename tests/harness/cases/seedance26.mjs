@@ -46,9 +46,10 @@ const setGrant = async (o) => {
 const cacheOf = async (f, name) => (await (await fetch(API + '/api/cache', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-filename': encodeURIComponent(name) }, body: fs.readFileSync(f) })).json()).cacheId;
 
 // ── 0. 표(데이터 한 줄씩)만 보고 정해지는 것 ──
-ok('0 목록 순서: MiniMax Highspeed 다음에 2.6 · 2.6 Flash · 2.5 · 2.5 Flash · 이름', await S(`const ids = M.MODELS.map(m => m.id); const i = ids.indexOf('MiniMax-H3-Highspeed');
+// kling 가지와 합친 뒤(12/17) 순서는 H3 → Highspeed → Kling 3.0 · 3.0 Omni → 2.6 → 2.6 Flash → 2.5 (minimax 0번 순서 시험과 같은 줄)
+ok('0 목록 순서: MiniMax Highspeed · Kling 둘 다음에 2.6 · 2.6 Flash · 2.5 · 2.5 Flash · 이름', await S(`const ids = M.MODELS.map(m => m.id); const i = ids.indexOf('MiniMax-H3-Highspeed');
   const nm = (id) => M.MODELS.find(m => m.id === id)?.name;
-  return ids[i + 1] === '${S26}' && ids[i + 2] === '${F26}' && ids[i + 3] === '${S25}' && ids[i + 4] === '${F25}' && nm('${S26}') === 'Seedance 2.6' && nm('${F26}') === 'Seedance 2.6 Flash';`));
+  return ids[i + 1] === 'kling-3.0' && ids[i + 2] === 'kling-3.0-omni' && ids[i + 3] === '${S26}' && ids[i + 4] === '${F26}' && ids[i + 5] === '${S25}' && ids[i + 6] === '${F25}' && nm('${S26}') === 'Seedance 2.6' && nm('${F26}') === 'Seedance 2.6 Flash';`));
 ok('0 해상도: 2.6 720p·1080p·4k(480p 없음) · 2.6 Flash 720p·1080p · 2.5 · 2.5 Flash 는 그대로', await S(`const r = (id) => M.modelResolutions(id).join();
   return r('${S26}') === '720p,1080p,4k' && r('${F26}') === '720p,1080p' && r('${S25}') === '480p,720p,1080p,4k' && r('${F25}') === '480p,720p';`));
 ok('0 해상도 내리기: 2.6 480p→720p(바닥으로 올림) · 2.6 Flash 4k→1080p · 480p→720p', await S(`const c = M.clampResolution;

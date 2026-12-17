@@ -241,7 +241,7 @@ export default function App() {
           .map((p: any) => {
             const id = String(p.id ?? p.project_id ?? '').trim();
             const project = String(p.project);
-            // allow4k25 = F열 '2.5 4K 허용'(26.11.1801~, GAS 가 정확 일치일 때만 true — 기본 꺼짐). 옛 GAS 는 이 필드가 없어 false(fail-closed).
+            // allow4k25 = F열 '4K 허용'(26.11.1801~, GAS 가 정확 일치일 때만 true — 기본 꺼짐). 옛 GAS 는 이 필드가 없어 false(fail-closed).
             return { key: billingKeyOf({ id, project }), id, project, status: String(p.status), allow4k: p.allow4k === true, allow25: p.allow25 === true, allow4k25: p.allow4k25 === true };
           });
         // Skip the store write (re-renders subscribers + re-serializes the persisted

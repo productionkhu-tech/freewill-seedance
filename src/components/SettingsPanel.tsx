@@ -1289,14 +1289,14 @@ export function SettingsPanel() {
             <p className="text-[11px] text-amber-600 leading-snug -mt-2">
               {fourKBlockedReason === 'no-project'
                 ? '프로젝트 코드를 고르면 4K가 복원됩니다.'
-                : '이 프로젝트 코드는 2.5 4K 권한이 없습니다 · 전송 시 1080p'}
+                : '이 프로젝트 코드는 4K 권한이 없습니다 · 전송 시 1080p'}
             </p>
           )}
           {fourKHidden && (
             <p className="text-[11px] text-gray-400 leading-snug -mt-2">
               {fourKBlockedReason === 'no-project'
                 ? '프로젝트 코드를 고르면 4K가 목록에 나옵니다.'
-                : '2.5 4K는 이 프로젝트 코드에 권한이 없어 목록에 없습니다 (크레딧 시트 F열 · 2.5 4K 허용)'}
+                : '4K는 이 프로젝트 코드에 권한이 없어 목록에 없습니다 (크레딧 시트 F열 · 4K 허용)'}
             </p>
           )}
           {draftOn && (

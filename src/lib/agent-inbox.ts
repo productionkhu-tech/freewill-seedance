@@ -174,7 +174,7 @@ const SETTING_DOCS: Record<string, string> = {
 // ★ 지우기(카드·엘리먼트·컬렉션·프로젝트)와 과금 프로젝트 고르기는 일부러 없다(사용자 결정 2026-10-03 — 되돌리기
 //   어렵거나 돈이 가는 곳을 정하는 일은 사람이 앱에서). costs = 과금되는 명령(확인 카드를 받은 뒤에만).
 export const AGENT_COMMANDS: { name: string; args: string; does: string; costs?: boolean; composer?: boolean }[] = [
-  { name: 'projects.list', args: '{}', does: '프로젝트(사이드바) 목록 — id · 이름 · 그룹 · 카드 수 · 연결된 컬렉션 · 그 프로젝트로 보낼 때의 프로젝트 코드(billing: { name, id } — 없으면 null. 앱 전체에 하나라 모두 같다) · 그 코드로 쓸 수 있는 모델(allowedModels) · 4K(fourK = 2.0 4K 늘 true · fourK25 = 2.5 4K 권한) · 화면에 떠 있나(shown) · 지금 손대는 것(current)' },
+  { name: 'projects.list', args: '{}', does: '프로젝트(사이드바) 목록 — id · 이름 · 그룹 · 카드 수 · 연결된 컬렉션 · 그 프로젝트로 보낼 때의 프로젝트 코드(billing: { name, id } — 없으면 null. 앱 전체에 하나라 모두 같다) · 그 코드로 쓸 수 있는 모델(allowedModels) · 4K(fourK = 2.0 4K 늘 true · fourK25 = 4K 권한) · 화면에 떠 있나(shown) · 지금 손대는 것(current)' },
   { name: 'project.open', args: '{ "projectId"?: "id", "project"?: "이름" }', does: '그 프로젝트를 연다(사이드바 클릭과 같음) — 보내는 데는 필요 없다. 사람에게 보여 주고 싶을 때만' },
   { name: 'project.create', args: '{ "name": "이름", "group"?: "그룹 이름", "open"?: false }', does: '새 프로젝트를 만든다. open:false 면 열지 않는다(화면 그대로 — 에이전트는 이걸 쓴다). 같은 이름이 있으면 앱 규칙대로 (1) 이 붙는다' },
   { name: 'billing.list', args: '{ "projectId"?: "id", "project"?: "이름" }', does: '과금 프로젝트(프로젝트 코드) 목록과 앱에 골라 둔 코드(앱 전체에 하나) — 코드별 영상 수 · 토큰 · 2.5/4K 권한(크레딧 대시보드의 숫자). 고르는 건 사람이 앱에서' },
@@ -187,8 +187,8 @@ export const AGENT_COMMANDS: { name: string; args: string; does: string; costs?:
   { name: 'card.get', args: '{ "id": "카드 id" }', does: '카드 하나의 지금 상태 — 진행을 지켜볼 때. 실제로 과금된 코드(billing)도 — 지금 앱에 골라 둔 코드와 다를 수 있다' },
   { name: 'card.star', args: '{ "id": "카드 id", "on": true }', does: '채택(★)을 켜거나 끈다' },
   { name: 'card.download', args: '{ "id": "카드 id" }', does: '영상을 다운로드 폴더에 저장한다(카드의 다운로드 버튼과 같음) — 저장한 경로를 돌려준다' },
-  { name: 'card.final', args: '{ "id": "초안 카드 id", "resolution"?: "1080p" | "4k" }', does: '초안(480p) 카드로 본편을 만든다(같은 시드 · 구도, 기본 1080p · 4k 는 그 코드에 2.5 4K 권한이 있을 때만 — 없으면 낮추지 않고 거절) — 과금된다. 과금은 초안을 만든 코드다(결과의 billing — 지금 코드와 다를 수 있다). 시작하지 못하면 오류로 돌아온다("응답이 없습니다" 가 들어 있으면 만들어졌는지 모르는 것 — 앱에서 카드를 확인)', costs: true },
-  { name: 'card.regenerate', args: '{ "id": "카드 id" }', does: '그 카드와 같은 설정 · 레퍼런스 · 프롬프트로 한 편 다시 만든다(묶음 개수는 따르지 않는다) — 그 카드의 프로젝트로(열지 않아도 됨) · 앱의 프로젝트 코드로 과금된다(결과의 billing). 그 코드에 2.5 4K 권한이 없는데 2.5 4K 카드면 낮추지 않고 거절한다', costs: true },
+  { name: 'card.final', args: '{ "id": "초안 카드 id", "resolution"?: "1080p" | "4k" }', does: '초안(480p) 카드로 본편을 만든다(같은 시드 · 구도, 기본 1080p · 4k 는 그 코드에 4K 권한이 있을 때만 — 없으면 낮추지 않고 거절) — 과금된다. 과금은 초안을 만든 코드다(결과의 billing — 지금 코드와 다를 수 있다). 시작하지 못하면 오류로 돌아온다("응답이 없습니다" 가 들어 있으면 만들어졌는지 모르는 것 — 앱에서 카드를 확인)', costs: true },
+  { name: 'card.regenerate', args: '{ "id": "카드 id" }', does: '그 카드와 같은 설정 · 레퍼런스 · 프롬프트로 한 편 다시 만든다(묶음 개수는 따르지 않는다) — 그 카드의 프로젝트로(열지 않아도 됨) · 앱의 프로젝트 코드로 과금된다(결과의 billing). 그 코드에 4K 권한이 없는데 2.5 4K 카드면 낮추지 않고 거절한다', costs: true },
   { name: 'card.cancel', args: '{ "id": "카드 id" }', does: '대기 중(queued) 작업을 취소한다 — 자동 인증 · 대기열을 기다리는 카드(waiting 이 있는 것)도 된다(아직 BytePlus 에 안 나가 과금 없음). 이미 돌기 시작했으면 앱이 거절한다(그때는 과금된다)' },
 ];
 
@@ -323,7 +323,7 @@ function manualText(m: any, version: string): string {
   for (const x of m.models) {
     L.push('', `### ${x.name} · \`${x.id}\``, '');
     L.push(`- 프롬프트 가이드: ${x.guide || '(연결된 공식 가이드 없음 — 같은 회사의 가장 가까운 가이드)'}${x.needsGrant ? ' · **과금 프로젝트에 이 모델 권한이 있어야 한다**' : ''}`);
-    const res = x.resolutions.join(' / ') + (x.fourKNeedsGrant ? ' (4k 는 과금 프로젝트에 2.5 4K 권한이 있을 때만 — projects.list 의 fourK25, 없으면 보내지 않는다)' : '');
+    const res = x.resolutions.join(' / ') + (x.fourKNeedsGrant ? ' (4k 는 과금 프로젝트에 4K 권한이 있을 때만 — projects.list 의 fourK25, 없으면 보내지 않는다)' : '');
     L.push(`- 길이 ${x.duration.min}~${x.duration.max}초${x.duration.auto ? ' 또는 -1(자동)' : ''} · 해상도 ${res} · 기본 ${x.defaults.resolution} · ${x.defaults.ratio} · ${x.defaults.duration === -1 ? '자동' : `${x.defaults.duration}초`}`);
     if (x.provider === 'gemini') L.push(`- 비율: ${m.ratios.omni.join(' / ')} · 오디오 레퍼런스 없음 · generate_audio 설정 없음`);
     if (x.draft) L.push(`- 초안(draft): 있음${x.draft.defaultOn ? '(기본 켬)' : ''} — ${x.draft.resolution} 로 나가고, 고른 것만 앱 카드에서 ${(x.draft.finals || [x.draft.final]).join(' 또는 ')} 본편(card.final 의 resolution, 기본 ${x.draft.final})`);

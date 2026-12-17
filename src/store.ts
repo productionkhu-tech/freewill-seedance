@@ -1479,7 +1479,7 @@ const SEEDANCE_25 = {
   // currently supported").
   // 4k added 26.11.1801. 2026-10-26 엔 "not supported for this account" 로 막혔고, 2026-11-17 무료 확인(해상도 통과 → 비율에서 거절)으로
   // 우리 계정에 열린 것을 봤다. 문서: 4k = 10-bit H.265/HEVC(1080p 와 같은 계열), 초안 본편도 1080p 또는 4k.
-  // 4K 는 과금 프로젝트의 시트 F열('2.5 4K 허용', 기본 꺼짐)이 허락해야 한다 — FOUR_K_GRANTS(model-access.ts).
+  // 4K 는 과금 프로젝트의 시트 F열('4K 허용', 기본 꺼짐)이 허락해야 한다 — FOUR_K_GRANTS(model-access.ts).
   // Flash 는 아래에서 res 를 480/720 으로 덮어쓰므로 여기에 4k 를 더해도 Flash 엔 생기지 않는다.
   // ★ 1080p is NOT just a bigger 720p on this model. Measured on the real output:
   //   480p/720p → H.264 8-bit,           1080p → HEVC, profile Rext, yuv444p10le
@@ -1824,7 +1824,7 @@ export const MODELS: {
   // ★ API 가 열리면 무과금 프로브(일부러 틀린 값 → 동기 400)로 먼저 확인할 것 — HANDOFF §5-13:
   //   2.6 레퍼런스 한도(페이지에 없음 — 2.5 값 30/10/10 으로 둠) · 480p · 초안이 정말 없나 · 2.6 4K 가 우리 계정에 열렸나.
   //   생성 문서(2607688)에는 아직 2.6 칸이 없다.
-  // 권한(사용자 결정 26.12.16): 2.6 일반 화질(720p · 1080p)은 누구나 — 4K 만 시트 F열 '2.5 4K 허용'(allow4k25, model-access.ts FOUR_K_GRANTS). Flash 는 누구나.
+  // 권한(사용자 결정 26.12.16): 2.6 일반 화질(720p · 1080p)은 누구나 — 4K 만 시트 F열 '4K 허용'(allow4k25, model-access.ts FOUR_K_GRANTS). Flash 는 누구나.
   // Atlas 길에는 없다(atlas.ts FAMILY 에 없음 → Atlas 모드 목록에서 빠짐). 목록 순서는 2.6 → 2.6 Flash → 2.5 → 2.5 Flash.
   { id: 'dreamina-seedance-2-6-261215', name: 'Seedance 2.6', ...SEEDANCE_25,
     res: ['720p', '1080p', '4k'],
@@ -1833,7 +1833,7 @@ export const MODELS: {
     guide: 'sd25-pe',
     notes: ['2.5 의 다음 판 — 빠른 움직임 · 화질 · 지시 따르기가 낫다(BytePlus 소개). 30초 · 편집 · 연장 · 오디오만 레퍼런스는 2.5 와 같다.',
       '해상도는 720p · 1080p · 4K — 480p 는 없다. 초안(draft)이 없다 — 바로 최종이다(1080p 를 볼 거면 처음부터 1080p 로).',
-      '누구나 쓴다. 4K 만 과금 프로젝트에 2.5 4K 권한(크레딧 시트 F열)이 있을 때 — 없으면 낮추지 않고 거절한다. 4K 는 같은 길이 1080p 의 약 1.6배 값이다.'] },
+      '누구나 쓴다. 4K 만 과금 프로젝트에 4K 권한(크레딧 시트 F열)이 있을 때 — 없으면 낮추지 않고 거절한다. 4K 는 같은 길이 1080p 의 약 1.6배 값이다.'] },
   { id: 'dreamina-seedance-2-6-flash-261215', name: 'Seedance 2.6 Flash', ...SEEDANCE_25,
     res: ['720p', '1080p'],
     imgMax: 10, vidMax: 5, audMax: 5,
@@ -1852,7 +1852,7 @@ export const MODELS: {
   // to read the same fact and must not import the store.
   { id: 'dreamina-seedance-2-5-260628', name: 'Seedance 2.5', ...SEEDANCE_25, guide: 'sd25-pe',
     notes: ['초안(draft)이 기본 — 480p 로 먼저 보고, 고른 것만 앱 카드의 \'본편\' 으로 1080p(또는 4K)를 만든다(같은 시드·구도를 키운 것). 바로 최종이면 draft:false 와 해상도를 정한다.',
-      '4K 는 과금 프로젝트에 2.5 4K 권한(크레딧 시트 F열 \'2.5 4K 허용\', 기본 꺼짐)이 있을 때만 — 없으면 낮추지 않고 거절한다. 4K 는 같은 길이 1080p 의 약 1.6배 값이다.',
+      '4K 는 과금 프로젝트에 4K 권한(크레딧 시트 F열 \'4K 허용\', 기본 꺼짐)이 있을 때만 — 없으면 낮추지 않고 거절한다. 4K 는 같은 길이 1080p 의 약 1.6배 값이다.',
       '1080p · 4K 는 HEVC 10-bit — mov(기본)는 4:4:4 라 일부 편집기·플레이어가 못 열고, mp4 는 4:2:0 이라 더 잘 열린다.'] },
   // ── Seedance 2.5 Flash (BytePlus 정식 출시 2026-11-15) — 2.5 와 같은 기능을 더 싸게, 대신 720p 까지 · 초안 없음 · 레퍼런스 적게 ──
   // 문서(seedance-2-5 튜토리얼 · model-list · model-pricing, 2026-11-16 확인):
@@ -2559,7 +2559,7 @@ export function fallbackResolution(model: string): string {
 }
 
 // Structural ∩ policy. 4k is gated only for models in FOUR_K_GRANTS (model-access.ts) — 26.11.1801~ that is Seedance 2.5,
-// on the billing project's sheet column F ('2.5 4K 허용', default off). Every other model with 4k structurally (2.0, Omni)
+// on the billing project's sheet column F ('4K 허용', default off). Every other model with 4k structurally (2.0, Omni)
 // offers it to everyone: 2.0 4K was opened to all (사용자 11/18 "2.0 4k 는 이제 그냥 풀고"), and Omni bills to Google on a
 // different key so the BytePlus credit gate never applied to it (owner's call, 2026-08-28). Fast/Mini/Flash still can't
 // gain 4k — it isn't in their structural list.
@@ -2612,7 +2612,7 @@ export interface BillingProject {
   status: string;
   allow4k?: boolean;    // 옛 필드(2.0 4K 권한) — 26.11.1801~ 읽지 않는다. GAS 는 옛 앱을 위해 늘 true 로 준다
   allow25?: boolean;
-  allow4k25?: boolean;  // 2.5 4K 권한 — 시트 F열 '2.5 4K 허용'(기본 꺼짐, 26.11.1801~)
+  allow4k25?: boolean;  // 4K 권한 — 시트 F열 '4K 허용'(기본 꺼짐, 26.11.1801~)
 }
 export function billingKeyOf(p: { id?: string; project: string }): string {
   return p.id ? String(p.id) : 'name:' + p.project;

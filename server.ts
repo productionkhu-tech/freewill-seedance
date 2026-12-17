@@ -2195,7 +2195,7 @@ async function startServer() {
       billing: agentScreen.billing ?? null,               // 과금 프로젝트 선택 — null 이면 아직 안 고름
       allowedModels: agentScreen.allowedModels ?? null,   // 그 과금 프로젝트로 지금 쓸 수 있는 모델
       fourK: !!agentScreen.fourK,                         // 2.0 4K — 26.11.1801~ 화면이 늘 true(누구나). 옛 화면(≤1702)은 옛 뜻(그 코드의 4K 권한)
-      fourK25: !!agentScreen.fourK25,                     // 2.5 4K 권한(시트 F열 '2.5 4K 허용', 26.11.1801~)
+      fourK25: !!agentScreen.fourK25,                     // 4K 권한(시트 F열 '4K 허용', 26.11.1801~)
       generating: !!agentScreen.generating,
       // false = 코드 목록(시트)을 아직 못 받아 요청을 가져가지 않는다 — 기다리는 이유를 말할 때(화면이 들른 적 없으면 null).
       billingReady: agentScreen.billingReady ?? null,
@@ -3461,12 +3461,12 @@ async function startServer() {
         console.warn(`[Billing] 종료 · 목록에 없는 코드로 생성 요청 — 거절 (${billingProject || '-'} id=${billingProjectId || '-'} status=${row?.status ?? '없음'})`);
         return { status: 403, message: `프로젝트 코드 "${row?.project || billingProject || ''}" 가 종료됐거나 시트 목록에 없어 보내지 않았습니다. 설정 패널 맨 위 "프로젝트 코드" 를 다시 골라 주세요.` };
       }
-      // 4K 는 FOUR_K_GRANTS 의 모델만 묻는다(26.11.1801~ — 2.5 만, 시트 F열 '2.5 4K 허용' → allow4k25). 2.0 4K 는 누구나.
+      // 4K 는 FOUR_K_GRANTS 의 모델만 묻는다(26.11.1801~ — 2.5 만, 시트 F열 '4K 허용' → allow4k25). 2.0 4K 는 누구나.
       // 초안 → 본편도 같은 길이다(본문의 model 이 2.5, resolution 이 '4k').
       const fourKGrant = FOUR_K_GRANTS[model];
       if (resolution === '4k' && fourKGrant && row[fourKGrant] !== true) {
-        console.warn(`[Billing] 2.5 4K 권한 없는 코드로 4K 요청 — 거절 (${row.project})`);
-        return { status: 403, message: `"${row.project}" 는 2.5 4K 권한이 없어 보내지 않았습니다(크레딧 시트 F열 · 2.5 4K 허용). 해상도를 낮춰 다시 보내 주세요.` };
+        console.warn(`[Billing] 4K 권한 없는 코드로 4K 요청 — 거절 (${row.project})`);
+        return { status: 403, message: `"${row.project}" 는 4K 권한이 없어 보내지 않았습니다(크레딧 시트 F열 · 4K 허용). 해상도를 낮춰 다시 보내 주세요.` };
       }
     }
     // Gated models (2.5) must be granted to the SELECTED billing project. Checked here,

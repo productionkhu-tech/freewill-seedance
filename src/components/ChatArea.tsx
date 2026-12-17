@@ -1105,7 +1105,7 @@ export function draftLeftLabel(expiresAt: number, now = Date.now()): string {
 // 잠자기에서 깨면 타이머가 늦을 수 있어 길어도 1시간마다 다시 본다. 누를 때도 makeFinalFromDraft 가 한 번 더 막는다.
 function DraftFinalButton({ msg, made = [], onMake }: { msg: ChatMessage; made?: string[]; onMake: (res: string) => void }) {
   const exp = draftExpiresAt(msg);
-  // 4K 본편(26.11.1801~): 이 초안을 만든 과금 프로젝트(없으면 지금 코드)에 2.5 4K 권한(시트 F열)이 있을 때만 보인다 — makeFinalFromDraft 와 같은 규칙.
+  // 4K 본편(26.11.1801~): 이 초안을 만든 과금 프로젝트(없으면 지금 코드)에 4K 권한(시트 F열)이 있을 때만 보인다 — makeFinalFromDraft 와 같은 규칙.
   // 카드는 memo 지만 이 버튼은 스토어를 직접 구독하므로, 시트에서 권한을 켜고 끄면 60초 확인이 닿는 대로 나타나고 사라진다.
   const can4k = useAppStore(s => {
     const model = resolveModelId(msg.usedSettings?.model || '');
@@ -4209,7 +4209,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     'card.final': async (a) => {
       const { project: p, card: m } = agentFindCard(a.id);
       if (!m.usedSettings?.draft || m.status !== 'succeeded' || !m.taskId) throw new Error('완성된 초안(Draft) 카드만 본편을 만들 수 있습니다');
-      // resolution: '1080p'(기본) | '4k'(26.11.1801~, 2.5 4K 권한이 있을 때만 — 없으면 makeFinalFromDraft 가 낮추지 않고 거절)
+      // resolution: '1080p'(기본) | '4k'(26.11.1801~, 4K 권한이 있을 때만 — 없으면 makeFinalFromDraft 가 낮추지 않고 거절)
       const r = agentText(a.resolution, 'resolution', { max: AGENT_LIMITS.short })?.toLowerCase() || undefined;
       if (r !== undefined && !(DRAFT_FINAL_RESOLUTIONS as readonly string[]).includes(r)) throw new Error(`resolution 은 ${DRAFT_FINAL_RESOLUTIONS.join(' 또는 ')} 입니다`);
       const id = await agentMakeFinal(m.taskId, m, r);
@@ -4419,10 +4419,10 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
       warn(`프로젝트 코드 "${bill.project}" 는 ${MODELS.find(m => m.id === model)?.name || '이 모델'} 권한이 없습니다.`);
       return;
     }
-    // 4K 본편은 그 코드의 2.5 4K 권한(시트 F열)이 있어야 한다 — 낮춰 1080p 로 보내지 않는다(값이 다르다). 서버도 한 번 더 막는다.
+    // 4K 본편은 그 코드의 4K 권한(시트 F열)이 있어야 한다 — 낮춰 1080p 로 보내지 않는다(값이 다르다). 서버도 한 번 더 막는다.
     if (target === '4k' && !allowedResolutions(model, isFourKAllowed({ billingProjectKey: bill.key, billingProjects: st.billingProjects })).includes('4k')) {
-      warn(`프로젝트 코드 "${bill.project}" 는 2.5 4K 권한이 없어 4K 본편을 만들지 않았습니다.
-(크레딧 시트 F열 · 2.5 4K 허용)`);
+      warn(`프로젝트 코드 "${bill.project}" 는 4K 권한이 없어 4K 본편을 만들지 않았습니다.
+(크레딧 시트 F열 · 4K 허용)`);
       return;
     }
 
@@ -4491,7 +4491,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
             const why = d && Date.now() > draftExpiresAt(d) ? 'Draft 를 본편으로 만들 수 있는 기간이 지나 보내지 않았습니다.'
               : !live ? '보내는 사이 프로젝트 코드가 종료됐거나 목록에서 빠져 보내지 않았습니다.'
               : !isModelAllowed(model, scope) ? '보내는 사이 이 모델 권한이 풀려 보내지 않았습니다.'
-              : target === '4k' && !allowedResolutions(model, isFourKAllowed(scope)).includes('4k') ? '보내는 사이 2.5 4K 권한이 풀려 보내지 않았습니다.' : '';
+              : target === '4k' && !allowedResolutions(model, isFourKAllowed(scope)).includes('4k') ? '보내는 사이 4K 권한이 풀려 보내지 않았습니다.' : '';
             if (why) { failFinal(`${why}\n\n(BytePlus 대기열을 기다리던 중이었어요 — 거절된 요청은 과금이 없어요)`, 'none'); return 'end'; }
             try { return await postFinal(); } catch (e: any) { failFinal(e?.message || String(e)); return 'end'; }
           },

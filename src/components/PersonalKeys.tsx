@@ -10,8 +10,11 @@ type Which = 'byteplus' | 'gemini' | 'r2' | 'happywan' | 'atlas' | 'minimax' | '
 type Route = 'direct' | 'atlas';
 
 // 생성할 키가 없나 — 보내는 길마다 다르다(26.12.9~). 원천 길은 BytePlus · HappyWan · MiniMax(26.12.12~) 중 하나, Atlas 길은 Atlas 키.
+// Kling 은 출시 예정(KL_PERSONAL_OPEN=false)인 동안 키가 있어도 만들 수 없다 — '키 있음' 으로 세면 Kling 키만 넣은 사람에게 배너가 사라진다(12/17).
+const klCounts = (s: PersonalKeyStatus) => KL_PERSONAL_OPEN && !!s.kling?.set;
+const KL_HINT = KL_PERSONAL_OPEN ? ' · Kling' : '';
 const keyMissing = (s: PersonalKeyStatus | null): boolean => !!s && !s.pending
-  && (s.route === 'atlas' ? !s.atlas?.set : !s.byteplus.set && !s.happywan?.set && !s.minimax?.set && !s.kling?.set);
+  && (s.route === 'atlas' ? !s.atlas?.set : !s.byteplus.set && !s.happywan?.set && !s.minimax?.set && !klCounts(s));
 
 /** 보내는 길 고르기(26.12.9~) — 원천 API / Atlas Cloud. 누르는 즉시 서버 '내 키' 파일에 저장된다(껐다 켜도 그대로). */
 function RouteToggle({ route, onError }: { route: Route; onError?: (m: string) => void }) {
@@ -89,7 +92,7 @@ export function PersonalKeysCard() {
             )}
             <Chip on={s.r2.set} label="R2" detail={s.r2.set ? ` ${s.r2.bucket}` : ' 레퍼런스용'} />
           </div>
-          {missing && <p className="text-[11px] text-amber-600">{route === 'atlas' ? '본인 Atlas Cloud 키를 넣어야 생성할 수 있어요.' : '본인 BytePlus(시댄스) · HappyWan(알리바바) · MiniMax · Kling 키 중 하나를 넣어야 생성할 수 있어요.'}</p>}
+          {missing && <p className="text-[11px] text-amber-600">{route === 'atlas' ? '본인 Atlas Cloud 키를 넣어야 생성할 수 있어요.' : `본인 BytePlus(시댄스) · HappyWan(알리바바) · MiniMax${KL_HINT} 키 중 하나를 넣어야 생성할 수 있어요.`}</p>}
           {!missing && !s.r2.set && <p className="text-[11px] text-black/45 dark:text-white/45">R2 가 없으면 레퍼런스 없이(텍스트 → 영상)만 보낼 수 있어요.</p>}
         </>
       )}
@@ -118,7 +121,7 @@ export function PersonalKeyBanner() {
       <KeyRound size={16} className="shrink-0 text-amber-600" />
       <span className="text-[13px] leading-snug flex-1">{atlas
         ? <>보내는 길이 Atlas Cloud 예요. 생성하려면 <b>본인 Atlas Cloud 키</b>를 넣어 주세요.</>
-        : <>개인판이에요. 생성하려면 <b>본인 BytePlus 키</b>(또는 HappyWan · MiniMax · Kling 키)를 넣어 주세요.</>}</span>
+        : <>개인판이에요. 생성하려면 <b>본인 BytePlus 키</b>(또는 HappyWan · MiniMax{KL_HINT} 키)를 넣어 주세요.</>}</span>
       <button onClick={openPersonalKeys} className="shrink-0 text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 active:scale-95 transition-all">키 넣기</button>
     </div>
   );

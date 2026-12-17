@@ -50,14 +50,15 @@ export const MODEL_GRANTS: Record<string, 'allow25'> = {
  * model id → the tracker field that must be true for the SELECTED billing project before this model may render 4K.
  * Absent = 4K is open to everyone on that model (if the model has 4K at all).
  *
- * 26.11.1801~ (사용자 11/18 "2.0 4k 는 이제 그냥 풀고 2.5 4k 는 우리 시트에서 관리"): 시트 Project_Status F열이 '2.5 4K' 스위치다.
- * GAS 는 F 가 정확히 '2.5 4K 허용' 일 때만 allow4k25:true 를 준다 — 기본 꺼짐(빈칸 · '-' · 옛 값 '4K 허용' 모두 꺼짐).
+ * 26.11.1801~ (사용자 11/18 "2.0 4k 는 이제 그냥 풀고 2.5 4k 는 우리 시트에서 관리"): 시트 Project_Status F열이 4K 스위치다.
+ * 12/17~ (GAS v78, 사용자 결정) F열 글자는 '4K 허용' — 2.6 4K 도 같은 스위치라 '2.5' 를 뺐다. GAS 는 '4K 허용' · 옛 글자 '4K 허용' 둘 다
+ * allow4k25:true 로 읽는다(빈칸 · '-' 는 꺼짐, 기본 꺼짐). 이름 allow4k25 는 그대로 둔다(앱 · GAS · 시험이 다 이 이름을 읽는다).
  * 옛 필드 allow4k 는 GAS 가 늘 true 로 준다 — 업데이트 안 한 앱(≤26.11.1702)은 그 값으로 2.0 4K 를 막았으므로 그 앱들도 2.0 4K 가 풀린다.
  * 새 앱은 allow4k 를 읽지 않는다. 화면(allowedResolutions)과 서버(server.ts 생성 전 확인)가 이 표 하나를 읽는다.
  */
 export const FOUR_K_GRANTS: Record<string, 'allow4k25'> = {
   'dreamina-seedance-2-5-260628': 'allow4k25',
-  'dreamina-seedance-2-6-261215': 'allow4k25',   // 2.6 4K 도 F열 '2.5 4K 허용' 하나로(26.12.16 준비). 2.6 Flash 는 4K 가 없다.
+  'dreamina-seedance-2-6-261215': 'allow4k25',   // 2.6 4K 도 F열 '4K 허용' 하나로(26.12.16 준비). 2.6 Flash 는 4K 가 없다.
 };
 
 /**
