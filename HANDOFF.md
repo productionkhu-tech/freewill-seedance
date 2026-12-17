@@ -1306,7 +1306,10 @@ MiniMax(§5-11)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 
   2.6 · 2.6 Flash 를 저절로 따로 잡는다 — 대시보드 세션 확인) · 새 프로젝트 기본 모델(2.0 그대로).
 - **시험**: `cases/seedance26` — 같은 설정의 2.5(· 2.5 Flash) 요청과 **모델 이름만 다른지** 모드마다(글→영상 · 1080p · 첫 프레임 · 레퍼런스 ·
   편집 · 연장 · Flash 둘), 480p · 4k 저장값, 4K 권한 끄고 켜기, 2.5 칸을 꺼도 2.6 은 나감(2.5 만 막힘), 에이전트 설명서, Atlas 에 없음.
-- **배포는 `node scripts/ship/ship.mjs --go`**(§2-3 · 회사 앱을 켜 둔 채로 — 프로브가 그 앱을 거친다) — 첫 단계가 아래 프로브(`scripts/ship/probe.mjs`, 모델 · 해상도 · 초안은 `next.json` 의 probe)라
+- **배포는 `node scripts/ship/ship.mjs --go`**(§2-3 · 회사 앱을 켜 둔 채로 — 프로브가 그 앱을 거친다) — 프로브가 통과하면 그대로 공개까지 간다.
+- **12/17 프로브: 두 ID 모두 `404 ModelNotOpen`**("has not activated the model … activate the model service in the Ark Console"). 없는 ID(`…-2-6-999999`)는
+  `InvalidEndpointOrModel.NotFound` 라 **ID 자체는 맞다**. 출시 날 Ark 콘솔에서 두 모델을 활성화(사람이 — 약관 동의)하면 프로브가 통과한다.
+  같은 날 확인: BytePlus 는 모델 → 길이 → 해상도 → 비율 순서로 본다(2.5 Flash 실측 · 1080p 는 거절 = 앱 표와 같음). — 첫 단계가 아래 프로브(`scripts/ship/probe.mjs`, 모델 · 해상도 · 초안은 `next.json` 의 probe)라
   2.6 이 아직 안 열렸으면 아무것도 바꾸지 않고 멈춘다. 표와 다른 것(480p 가 통과 등)은 '확인' 줄로만 알리고 배포는 계속한다(앱이 보수적인 쪽).
 - **API 가 열리면(배포 전)** 무과금 프로브(일부러 틀린 비율을 같이 보내 동기 400 — 앞 칸이 통과했는지만 본다)로:
   ① 모델이 우리 계정에 열렸나(ModelNotOpen 이면 콘솔에서 켬) ② 480p 가 정말 거절되나 ③ `draft:true` 가 거절되나 ④ 2.6 레퍼런스 이미지 31장 · 영상 11개가
