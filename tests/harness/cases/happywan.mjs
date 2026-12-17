@@ -191,6 +191,9 @@ ok('7-2 화면을 못 푸는 원본 → 검은 화면 대신 안내(사본 만�
 const sw = await waitFor(() => inCard(`(() => { const v = c.querySelector('video'); return { note: !!c.querySelector('[data-no-picture]'), w: v ? v.videoWidth : -1 }; })()`), (v) => v && !v.note && v.w > 0, 70000, 1000);
 const swWhy = sw && !sw.note && sw.w > 0 ? null : { previewPuts: (await puts()).filter((p) => /\.preview\.mp4$/.test(p.path)).map((p) => p.path), previewRoute: await fetch(API + '/api/media/' + encodeURIComponent(pr?.task || '') + '/preview', { headers: { Range: 'bytes=0-0' } }).then((r) => r.status).catch((e) => String(e)), allPuts: (await puts()).slice(-6).map((p) => p.path) };
 ok('7-2 사본이 올라오면(20초 늦춤) 15초 안쪽 확인으로 사본으로 바뀌어 화면이 나온다(videoWidth > 0)', sw && !sw.note && sw.w > 0, { sw, why: swWhy });
+// videoWidth 는 메타데이터만으로도 나온다 — 틀어서 정말 디코딩되는지(프레임 수 · 26.12.18 사본이 High 4:4:4 라 못 풀던 일)
+const dec72 = await inCard(`(async () => { const v = c.querySelector('video'); if (!v) return null; v.muted = true; await Promise.race([v.play().catch(() => {}), new Promise((r) => setTimeout(r, 6000))]); await new Promise((r) => setTimeout(r, 2000)); const q = v.getVideoPlaybackQuality(); v.pause(); return { frames: q.totalVideoFrames, t: +v.currentTime.toFixed(2), w: v.videoWidth }; })()`);
+ok('7-2 사본은 정말 풀린다 — 틀면 프레임이 디코딩됨(totalVideoFrames > 0 · 재생 시각이 흐름)', !!dec72 && dec72.frames > 0 && dec72.t > 0, dec72);
 await fakeSet({ previewPutDelayMs: 0 });
 
 // ── 9. HappyWan Prime 4K · HDR (26.12.18~, 문서 12/17 — 4K 는 prime 만 · mp4 만 · dynamic_range hdr 은 4K 에서만) ──

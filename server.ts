@@ -2797,8 +2797,8 @@ async function startServer() {
     const notArchived = () => {
       const pick = (id: string) => archiveState(id);
       const st = [pick(indexId), pick(taskId)].find(x => x === 'archived' || x === 'gave_up') || pick(taskId);
-      if (st === 'archived' && !PERSONAL) return res.status(503).json({ error: `보관함(NCP)에 지금 닿지 못했어요 — 잠시 뒤 다시 시도해 주세요.${lastNcpError() ? ` (${lastNcpError()})` : ''}`, code: 'archive_unavailable', archive: st });
-      if (st === 'gave_up' && !PERSONAL) return res.status(409).json({ error: '아직 보관하지 못했어요 — 원본을 끝내 받지 못했습니다. 다시 시도해 주세요.', code: 'archive_gave_up' });
+      if (st === 'archived' && !PERSONAL) return res.status(503).set('Cache-Control', 'no-store').json({ error: `보관함(NCP)에 지금 닿지 못했어요 — 잠시 뒤 다시 시도해 주세요.${lastNcpError() ? ` (${lastNcpError()})` : ''}`, code: 'archive_unavailable', archive: st });
+      if (st === 'gave_up' && !PERSONAL) return res.status(409).set('Cache-Control', 'no-store').json({ error: '아직 보관하지 못했어요 — 원본을 끝내 받지 못했습니다. 다시 시도해 주세요.', code: 'archive_gave_up' });
       return res.status(404).json({ error: 'not archived', code: 'not_archived', archive: st });
     };
     if (!url && (mm || kl)) url = await freshOf();
