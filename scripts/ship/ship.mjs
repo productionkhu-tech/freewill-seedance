@@ -132,15 +132,12 @@ if (GO) {
 const work = path.join(os.tmpdir(), 'seedance-ship', ver + (GO ? '' : '-rehearsal'));
 LOG = path.join(os.tmpdir(), 'seedance-ship', `${ver}${GO ? '' : '-rehearsal'}.log`);
 fs.mkdirSync(path.dirname(work), { recursive: true });
-if (fs.existsSync(work)) fs.rmSync(work, { recursive: true, force: true });
-fs.mkdirSync(work, { recursive: true });
-const tar = work + '.tar';
-mustGit('archive', '--format=tar', '-o', tar, sha);
-// 윈도우 tar(bsdtar)를 쓴다 — Git Bash 의 GNU tar 는 'C:\…' 를 원격 호스트로 읽는다.
-const TAR = fs.existsSync('C:\\Windows\\System32\\tar.exe') ? 'C:\\Windows\\System32\\tar.exe' : 'tar';
-const tx = run(TAR, ['-xf', tar, '-C', work]);
-fs.rmSync(tar, { force: true });
-if (tx.code) stop('사본 풀기 실패 — ' + tx.out.slice(0, 300));
+// 사본 = 그 커밋만 꺼낸 새 저장소(--shared: 객체는 이 저장소 것을 빌림 · 받기 없음). git archive + tar 는 윈도우 tar 가 한글 파일 이름을 못 풀어
+// (scripts/key-check/시댄스 키 확인.bat 등) 12/17 리허설이 멈췄다. 줄바꿈은 평소 체크아웃과 같게(CRLF).
+fs.rmSync(work, { recursive: true, force: true });
+{ const c = run('git', ['clone', '-q', '--shared', '--no-checkout', REPO, work]); if (c.code) stop('사본 만들기 실패 — ' + c.out.trim().slice(0, 300)); }
+{ const c = run('git', ['-C', work, '-c', 'core.autocrlf=true', 'checkout', '-q', '--detach', sha]); if (c.code) stop('사본 체크아웃 실패 — ' + c.out.trim().slice(0, 300)); }
+if (run('git', ['-C', work, 'rev-parse', 'HEAD']).out.trim() !== sha) stop('사본이 그 커밋이 아님');
 if (!GO) bump(work);   // 리허설은 사본에서만 버전을 올린다(저장소 · 커밋 그대로)
 say(`✓ 사본 ${work} (커밋 ${sha.slice(0, 7)}${GO ? '' : ' + 사본에서만 버전'})`);
 const blog = LOG.replace(/\.log$/, '-build.log');

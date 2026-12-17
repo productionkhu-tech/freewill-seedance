@@ -100,7 +100,7 @@ BytePlus Seedance + Gemini Omni Flash 로 영상을 만드는 사내 도구.
 
 **26.12.17~ 아래 절차는 저장소의 `scripts/ship/` 이 한 줄로 한다**(그전엔 판마다 scratchpad 에 bump · build · asarcheck · release-gh 를 새로 짰고, 임시 폴더 정리로 세 번 지워져 대화 기록에서 되살렸다):
 - `node scripts/ship/ship.mjs` — **리허설**: 출발 확인(커밋 안 된 변경 없음 · 이 가지가 origin/main 을 품음) → 새 모델 프로브(`probe.mjs`, 과금 없음) → 오늘 날짜(KST) 버전 계산 →
-  `git archive` 사본(`%TEMP%\seedance-ship\<버전>-rehearsal`)에 버전만 올려 npm ci · 빌드 · 회사판 · 개인판 패키징 → 설치본 대조(`asarcheck.cjs`). 저장소 · 원격은 안 바뀐다.
+  그 커밋만 꺼낸 사본(`git clone --shared` + 체크아웃 · `%TEMP%\seedance-ship\<버전>-rehearsal` — git archive + 윈도우 tar 는 한글 파일 이름을 못 푼다)에 버전만 올려 npm ci · 빌드 · 회사판 · 개인판 패키징 → 설치본 대조(`asarcheck.cjs`). 저장소 · 원격은 안 바뀐다.
 - `node scripts/ship/ship.mjs --go` — **실제**: 위 + 버전 커밋(package.json · HANDOFF 첫 줄 — 빌드보다 먼저) → 그 커밋의 사본에서 빌드 · 패키징 · 대조 → `git push origin <커밋>:main`(GH_TOKEN 헬퍼) →
   `publish.mjs` 회사판 · 개인판(초안 → 업로드 → 다시 받아 바이트 비교 → 공개 → 확인) → 로컬 main 체크아웃이 깨끗하면 앞으로 감기. 어느 단계든 실패하면 그 앞까지만 하고 멈춘다.
 - 옵션 `--skip-probe` · `--key-file <BytePlus 키 파일>`(프로브용 — 없으면 환경 변수 SEEDANCE_API_KEY, 그것도 없으면 **이 PC 에 켜 둔 회사 앱**(127.0.0.1:3000 `/api/byteplus/tasks`)을
