@@ -1,5 +1,7 @@
 // 무과금 프로브 — 새 BytePlus 모델이 우리 계정에 열렸나 · 표에 적은 해상도 · 초안이 맞나(HANDOFF §5-13).
-// 요청마다 일부러 틀린 값 둘(비율 7:3 · 길이 99초)을 같이 보내 늘 동기 400 으로 끝나게 한다 — 작업이 만들어지지 않으니 과금이 없다
+// 요청마다 일부러 틀린 비율(99:1 — 11/17 2.5 4K 프로브와 같은 핀)을 보내 늘 동기 400 으로 끝나게 한다 — 작업이 만들어지지 않으니 과금이 없다
+// BytePlus 는 모델 → 길이 → 해상도 → 비율 순서로 본다(12/17 2.5 Flash 실측). 그래서 모델이 열렸나는 길이 99초 핀까지 둘로,
+// 해상도 · 초안은 길이를 정상값으로 두고 비율 핀 하나로 본다(길이 핀이 있으면 해상도 오류가 가려진다).
 // (BytePlus 는 만들기 전에 값을 본다 · 생성 직후 취소는 무료가 아니므로 '만들고 지우기'는 쓰지 않는다).
 // 오류 글이 어느 칸을 탓하는지로 앞 칸(모델 · 해상도 · 초안)이 통과했는지 본다. 모델이 안 열렸으면(ModelNotOpen · NotFound) 실패로 끝난다.
 // 사용: node scripts/ship/probe.mjs [--key-file <파일>] [--project <프로젝트 코드 이름>]
@@ -43,7 +45,7 @@ if (!KEY) {
 }
 
 async function probe(model, extra) {
-  const body = { model, content: [{ type: 'text', text: 'probe — 일부러 틀린 비율 · 길이로 400 을 받는 확인 요청' }], ratio: '7:3', duration: 99, watermark: false, ...extra };
+  const body = { model, content: [{ type: 'text', text: 'probe — 일부러 틀린 비율로 400 을 받는 확인 요청' }], ratio: '99:1', duration: 99, watermark: false, ...extra };
   const r = viaApp
     ? await fetch(APP + '/api/byteplus/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, project: viaApp.project, ...(viaApp.project_id ? { project_id: viaApp.project_id } : {}) }), signal: AbortSignal.timeout(60000) })
     : await fetch(URL_, { method: 'POST', headers: { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30000) });
@@ -62,7 +64,7 @@ const blames = (x, word) => new RegExp(word, 'i').test(x.msg) || new RegExp(word
 
 let fail = 0, warnN = 0;
 const ok = (c, m, x) => { if (!c) fail++; console.log(`${c ? '  ok  ' : '  FAIL'} ${m}${x ? ` — ${x.st} ${x.code}: ${x.msg}` : ''}`); };
-const note = (c, m, x) => { if (!c) warnN++; console.log(`${c ? '  ok  ' : '  확인'} ${m}${x ? ` — ${x.st} ${x.code}: ${x.msg}` : ''}`); };
+const note = (c, m, x) => { if (x?.code === 'CREATED') { console.log('  FAIL 비율 핀을 받아 작업이 만들어짐 — 프로브를 멈춤', x.msg); process.exit(1); } if (!c) warnN++; console.log(`${c ? '  ok  ' : '  확인'} ${m}${x ? ` — ${x.st} ${x.code}: ${x.msg}` : ''}`); };
 
 for (const m of P.models) {
   console.log(`· ${m.id}`);
@@ -71,15 +73,15 @@ for (const m of P.models) {
   ok(base.st === 400 && fromBP(base) && !closed(base), `모델이 우리 계정에 열림(BytePlus 의 400 이고 까닭이 모델이 아님)`, base);
   if (closed(base) || base.st !== 400 || !fromBP(base)) continue;
   for (const res of m.res) {
-    const x = await probe(m.id, { resolution: res });
+    const x = await probe(m.id, { resolution: res, duration: m.dur || 5 });
     note(fromBP(x) && !blames(x, 'resolution'), `해상도 ${res} 통과(앱 표에 있음)`, x);
   }
   for (const res of m.notRes || []) {
-    const x = await probe(m.id, { resolution: res });
+    const x = await probe(m.id, { resolution: res, duration: m.dur || 5 });
     note(fromBP(x) && blames(x, 'resolution'), `해상도 ${res} 거절(앱 표에 없음 — 받아 주면 앱이 보수적인 것뿐)`, x);
   }
   if (m.draft === false) {
-    const x = await probe(m.id, { resolution: m.res[0], draft: true });
+    const x = await probe(m.id, { resolution: m.res[0], duration: m.dur || 5, draft: true });
     note(fromBP(x) && blames(x, 'draft'), '초안(draft) 거절(앱은 초안 없음으로 둠)', x);
   }
 }
