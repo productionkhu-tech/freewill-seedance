@@ -374,6 +374,91 @@ const cAg = await cards(pAg, 'DUAL-AG');
 ok('8-2 에이전트 작업(동시 생성 켜진 프로젝트 · 둘이 맞는 설정) → BytePlus 1 · 알리바바 0 · 카드 1 · pair 없음 · 동시 생성 값은 그대로', fitAg.length === 0 && job.st === 200 && (await bpReqs('DUAL-AG')).length === 1 && (await hwReqs('DUAL-AG')).length === 0
   && cAg.length === 1 && !cAg[0].pair && jEnd?.status === 'done' && await dualOf(pAg) === HW, { st: job.st, err: job.j?.error, fitAg, cAg, status: jEnd?.status });
 
+// ── 11. 둘째 모델만의 칸(12/18 사용자 "FHD 로 뽑고 싶은데 1080p 로 통일이 안 되고 4K 를 해야지만 H3 2K") — 해상도 · 형식 · HDR 을 B 칸에서 따로 ──
+// 11-1 모든 쌍 × 모드 × A 해상도 × B 해상도 · 형식 · HDR 고르기 — 고른 값이 그대로 나가고, 같아야 하는 칸(모드 · 길이 · 비율)은 안 흔들림 · 안 고르면 예전 기본
+const all11 = await S(`const models = M.MODELS.filter(m => !m.soon && !['gemini', 'kling'].includes(M.modelProvider(m.id)) && m.id !== 'magi-2').map(m => m.id);
+  const bad = []; let n = 0;
+  for (const A of models) for (const B of models) { if (A === B) continue;
+    for (const mode of M.modelModes(A)) for (const ra of M.allowedResolutions(A, true)) for (const fa of [undefined, ...M.modelOutputFormatsAt(A, ra)]) {
+      const a = { ...M.defaultSettings, model: A, mode, resolution: ra, ratio: M.modelRatiosFor(A, mode)[0], duration: Math.max(4, M.modelDurationRange(A)[0]), output_format: fa, dynamic_range: undefined };
+      const base = M.dualFit(a, B, [], { allow4k: true });
+      const defRes = M.clampResolution(B, ra, true);
+      if (base.settings.resolution !== defRes) bad.push(['기본 해상도', A, B, ra, base.settings.resolution, defRes]);
+      const sameMaker = M.modelProvider(A) === M.modelProvider(B);
+      const fb = M.resolveOutputFormat(B, base.settings.output_format, base.settings.resolution), fDef = M.resolveOutputFormat(B, undefined, base.settings.resolution);
+      if (!sameMaker && fb !== fDef) bad.push(['다른 회사 형식 따라감', A, B, fa, fb, fDef]);
+      if (base.settings.dynamic_range) bad.push(['HDR 이 저절로', A, B, ra]);
+      for (const rb of M.allowedResolutions(B, true)) for (const fbp of [undefined, ...M.modelOutputFormatsAt(B, rb)]) for (const hp of [undefined, 'sdr', 'hdr']) {
+        n++;
+        const fit = M.dualFit(a, B, [], { allow4k: true }, { resolution: rb, output_format: fbp, dynamic_range: hp });
+        const b = fit.settings;
+        if (b.resolution !== rb) bad.push(['고른 해상도', A, B, rb, b.resolution]);
+        const fOut = M.resolveOutputFormat(B, b.output_format, b.resolution);
+        if (!M.modelOutputFormatsAt(B, b.resolution).includes(fOut) && M.modelOutputFormatsAt(B, b.resolution).length) bad.push(['못 받는 형식', A, B, rb, fOut]);
+        if (fbp && fOut !== fbp) bad.push(['고른 형식', A, B, rb, fbp, fOut]);
+        if ((b.dynamic_range === 'hdr') !== (hp === 'hdr' && M.modelHdrAt(B, rb))) bad.push(['HDR', A, B, rb, hp, b.dynamic_range]);
+        if (b.mode !== base.settings.mode || b.duration !== base.settings.duration || (!fit.reasons.length && b.ratio !== base.settings.ratio)) bad.push(['같아야 하는 칸이 흔들림', A, B, rb]);
+        if (JSON.stringify(fit.reasons) !== JSON.stringify(base.reasons) && !/비율/.test(fit.reasons[0] || '')) bad.push(['막힘이 달라짐', A, B, rb, fit.reasons[0], base.reasons[0]]);
+      }
+    }
+  }
+  return JSON.stringify({ n, bad: bad.slice(0, 12), nb: bad.length });`).then(JSON.parse);
+ok('11-1 모든 쌍 · 모드 · 해상도 · 형식 · HDR 고르기: 고른 값 그대로 · 안 고르면 예전 기본(한 칸 내림) · 다른 회사 형식은 안 따라감 · HDR 저절로 안 켜짐 · 모드 · 길이 · 비율 안 흔들림',
+  all11.n > 1000 && all11.nb === 0, all11);
+// 11-2 화면 — Seedance 2.6 1080p + MiniMax H3: B 해상도 칸 기본 768p · 목록 768p · 2K · 2K 를 고르면 B 만 2K(A 는 1080p)
+const p11 = await newProject('DUALPICK');
+await setS(p11, { mode: 'text_to_video', resolution: '1080p', output_format: undefined }); await panelClear(p11); await setDual(p11, H3); await focus(p11);
+const ownRes = () => main.ev(`(() => { const b = document.querySelector('[data-dual-res] button'); return b ? b.textContent.trim() : ''; })()`);
+const pickIn = (sel, name) => main.ev(`(async () => { const box = document.querySelector(${J(sel)}); const btn = box && box.querySelector('button'); if (!btn) return 'no-box'; btn.click(); await new Promise(r => setTimeout(r, 400));
+  const o = [...box.querySelectorAll('button')].slice(1).find(x => x.textContent.trim() === ${J(name)}); if (!o) { const names = [...box.querySelectorAll('button')].slice(1).map(x => x.textContent.trim()); btn.click(); return 'no-opt:' + names.join('/'); } o.click(); await new Promise(r => setTimeout(r, 400)); return 'ok'; })()`);
+const optNames = (sel) => main.ev(`(async () => { const box = document.querySelector(${J(sel)}); const btn = box && box.querySelector('button'); if (!btn) return '[]'; btn.click(); await new Promise(r => setTimeout(r, 400));
+  const names = [...box.querySelectorAll('button')].slice(1).map(x => x.textContent.trim()); btn.click(); await new Promise(r => setTimeout(r, 300)); return JSON.stringify(names); })()`).then(JSON.parse);
+const r112a = await waitFor(ownRes, (v) => !!v, 5000);
+const n112 = await optNames('[data-dual-res]');
+const pk112 = await pickIn('[data-dual-res]', '2K');
+const st112 = await S(`const p = S.getState().projects.find(x => x.id === ${J(p11)}); return JSON.stringify({ pick: p.dualPick || null, a: p.settings.resolution, inSettings: 'dualPick' in p.settings });`).then(JSON.parse);
+const sum112 = await waitFor(async () => ({ a: await txt('[data-dual-summary-line="a"]'), b: await txt('[data-dual-summary-line="b"]') }), (x) => /2K/.test(x.b), 5000);
+ok('11-2 B 해상도 칸: 기본 768p · 목록 768p · 2K · 2K 고르면 dualPick 2k · A 는 1080p 그대로 · 요약 B 2K / A 1080p · 설정(usedSettings 자리)엔 안 들어감',
+  r112a === '768p' && J(n112) === J(['768p', '2K']) && pk112 === 'ok' && st112.pick?.resolution === '2k' && st112.a === '1080p' && !st112.inSettings && /2K/.test(sum112.b) && /1080p/.test(sum112.a),
+  { r112a, n112, pk112, st112, sum112 });
+// 11-3 보내기 — BytePlus 1080p · MiniMax 2K · 카드 usedSettings 도 그 값
+const b113 = await snap();
+await typeSend(p11, 'DUAL-PICK 해 질 녘 바닷가를 달리는 개');
+const bp113 = (await waitFor(() => bpReqs('DUAL-PICK'), (r) => r.length >= 1, 30000))[0];
+const mm113 = (await waitFor(() => mmReqs('DUAL-PICK'), (r) => r.length >= 1, 30000))[0];
+await settle(p11, 'DUAL-PICK', 2);
+const us113 = await S(`const pr = S.getState().projects.find(x => x.id === ${J(p11)}); return JSON.stringify(pr.messages.filter(m => m.role === 'system' && (m.promptText || '').includes('DUAL-PICK')).map(m => ({ model: m.usedSettings?.model, res: m.usedSettings?.resolution, pair: !!m.pair })));`).then(JSON.parse);
+ok('11-3 보내면 BytePlus resolution 1080p · MiniMax resolution 2K · 카드 둘 다 짝 · usedSettings 1080p / 2k',
+  bp113?.resolution === '1080p' && mm113?.resolution === '2K' && us113.length === 2 && us113.every((x) => x.pair) && us113.some((x) => x.model === S26 && x.res === '1080p') && us113.some((x) => x.model === H3 && x.res === '2k'),
+  { bpRes: bp113?.resolution, mmRes: mm113?.resolution, us113, b113 });
+// 11-4 A 해상도를 바꿔도 B 의 고른 값은 그대로 · B 모델을 바꾸면 고른 값은 지워짐(다른 모델 값)
+await S(`S.getState().updateProjectSettings(${J(p11)}, { resolution: '720p' }); return 1;`); await sleep(500);
+const r114a = await ownRes();
+await setDual(p11, HW); await sleep(500);
+const st114 = await S(`const p = S.getState().projects.find(x => x.id === ${J(p11)}); return JSON.stringify({ pick: p.dualPick || null, d: p.dualModel });`).then(JSON.parse);
+const r114b = await ownRes();
+ok('11-4 A 를 720p 로 내려도 B(H3)는 2K 그대로 · B 를 HappyWan 으로 바꾸면 고른 값 지움 · B 해상도 = A 720p', r114a === '2K' && st114.d === HW && !st114.pick && r114b === '720p', { r114a, st114, r114b });
+// 11-5 형식 — A Seedance mov(직접 고름) + B HappyWan: B 는 HappyWan 기본 mp4(mov = ProRes 1GB 로 안 따라감) · B 칸에서 mov 를 고르면 그때만
+await S(`S.getState().updateProjectSettings(${J(p11)}, { output_format: 'mov', resolution: '1080p' }); return 1;`); await sleep(500);
+const f115a = await main.ev(`(() => { const b = document.querySelector('[data-dual-fmt] button'); return b ? b.textContent.trim() : ''; })()`);
+const fit115a = await S(`const p = S.getState().projects.find(x => x.id === ${J(p11)}); const f = M.dualFit(p.settings, p.dualModel, p.assets, { allow4k: true }, p.dualPick); return M.resolveOutputFormat(f.settings.model, f.settings.output_format, f.settings.resolution);`);
+const pk115 = await pickIn('[data-dual-fmt]', 'mov');
+const fit115b = await S(`const p = S.getState().projects.find(x => x.id === ${J(p11)}); const f = M.dualFit(p.settings, p.dualModel, p.assets, { allow4k: true }, p.dualPick); return M.resolveOutputFormat(f.settings.model, f.settings.output_format, f.settings.resolution);`);
+ok('11-5 A Seedance mov + B HappyWan → B 기본 mp4(ProRes mov 로 안 따라감) · B 칸에서 mov 를 고르면 mov', f115a === 'mp4' && fit115a === 'mp4' && pk115 === 'ok' && fit115b === 'mov', { f115a, fit115a, pk115, fit115b });
+// 11-6 HDR — B HappyWan Prime: B 4K 에서만 HDR 칸 · 켜면 B 만 hdr · B 를 1080p 로 내리면 칸이 사라지고 hdr 도 안 나감
+await setDual(p11, 'happywan-prime'); await sleep(500);
+const h116a = await q('[data-dual-hdr]');
+const pk116 = await pickIn('[data-dual-res]', '4K');
+const h116b = await waitFor(() => q('[data-dual-hdr]'), (v) => v, 4000);
+await click('[data-dual-hdr-option="hdr"]'); await sleep(400);
+const fit116 = await S(`const p = S.getState().projects.find(x => x.id === ${J(p11)}); const f = M.dualFit(p.settings, p.dualModel, p.assets, { allow4k: true }, p.dualPick); return JSON.stringify({ res: f.settings.resolution, hdr: f.settings.dynamic_range || '', aHdr: p.settings.dynamic_range || '' });`).then(JSON.parse);
+await pickIn('[data-dual-res]', '1080p');
+const h116c = await q('[data-dual-hdr]');
+const fit116c = await S(`const p = S.getState().projects.find(x => x.id === ${J(p11)}); const f = M.dualFit(p.settings, p.dualModel, p.assets, { allow4k: true }, p.dualPick); return f.settings.dynamic_range || '';`);
+ok('11-6 B Prime: 1080p 엔 HDR 칸 없음 · B 4K 고르면 생김 · 켜면 B 만 hdr(A 는 그대로) · B 를 1080p 로 내리면 칸 사라지고 hdr 안 나감',
+  !h116a && pk116 === 'ok' && h116b && fit116.res === '4k' && fit116.hdr === 'hdr' && !fit116.aHdr && !h116c && fit116c === '', { h116a, pk116, h116b, fit116, h116c, fit116c });
+await setDual(p11, undefined);
+
 // ── 10. 짝 표시는 제공처까지 안 감(헤더) · 화면 오류 0 ──
 ok('10 x-seedance-pair 헤더가 가짜 제공처에 닿은 적 없음(앱 서버에서 멈춤)', (await rows()).hdr.length === 0, (await rows()).hdr);
 // R2 붙잡기 — 보낸 짝마다 붙잡고(파일 3) · 놓기('end')는 붙잡기 답이 온 뒤에 나감

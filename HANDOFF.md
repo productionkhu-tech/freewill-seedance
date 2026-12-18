@@ -1016,7 +1016,7 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **시험**: `cases/happywan` 7-2(ProRes 원본 → 안내 → 사본 20초 늦게 올라오면 바뀜) · 가짜 보관함은 ProRes 작업만 HEAD 에 답하고 사본을 담아 내준다
   (다른 작업은 예전처럼 보관이 실패하는 채로 — 기존 시험이 그 상태로 짜여 있다) · break-check 두 자리(둘 다 잡음).
 
-### 5-9-2. HappyWan Prime 4K · HDR (26.12.18~ — 가지 `release-26`, 진짜 키로 한 편도 안 만듦)
+### 5-9-2. HappyWan Prime 4K · HDR (26.12.18~ — 가지 `release-26`, 진짜 한 편 12/18 성공)
 
 - **문서(12/17 갱신 — guide · api-reference · model-pricing 다시 읽음)**: `resolution: "4K"`(대문자 — 앱은 `'4k'` 를 `toUpperCase`) 는 **happywan-prime 만**(표준판에 보내면 오류) ·
   4K 는 **mp4 만**(`output_format` mov 는 '아직' 안 됨) · 4K 결과는 **H.265 10비트** · HDR 은 `parameters.dynamic_range: 'hdr'`(기본 `sdr`, **4K 에서만**) ·
@@ -1042,7 +1042,13 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **DCI · UHD(12/18 넣음)**: MODELS prime `ratios4k: { ratios: ['DCI'], modes: [글→영상, 레퍼런스] }` · store `modelRatios4k` · `ratioFitsAt` · `ratioLabelAt`.
   패널 비율 목록 끝에 `DCI · 17:9`(4K · 그 두 모드에서만), 4K 의 16:9 는 `16:9 · UHD` 로 보인다(UHD 를 따로 두지 않음 — 같은 영상). 4K 를 떠나면(해상도 칸 · 모델 바꾸기 · 불러오기)
   DCI → 16:9, 보낼 때 남아 있으면 16:9 로 + 경고, 서버 `/api/happywan/tasks` 도 한 번 더, 에이전트는 거절(UHD 는 '16:9 로 적어라'). 시험 `cases/happywan` 9-7~9-12.
-- **남은 것**: 진짜 한 편(4K 는 비싸다 — 사용자 승인 뒤) · 실제 파일 크기 · 이 PC 의 HEVC 재생 · 4K 에서 편집 · 연장이 되는지(문서에 없음 · 예시는 720P 뿐 — 지금은 막지 않는다).
+- **진짜 한 편(12/18 · 사용자 승인 · TA Test)**: prime · 글→영상 · 4K · HDR · DCI · 5초 · 소리 끔 — 앱 `sendRequest` 그대로(시험 앱). 만들기 약 4분 · 조회 usage
+  SR 2160 · ratio DCI · dynamic_range hdr · fps 24. 원본 **4096×2160 HEVC Rext · yuv444p10le**(4:2:0 이 아니라 **4:4:4** 10비트) · bt2020 · smpte2084(PQ) · 5초 5.9MB.
+  재생용 사본 H.264 High · yuv420p · 2048×1080 · bt709(톤매핑) · 2.1MB · `/api/media` · `/preview` 206. NCP 보관 1.8초. 시트 usage_sec 보고함(`4k-hdr` · DCI · 출력 5초).
+  ★ 4:4:4 HEVC 는 대부분 PC · 크롬이 못 푼다 → 회사판은 사본으로 보임, **개인판 원천 길(Atlas 길은 4K 없음)은 사본이 없어 카드가 "내려받아 보기" 안내로 갈 수 있음** · 편집 프로그램도 4:4:4 HEVC 지원 확인 필요.
+- **4K 편집 · 연장(12/18 무료 프로브)**: 알리바바는 만들기를 200 으로 받고 뒤에서 검사 — 해상도 검사가 **미디어 받기보다 먼저**(표준판 4K → "resolution 4K is not allowed" ·
+  prime 8K → "must be 480P, 720P, 1080P or 4K"). prime 4K 편집 · 연장은 "media[0]: Foundation FileDownload failed" 로만 실패(1080P 대조와 같음) → **4K 편집 · 연장 허용** — 막지 않는다.
+  프로브 7건 모두 생성 전 실패 · 과금 없음 · 시트 줄 없음. 진짜 4K 편집 · 연장 한 편은 아직 안 만듦(2초 약 한 편 값 — 승인 뒤).
 - **HDR 그림(12/18)**: 원본은 그대로(다운로드 = 진짜 HDR 10비트). 썸네일 · 재생용 사본 · 장면 캡처는 **파일의 color_transfer**(smpte2084 · arib-std-b67)를 보고
   bt709 로 톤매핑(`transcode.ts toneMapFilter` — zscale + tonemap **mobius**. hable 은 100nit 흰색이 약 30% 어두워 바꿈, 실측 평균 밝기 원본 126 · mobius 112 · hable 86).
   카드 · 프로젝트 갤러리 · 전체 갤러리에 `4K · HDR` 배지, 전체 갤러리 해상도 거르기에 '4K HDR' 이 따로.
@@ -1070,6 +1076,13 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   실제로 나갈 비율이 다르거나, `refFit` 이 레퍼런스를 빼거나 막으면 막힘. 해상도 · 형식 · 소리 · Draft · 마지막 프레임 · HDR 은 모델마다 달라도 됨 — 요약 줄 `data-dual-summary` 에 칠해 보임).
   켜져 있으면 비율 · 길이 칸은 둘 다 되는 값만(`dualCommon` — 값을 `settingsForModel` 에 넣어 B 가 그대로 두는지로 판단, 모델 규칙을 손으로 다시 안 씀).
   고른 뒤 안 맞게 되면 빨간 줄 + '동시 생성 끄기'. 첫 모델을 둘째 모델로 바꾸면 맞바꿈(안 맞으면 끔), Omni 로 바꾸거나 초기화하면 끈다. 개수 N = 모델마다 N.
+- **둘째 모델만의 칸(12/18 — 사용자 "FHD 로 뽑고 싶은데 1080p 로 통일이 안 되고 4K 를 해야지만 H3 2K")**: 해상도 · 출력 형식 · HDR 은 모델마다 달라도 되는 칸인데
+  예전엔 첫 모델 값에서 끌어왔다(해상도 = 한 칸 내림 `clampResolution` — H3 는 1080p 가 없어 시댄스 1080p 면 768p, 2K 는 시댄스를 4K 로 올려야만 ·
+  형식 = 첫 모델 형식 그대로 — 시댄스 mov 를 고르면 HappyWan 도 mov = ProRes 4444 1GB · HDR 은 둘째 모델에서 못 켬). 이제 둘째 모델 칸에 그 모델의
+  해상도 · 형식(둘 이상일 때) · HDR(Prime 4K) 칸(`data-dual-res` · `data-dual-fmt` · `data-dual-hdr`) — 고른 값은 `project.dualPick`(둘째 모델이 바뀌면 지움),
+  store `dualSettingsB` 가 `dualFit` · `dualCommon` 에서 씀(보내기 ChatArea 도 같은 값). 안 고르면 해상도는 예전 기본(한 칸 내림), 형식은 같은 회사면 첫 모델 것 ·
+  다른 회사면 그 모델 기본, HDR 은 끔. 같아야 하는 칸(모드 · 길이 · 비율 · 레퍼런스)은 그대로 공통 값만. 시험 `cases/dual` 11(모든 쌍 · 모드 · 해상도 · 형식 · HDR
+  64,980가지 + 화면 · 보내기 몸통 BytePlus 1080p / MiniMax 2K).
 - **sendDual(inA, settingsB, io)**: 개인판 길 · R2 확인은 한 번, **두 모델 검사를 다 지나야** 무엇이든 한다(경고는 'HappyWan: …' 처럼 모델 이름). 4K 되쓰기는 A 만.
   올리기는 shared(r2 · el · once 맵)로 한 번, 24시간 서명(BytePlus 의 asset:// 바꾸기는 모델마다 그대로라 HappyWan · MiniMax 는 원본 R2 주소). 두 쪽이 올리기를 마치면
   문(ready)에서 R2 를 `/api/r2-hold` 로 붙잡고, 둘 다 보내기 직전 확인을 지난 뒤 A → B 순으로 카드를 붙여 보낸다 — 한쪽이 그 전에 멈추면 다른 쪽도 안 보냄(과금 없음).

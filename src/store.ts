@@ -1273,6 +1273,9 @@ export interface Project {
   billingKey?: string;
   // 같이 보낼 둘째 모델(26.12.18~) — 있으면 보낼 때 settings.model 과 이 모델로 한 번씩 나간다(ChatMessage.pair 로 묶임). 없으면 한 모델.
   dualModel?: string;
+  // 둘째 모델 칸에서 고른 그 모델만의 값(26.12.18~) — 해상도 · 출력 형식 · HDR. 모델마다 달라도 되는 칸이라 첫 모델 값에서 끌어오지 않고 여기서 고른다
+  // (MiniMax H3 는 1080p 가 없어 첫 모델 1080p 면 768p 로만 따라갔다 — 2K 는 첫 모델을 4K 로 올려야만). 둘째 모델이 바뀌면 지운다(setDualModel).
+  dualPick?: DualPick;
 }
 
 interface AppState {
@@ -1392,6 +1395,8 @@ interface AppState {
   updateProjectSettings: (projectId: string, settings: Partial<GenerationSettings>) => void;
   // 같이 보낼 둘째 모델(Project.dualModel, 26.12.18~). undefined = 끔. 설정(GenerationSettings)과 따로 둔다 — 카드 usedSettings 에 새지 않게.
   setDualModel: (projectId: string, model: string | undefined) => void;
+  // 둘째 모델의 해상도 · 형식 · HDR(Project.dualPick). 값이 undefined 인 칸은 지운다(그 모델 기본으로).
+  setDualPick: (projectId: string, patch: Partial<DualPick>) => void;
   addAsset: (projectId: string, asset: Omit<Asset, 'id'>) => void;
   removeAsset: (projectId: string, assetId: string) => void;
   replaceAsset: (projectId: string, assetId: string, updates: Partial<Omit<Asset, 'id'>>) => void;
@@ -3035,12 +3040,34 @@ function dualAxisWhy(a: GenerationSettings, b: GenerationSettings, changes: Sett
   }
   return '';
 }
-/** B 로 보낼 설정(sendDual 의 settingsB)과 막는 까닭. reasons 가 비면 같이 보낼 수 있다 — 화면에는 첫 줄. */
-export function dualFit(a: GenerationSettings, modelB: string, assets: Asset[], ctx: { allow4k: boolean; mentionedElementImages?: number }): { settings: GenerationSettings; reasons: string[] } {
+/** 둘째 모델 칸에서 고른 그 모델만의 값(Project.dualPick) — 해상도 · 출력 형식 · HDR. */
+export type DualPick = { resolution?: string; output_format?: string; dynamic_range?: 'sdr' | 'hdr' };
+/**
+ * B 의 설정 — 같아야 하는 칸(모드 · 길이 · 비율 · 소리 등)은 모델 바꾸기와 같은 정리(settingsForModel), 모델마다 달라도 되는 칸은 B 칸에서 고른 값.
+ *   해상도: 고른 값이 그 모델 · 권한에 있으면 그것, 아니면 첫 모델 값에서 한 칸씩 내린 값(clampResolution — 예전과 같음).
+ *   형식: 고른 값이 그 해상도에서 되면 그것. 안 골랐으면 같은 회사 모델일 때만 첫 모델 형식을 따르고(같은 파일), 다른 회사면 B 기본값 —
+ *         같은 'mov' 라도 시댄스는 H.264 · HappyWan 은 ProRes 4444(1080p 30초 1GB)라 따라가면 엉뚱하게 커진다.
+ *   HDR: B 가 그 해상도에서 받고(HappyWan Prime 4K) B 칸에서 켠 때만 — 값이 더 들어 첫 모델에서 따라오지 않는다.
+ *   4K 전용 비율(DCI): B 해상도가 바뀌었으면 다시 본다(비율은 같아야 하는 칸이라 안 맞으면 dualAxisWhy 가 막는다).
+ */
+export function dualSettingsB(a: GenerationSettings, modelB: string, ctx: { allow4k: boolean }, pick?: DualPick): { settings: GenerationSettings; changes: SettingChange[] } {
+  const { settings, changes } = settingsForModel(a, modelB, { allow4k: ctx.allow4k });
+  const s: GenerationSettings = { ...settings };
+  if (pick?.resolution && allowedResolutions(modelB, ctx.allow4k).includes(pick.resolution)) s.resolution = pick.resolution;
+  const fmts = modelOutputFormatsAt(modelB, s.resolution);
+  const sameMaker = modelProvider(modelB) === modelProvider(a.model);
+  s.output_format = pick?.output_format && fmts.includes(pick.output_format) ? pick.output_format
+    : sameMaker && a.output_format && fmts.includes(a.output_format) ? a.output_format : undefined;
+  s.dynamic_range = modelHdrAt(modelB, s.resolution) && pick?.dynamic_range === 'hdr' ? 'hdr' : undefined;
+  if (!ratioFitsAt(modelB, s.mode, s.resolution, s.ratio)) s.ratio = '16:9';
+  return { settings: s, changes };
+}
+/** B 로 보낼 설정(sendDual 의 settingsB)과 막는 까닭. reasons 가 비면 같이 보낼 수 있다 — 화면에는 첫 줄. pick = 둘째 모델 칸에서 고른 값(Project.dualPick). */
+export function dualFit(a: GenerationSettings, modelB: string, assets: Asset[], ctx: { allow4k: boolean; mentionedElementImages?: number }, pick?: DualPick): { settings: GenerationSettings; reasons: string[] } {
   if (modelProvider(a.model) === 'gemini' || modelProvider(modelB) === 'gemini') return { settings: { ...a, model: modelB }, reasons: ['Omni(구글)는 동시 생성을 할 수 없어요'] };
   if (modelB === a.model) return { settings: { ...a }, reasons: ['첫 모델과 같은 모델이에요'] };
   if (!MODELS.some(m => m.id === modelB)) return { settings: { ...a, model: modelB }, reasons: [`없는 모델이에요(${modelB})`] };
-  const { settings, changes } = settingsForModel(a, modelB, { allow4k: ctx.allow4k });
+  const { settings, changes } = dualSettingsB(a, modelB, { allow4k: ctx.allow4k }, pick);
   const reasons = (['mode', 'duration', 'ratio'] as const).map(k => dualAxisWhy(a, settings, changes, k)).filter(Boolean);
   const fit = refFit(modelB, settings, assets, { mentionedElementImages: ctx.mentionedElementImages });
   return { settings, reasons: [...reasons, ...fit.drop.map(d => d.reason), ...fit.blockers] };
@@ -3049,10 +3076,10 @@ export function dualFit(a: GenerationSettings, modelB: string, assets: Asset[], 
  * 동시 생성일 때 비율 · 길이 칸이 고를 수 있는 값 — dualFit 과 같은 판정을 그 값으로 바꿔 대 본다(모델마다 규칙을 따로 적지 않는다).
  * ratioWhy(v): 그 비율이 B 와 안 맞는 까닭('' = 됨) · dur: durRange 안에서 둘 다 되는 [최소, 최대](없으면 null) · auto: 자동 길이(-1)가 둘 다 되나.
  */
-export function dualCommon(a: GenerationSettings, modelB: string, ctx: { allow4k: boolean }, durRange: [number, number]): { ratioWhy: (v: string) => string; dur: [number, number] | null; auto: boolean } {
+export function dualCommon(a: GenerationSettings, modelB: string, ctx: { allow4k: boolean }, durRange: [number, number], pick?: DualPick): { ratioWhy: (v: string) => string; dur: [number, number] | null; auto: boolean } {
   const why = (patch: Partial<GenerationSettings>, key: 'ratio' | 'duration') => {
     const a2 = { ...a, ...patch };
-    const { settings, changes } = settingsForModel(a2, modelB, ctx);
+    const { settings, changes } = dualSettingsB(a2, modelB, ctx, pick);
     return dualAxisWhy(a2, settings, changes, key);
   };
   let lo = Infinity, hi = -Infinity;
@@ -3792,8 +3819,25 @@ export const useAppStore = create<AppState>()(
           return {
             projects: state.projects.map((p) => {
               if (p.id !== projectId) return p;
-              const { dualModel: _old, ...rest } = p;
+              // 둘째 모델이 바뀌면 그 모델에서 고른 해상도 · 형식 · HDR 도 버린다(다른 모델의 값 — 2K 가 시댄스로 따라가지 않게).
+              const { dualModel: _old, dualPick: _pick, ...rest } = p;
               return model ? { ...rest, dualModel: model, updatedAt: Date.now() } : { ...rest, updatedAt: Date.now() };
+            }),
+          };
+        });
+      },
+      setDualPick: (projectId, patch) => {
+        set((state) => {
+          const cur = state.projects.find(p => p.id === projectId);
+          if (!cur?.dualModel) return state;
+          const next: DualPick = { ...(cur.dualPick || {}) };
+          for (const [k, v] of Object.entries(patch) as [keyof DualPick, any][]) { if (v === undefined) delete next[k]; else (next as any)[k] = v; }
+          if (JSON.stringify(next) === JSON.stringify(cur.dualPick || {})) return state;
+          return {
+            projects: state.projects.map((p) => {
+              if (p.id !== projectId) return p;
+              const { dualPick: _old, ...rest } = p;
+              return Object.keys(next).length ? { ...rest, dualPick: next, updatedAt: Date.now() } : { ...rest, updatedAt: Date.now() };
             }),
           };
         });

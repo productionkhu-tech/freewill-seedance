@@ -2206,10 +2206,10 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const bill = { billingProjectKey, billingProjects: billingProjectsNow };
     if (!dualPickable(project.dualModel, bill)) return null;
     try {
-      const fit = dualFit(project.settings, project.dualModel, project.assets, { allow4k: isFourKAllowed(bill), mentionedElementImages: mentionedImagesNow });
+      const fit = dualFit(project.settings, project.dualModel, project.assets, { allow4k: isFourKAllowed(bill), mentionedElementImages: mentionedImagesNow }, project.dualPick);
       return fit.reasons.length ? null : { draftB: draftEffective(fit.settings.model, fit.settings.draft) };
     } catch { return null; }
-  }, [project?.dualModel, project?.settings, project?.assets, isOmni, billingProjectKey, billingProjectsNow, mentionedImagesNow, dualPickKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project?.dualModel, project?.dualPick, project?.settings, project?.assets, isOmni, billingProjectKey, billingProjectsNow, mentionedImagesNow, dualPickKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   const dualSendOk = !!dualSend;
   // 아래 pairById 가 지난번 짝 배열을 물려주는 자리(훅이라 'if (!project) return null' 보다 위에 둔다).
   const pairPrevRef = useRef(new Map<string, any[]>());
@@ -4107,7 +4107,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     let settingsB: GenerationSettings | undefined;
     if (project.dualModel) {
       let fit: ReturnType<typeof dualFit>;
-      try { fit = dualFit(project.settings, project.dualModel, project.assets, { allow4k: isFourKAllowed(billingOf(st, pid)), mentionedElementImages: mentionedElementStats().count }); }
+      try { fit = dualFit(project.settings, project.dualModel, project.assets, { allow4k: isFourKAllowed(billingOf(st, pid)), mentionedElementImages: mentionedElementStats().count }, project.dualPick); }
       catch (e) { console.warn('[동시 생성] 확인 실패', e); fit = { settings: project.settings, reasons: ['동시 생성 확인에 실패했어요'] }; }
       const nameB = MODELS.find(m => m.id === project.dualModel)?.name || project.dualModel;
       // 패널의 빨간 줄과 같은 순서 — 고를 수 없는 모델(권한 · 키 · 보내는 길)이 먼저다.

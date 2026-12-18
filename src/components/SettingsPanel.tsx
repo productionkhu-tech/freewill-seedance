@@ -508,7 +508,7 @@ function dualSummaryOf(s: GenerationSettings, allow4k: boolean, videos: number):
 }
 
 export function SettingsPanel() {
-  const { projects, currentProjectId, updateProjectSettings, addAsset, removeAsset, replaceAsset, replaceAllAssets, setAssetOrder, assetCollections, projectCollectionId, mentionedElementImages, billingProjects, billingProjectKey, setBillingProjectKey, trackerReachable, split, paneFocus, agentWaitingBilling, setDualModel } = useAppStore();
+  const { projects, currentProjectId, updateProjectSettings, addAsset, removeAsset, replaceAsset, replaceAllAssets, setAssetOrder, assetCollections, projectCollectionId, mentionedElementImages, billingProjects, billingProjectKey, setBillingProjectKey, trackerReachable, split, paneFocus, agentWaitingBilling, setDualModel, setDualPick } = useAppStore();
   const [assetIdInput, setAssetIdInput] = useState('');
   const [assetIdType, setAssetIdType] = useState<'image_url' | 'video_url' | 'audio_url'>('image_url');
   const [dragOverAssetId, setDragOverAssetId] = useState<string | null>(null);
@@ -809,9 +809,11 @@ export function SettingsPanel() {
   // 후보 = 위 Model 목록(권한 · 길 · 키) − 첫 모델 − Omni − 출시 예정. 같이 못 보내는 후보는 까닭(dualFit 첫 줄)과 함께 흐리게.
   // 고른 뒤 설정 · 레퍼런스 · 프롬프트 멘션이 바뀌어 안 맞게 되면 빨간 줄 + 끄기 버튼 — 보내기도 같은 dualFit 으로 막는다(ChatArea handleSend).
   const dualModel = project.dualModel;
+  const dualPick = project.dualPick;
   const dualCtx = { allow4k, mentionedElementImages };
+  // 고른 값(dualPick)은 지금 둘째 모델 것이다 — 후보 목록의 다른 모델을 대 볼 때는 싣지 않는다(그 모델로 바꾸면 지워진다).
   const tryDualFit = (b: string) => {
-    try { return dualFit(settings, b, assets, dualCtx); } catch (e) { console.warn('[동시 생성] 확인 실패', e); return { settings: { ...settings, model: b }, reasons: ['동시 생성 확인에 실패했어요'] }; }
+    try { return dualFit(settings, b, assets, dualCtx, b === dualModel ? dualPick : undefined); } catch (e) { console.warn('[동시 생성] 확인 실패', e); return { settings: { ...settings, model: b }, reasons: ['동시 생성 확인에 실패했어요'] }; }
   };
   const dualShown = !!dualModel || (!isOmni && dualPicking);
   const dualOptions = dualShown && !isOmni
@@ -827,7 +829,14 @@ export function SettingsPanel() {
     : dualNow?.reasons[0] || '';
   const dualReady = !!dualModel && !dualBad && !!dualNow;
   // 비율 · 길이 칸이 받을 수 있는 값 — 둘 다 되는 것만(dualCommon: 그 값으로 바꿔 dualFit 과 같은 판정을 대 본다).
-  const dualCom = dualNow ? (() => { try { return dualCommon(settings, dualNow.settings.model, { allow4k }, [durMin, durMax]); } catch { return null; } })() : null;
+  const dualCom = dualNow ? (() => { try { return dualCommon(settings, dualNow.settings.model, { allow4k }, [durMin, durMax], dualPick); } catch { return null; } })() : null;
+  // 둘째 모델만의 칸(26.12.18~) — 해상도 · 출력 형식 · HDR 은 모델마다 달라도 되므로 둘째 모델 칸에서 따로 고른다(store dualSettingsB).
+  // 보이는 값 = 보낼 값(dualNow.settings). 고르면 Project.dualPick 에 남고, 둘째 모델을 바꾸면 지워진다.
+  const dualB = dualNow && dualOptions.some(o => o.id === dualModel) ? dualNow.settings : null;
+  const dualResOpts = dualB ? RESOLUTIONS.filter(r => allowedResolutions(dualB.model, allow4k).includes(r.id)) : [];
+  const dualFmtOpts = dualB ? modelOutputFormatsAt(dualB.model, dualB.resolution) : [];
+  const dualFmtNow = dualB ? resolveOutputFormat(dualB.model, dualB.output_format, dualB.resolution) : undefined;
+  const dualHdrShown = !!dualB && modelHdrAt(dualB.model, dualB.resolution);
   const [durLo, durHi] = dualCom?.dur ?? [durMin, durMax];
   const dualSummary = dualReady ? (() => {
     const videos = assets.filter(a => a.type === 'video_url').length;
@@ -1455,6 +1464,38 @@ export function SettingsPanel() {
                   <ModelSelect dual defaultOpen={!dualModel} value={dualModel || ''} options={dualOptions}
                     onChange={(val) => { setDualModel(project.id, val); setDualPicking(false); }}
                     placeholder={dualModel ? `${dualName} (지금 고를 수 없음)` : '같이 만들 모델 고르기'} />
+                )}
+                {dualB && (
+                  <div data-dual-own className="grid grid-cols-2 gap-1.5">
+                    <div data-dual-res>
+                      <span className="block text-[10px] font-semibold text-gray-500 mb-0.5">해상도</span>
+                      <CustomSelect value={dualB.resolution} options={dualResOpts}
+                        onChange={(val) => setDualPick(project.id, { resolution: val })} />
+                    </div>
+                    {dualFmtOpts.length > 1 ? (
+                      <div data-dual-fmt>
+                        <span className="block text-[10px] font-semibold text-gray-500 mb-0.5">출력 형식</span>
+                        <CustomSelect value={dualFmtNow || ''} options={dualFmtOpts.map(x => ({ id: x, name: x }))}
+                          onChange={(val) => setDualPick(project.id, { output_format: val })} />
+                      </div>
+                    ) : dualHdrShown ? null : <div />}
+                    {dualHdrShown && (
+                      <div data-dual-hdr className={dualFmtOpts.length > 1 ? 'col-span-2' : ''}>
+                        <span className="block text-[10px] font-semibold text-gray-500 mb-0.5">다이내믹 레인지</span>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(['sdr', 'hdr'] as const).map(v => {
+                            const on = (v === 'hdr') === (dualB.dynamic_range === 'hdr');
+                            return (
+                              <button key={v} type="button" data-dual-hdr-option={v} onClick={() => setDualPick(project.id, { dynamic_range: v })}
+                                className={`px-2 py-1.5 rounded-[9px] border-2 text-[12px] font-medium transition-colors ${on ? 'border-[#0071e3] bg-indigo-50/50 text-[#0071e3] dark:text-[#4da3ff]' : 'border-transparent bg-white dark:bg-[#242426] text-gray-500'}`}>
+                                {v.toUpperCase()}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
                 {dualBad ? (
                   <div className="flex items-start justify-between gap-2">
