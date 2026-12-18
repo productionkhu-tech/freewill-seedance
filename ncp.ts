@@ -473,6 +473,7 @@ export function enqueueArchive(job: Omit<Job, 'tries'>) {
 // 동시에 여러 번 불려도 한 번만 돈다. 다만 이미 도는 중일 때 그냥 반환하면 안 된다 —
 // 호출자가 await 했을 때 "끝났다"고 거짓말을 하게 된다. 같은 약속을 돌려준다.
 let drainPromise: Promise<void> | null = null;
+const ARCHIVE_PARALLEL = 2;
 export function drain(): Promise<void> {
   if (drainPromise) return drainPromise;
 
@@ -480,17 +481,20 @@ export function drain(): Promise<void> {
     // 한 사이클에 한 작업당 한 번만 시도한다. 계속 실패하는 작업이 큐에 남아
     // 무한 루프가 되지 않도록 하는 장치다 — 재시도는 다음 사이클(성공 이벤트나
     // 주기 타이머)에 맡긴다.
+    // 26.12.18~ 두 편씩 동시에(ARCHIVE_PARALLEL) — 예전엔 한 편씩이라 ×4 로 만들면 넷째 편은 앞의 세 편을 받고 올린 뒤에야 받기 시작했다
+    // (혼잡할 때는 분 단위). 일꾼마다 줄을 다시 보고 다음 것을 집는다 — 도는 동안 새로 들어온 것도 같은 사이클에 집힌다(예전과 같다).
     const attempted = new Set<string>();
-    for (;;) {
-      const batch = [...queue.values()].filter(j => !running.has(j.taskId) && !attempted.has(j.taskId));
-      if (!batch.length) break;
-      for (const job of batch) {
+    const worker = async () => {
+      for (;;) {
+        const job = [...queue.values()].find(j => !running.has(j.taskId) && !attempted.has(j.taskId));
+        if (!job) return;
         attempted.add(job.taskId);
         running.add(job.taskId);
         try { await archiveOne(job); }
         finally { running.delete(job.taskId); }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: ARCHIVE_PARALLEL }, worker));
   };
 
   // ★ 해제를 try/finally 안에 두면 안 된다. 큐가 비어 있으면 async 본문에 await 이
@@ -524,19 +528,105 @@ export function drain(): Promise<void> {
 function stallGuard(ms: number, what: string) {
   const ac = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let moved = 0;
   const kick = () => {
     clearTimeout(timer);
     timer = setTimeout(() => ac.abort(new Error(`${what}이(가) ${ms / 1000}초 동안 멈춰 중단했습니다`)), ms);
   };
   kick();
-  const tap = new Transform({ transform(chunk, _enc, cb) { kick(); cb(null, chunk); } });
-  return { signal: ac.signal, tap, done: () => clearTimeout(timer) };
+  const tap = new Transform({ transform(chunk, _enc, cb) { moved += chunk.length; kick(); cb(null, chunk); } });
+  // moved — 이 감시자를 지난 바이트(느림 감시가 본다) · cut — 멈춤이 아닌 까닭으로 일부러 끊는다(나눠 받기로 바꿈 · 다른 조각이 실패).
+  return { signal: ac.signal, tap, done: () => clearTimeout(timer), get moved() { return moved; },
+    cut: (why: string) => { clearTimeout(timer); if (!ac.signal.aborted) ac.abort(new Error(why)); } };
 }
 const STALL_MS = 60 * 1000;
 // 한 번 시도 안에서 이어받기 몇 번까지(진척이 있을 때만 — 0바이트로 멈추면 바로 실패로 센다).
 const RESUME_MAX = 6;
 // 원본 주소가 죽었다(403 · 404 · 410) — failArchive 가 이것만 '링크 만료' 로 센다. 멈춤 · 끊김은 일시적인 것.
 const deadError = (status: number) => Object.assign(new Error(`원본 다운로드 실패 (HTTP ${status})`), { dead: [403, 404, 410].includes(status) });
+
+// ── 느릴 때만 나눠 받기(26.12.18~ · 「시댄스_다운로드속도_병렬받기_제안.md」 B안) ──
+// 가끔 오는 혼잡 시간대(12/11 16시 · 12/14 21시 — 한 시간 남짓)에 원본 저장소 연결 하나가 수십~수백 KB/s 로 묶인다. 그때 연결을
+// 하나 더 열면 그 연결도 제 속도를 냈다(12/14 측정 — 앱 140KB/s + curl 126KB/s 동시). 그래서 한 연결로 받다가 SPLIT_WINDOW_MS 동안
+// SPLIT_BELOW_BPS 보다 느리면 남은 부분을 SPLIT_PARTS 조각으로 나눠 동시에 받는다. 빠를 때(대부분의 시간 — 중앙값 2–10 MB/s)는 예전과
+// 똑같이 한 연결이다. 원본이 범위 받기(Range)를 안 받으면 나누지 않는다.
+const SPLIT_WINDOW_MS = 5000;
+const SPLIT_BELOW_BPS = 1024 * 1024;
+const SPLIT_PARTS = 4;
+const SPLIT_MIN_PART = 512 * 1024;   // 조각 하나의 최소 — 남은 게 이 두 배보다 작으면 나누지 않고 한 연결로 끝낸다
+const sizeOf = (p: string) => { try { return fs.statSync(p).size; } catch { return 0; } };
+const closed = (ws: fs.WriteStream) => ws.closed ? Promise.resolve()
+  : new Promise<void>(res => { const t = setTimeout(res, 5000); ws.once('close', () => { clearTimeout(t); res(); }); });
+
+/**
+ * 남은 [from, total) 를 조각으로 나눠 동시에 받아 .part 뒤에 붙인다. 다 받았으면 true.
+ * 조각은 저마다 파일(<원본>.p1.part …)에 받고, 다 받은 뒤 차례로 .part 에 붙인다.
+ * ★ .part 한 파일의 제자리(위치 쓰기)에 받지 않는다 — 도중에 앱이 꺼지면 .part 가 구멍 난 채 커 보여서, 다음 이어받기가 그 크기부터
+ *   잇고 구멍(0 바이트)이 영상 안에 남는다. 조각 파일은 꺼지면 버려진다(1시간 지나면 initNcpQueue 가 .part 로 치운다).
+ * 조각 하나가 끝내 실패하거나 원본이 조각 요청을 제대로 안 받으면(206 이 아님 · 다른 자리) 나머지도 멈추고, 앞에서부터 이어지는 만큼만
+ * .part 에 붙이고 false — 부른 쪽이 그 자리부터 한 연결로 잇는다(받은 것을 버리지 않는다).
+ */
+async function splitRest(taskId: string, src: string, part: string, from: number, total: number): Promise<boolean> {
+  const n = Math.max(2, Math.min(SPLIT_PARTS, Math.floor((total - from) / SPLIT_MIN_PART)));
+  const step = Math.ceil((total - from) / n);
+  const pieces = Array.from({ length: n }, (_, i) => {
+    const s = from + i * step;
+    return { s, e: Math.min(total, s + step) - 1, file: part.replace(/\.part$/, `.p${i + 1}.part`) };
+  }).filter(p => p.e >= p.s);
+  for (const p of pieces) fs.rmSync(p.file, { force: true });
+  const stop = new AbortController();
+  const t0 = Date.now();
+  console.log(`[NCP] ${taskId} 원본 받기가 느려 남은 ${((total - from) / 1048576).toFixed(1)}MB 를 ${pieces.length}조각으로 나눠 받기`);
+  const one = async (p: typeof pieces[number]) => {
+    const want = p.e - p.s + 1;
+    for (let round = 0; ; round++) {
+      const have = sizeOf(p.file);
+      if (have === want) return;
+      if (have > want) throw Object.assign(new Error(`조각이 넘침 (${have}/${want}B)`), { fatal: true });
+      if (stop.signal.aborted) throw stop.signal.reason;
+      if (round > RESUME_MAX) throw new Error(`조각을 끝내 다 받지 못했습니다 (${have}/${want}B)`);
+      const g = stallGuard(STALL_MS, '원본 조각 받기');
+      const onStop = () => g.cut('다른 조각이 실패해 멈춤');
+      stop.signal.addEventListener('abort', onStop, { once: true });
+      let ws: fs.WriteStream | null = null;
+      try {
+        const r = await fetch(src, { signal: g.signal, headers: { Range: `bytes=${p.s + have}-${p.e}` } });
+        const cr = /^bytes (\d+)-(\d+)\//.exec(r.headers.get('content-range') || '');
+        if (r.status !== 206 || !r.body || Number(cr?.[1]) !== p.s + have || Number(cr?.[2]) !== p.e) {
+          try { await r.body?.cancel(); } catch { /* 버림 */ }
+          throw Object.assign(new Error(`원본이 조각 요청을 받지 않음 (HTTP ${r.status})`), { fatal: true });
+        }
+        ws = fs.createWriteStream(p.file, { flags: 'a' });
+        await pipeline(Readable.fromWeb(r.body as any), g.tap, ws);
+      } catch (e: any) {
+        if (ws) await closed(ws);
+        // 이번에 조금이라도 받았으면 그 자리부터 다시(조각 안의 이어받기). 못 받았거나 · 원본이 안 받거나 · 다른 조각이 멈추게 했으면 실패.
+        if (e?.fatal || stop.signal.aborted || sizeOf(p.file) <= have) throw e;
+      } finally { g.done(); stop.signal.removeEventListener('abort', onStop); }
+    }
+  };
+  const res = await Promise.allSettled(pieces.map(p => one(p).catch((e) => { if (!stop.signal.aborted) stop.abort(e); throw e; })));
+  const failed = res.some(x => x.status === 'rejected');
+  // 처음 실패한 까닭(stop 에 실린다) — 나머지 조각은 그 때문에 멈췄다는 말만 남긴다.
+  const why = (stop.signal.reason as any)?.message || '크기가 모자람';
+  // 앞에서부터 이어지는 만큼 .part 에 붙인다 — 다 받았으면 전부, 실패면 끊긴 조각까지(그 조각의 받은 부분 포함).
+  for (const p of pieces) {
+    if (sizeOf(part) !== p.s) break;
+    const got = sizeOf(p.file);
+    if (got > 0 && got <= p.e - p.s + 1) await pipeline(fs.createReadStream(p.file), fs.createWriteStream(part, { flags: 'a' }));
+    if (got !== p.e - p.s + 1) break;
+  }
+  for (const p of pieces) fs.rmSync(p.file, { force: true });
+  const got = sizeOf(part);
+  if (!failed && got === total) {
+    const sec = (Date.now() - t0) / 1000;
+    console.log(`[NCP] ${taskId} 나눠 받기 끝 — ${((total - from) / 1048576).toFixed(1)}MB ${sec.toFixed(1)}초 (${((total - from) / 1024 / Math.max(sec, 0.001)).toFixed(0)}KB/s)`);
+    return true;
+  }
+  if (got > total) { fs.rmSync(part, { force: true }); throw new Error(`나눠 받은 크기가 넘침 (${got}/${total}B)`); }
+  console.log(`[NCP] ${taskId} 나눠 받기 그만 — ${(got / 1048576).toFixed(1)}MB 부터 한 연결로 잇기: ${why}`);
+  return false;
+}
 
 /**
  * 원본을 .part 로 받고 다 받은 뒤 rename 한다(26.12.18~ 멈추면 이어받기).
@@ -548,19 +638,22 @@ const deadError = (status: number) => Object.assign(new Error(`원본 다운로�
 async function downloadOriginal(job: Job, local: string) {
   const part = `${local}.part`;
   let resumes = 0;
+  let src = job.sourceUrl!;
+  let noSplit = false;   // 나눠 받기를 한 번 해 봤는데 안 됐다 — 이번에는 한 연결로만
   for (;;) {
     const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
     const g = stallGuard(STALL_MS, '원본 다운로드');
     const get = (u: string) => fetch(u, { signal: g.signal, ...(have > 0 ? { headers: { Range: `bytes=${have}-` } } : {}) });
     let r: Response;
     try {
-      r = await get(job.sourceUrl!);
+      r = await get(src);
       if (!r.ok) {
         // 죽은 주소(403 · 410)면 그 회사에 다시 물어 새 주소로 한 번 더(freshSource — MiniMax 만 단다). 없으면 예전처럼 실패.
         if (r.status === 403 || r.status === 410) {
           const fresh = await freshSource(job);
           if (fresh) {
             try { await r.body?.cancel(); } catch { /* 버림 */ }
+            src = fresh;
             r = await get(fresh);
           }
         }
@@ -582,13 +675,31 @@ async function downloadOriginal(job: Job, local: string) {
       ? Number(/\/(\d+)$/.exec(r.headers.get('content-range') || '')?.[1] || 0)
       : Number(r.headers.get('content-length') || 0);
     const ws = fs.createWriteStream(part, { flags: append ? 'a' : 'w' });
+    // 느림 감시 — 전체 크기를 알고 원본이 범위 받기를 받을 때만(이번 답이 206 이거나 Accept-Ranges: bytes). SPLIT_WINDOW_MS 마다 그동안
+    // 받은 양을 보고, 느리고 남은 게 충분하면 이 연결을 끊고 남은 부분을 나눠 받는다(받은 .part 는 그대로).
+    const from = append ? have : 0;
+    let split = false;
+    let seen = 0;
+    const meter = !noSplit && total > 0 && (r.status === 206 || /\bbytes\b/i.test(r.headers.get('accept-ranges') || ''))
+      ? setInterval(() => {
+        const moved = g.moved, rate = (moved - seen) * 1000 / SPLIT_WINDOW_MS;
+        seen = moved;
+        if (rate < SPLIT_BELOW_BPS && total - (from + moved) >= SPLIT_MIN_PART * 2) { split = true; clearInterval(meter); g.cut('나눠 받기로 바꿈'); }
+      }, SPLIT_WINDOW_MS)
+      : undefined;
     try {
       await pipeline(Readable.fromWeb(r.body as any), g.tap, ws);
     } catch (e: any) {
+      clearInterval(meter);
       g.done();
       // 파일이 다 닫힌 뒤에 크기를 잰다 — 늦게 내려간 쓰기가 다음 이어받기 뒤에 붙으면 바이트가 겹친다.
-      if (!ws.closed) await new Promise<void>(res => { const t = setTimeout(res, 5000); ws.once('close', () => { clearTimeout(t); res(); }); });
+      await closed(ws);
       const now = fs.existsSync(part) ? fs.statSync(part).size : 0;
+      if (split) {
+        if (await splitRest(job.taskId, src, part, now, total)) { fs.renameSync(part, local); return; }
+        noSplit = true;
+        continue;
+      }
       // 이번에 조금이라도 받았으면 그 자리부터 잇는다. 0바이트로 멈췄으면 실패로 센다(다음 사이클에 다시 — .part 는 남는다).
       if (now > (append ? have : 0) && ++resumes <= RESUME_MAX) {
         console.log(`[NCP] ${job.taskId} 원본 받기 끊김 — ${(now / 1048576).toFixed(1)}MB 부터 이어받기 (${resumes}/${RESUME_MAX}): ${e?.message || e}`);
@@ -596,6 +707,7 @@ async function downloadOriginal(job: Job, local: string) {
       }
       throw e;
     }
+    clearInterval(meter);
     g.done();
     const got = fs.statSync(part).size;
     if (got < 1024) { fs.rmSync(part, { force: true }); throw new Error(`받은 파일이 너무 작습니다 (${got}B)`); }

@@ -2,7 +2,7 @@
 // 사본 기다리기 · 느리게 끊기는 원본 이어받기 · 썸네일 자리 줄 경쟁 · /api/download 끊김 · 보관 포기(409 · 다시 시도) · 화면 오류 0.
 // 시험 앱 · 가짜 알리바바(HappyWan) · 가짜 NCP(fakes/byteplus.mjs — state.slowCut · /__slowcut). 과금 없음.
 import P from '../lib/ports.mjs';
-import path from 'node:path'; import fs from 'node:fs';
+import path from 'node:path'; import fs from 'node:fs'; import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { connect } from '../lib/cdp.mjs';
 import { ok, done } from '../lib/t.mjs';
@@ -208,6 +208,38 @@ const cDec = await decodes(c0.id);
 ok('3-3 큰 영상 카드가 재생됨(프레임 > 0)', played(cDec), { cDec, card: await card(c0.id) });
 const cSeen = await seenOf(c0.id);
 ok('3-4 · 4-2 그동안 카드에 만료(data-fail-reason=expired) · "보관 기간" 이 한 번도 안 뜸', cSeen.length > 0 && !cSeen.some((k) => /fail:expired|expiredText/.test(k)), cSeen);
+
+// ── 3-5. 느릴 때만 나눠 받기(12/18) — 연결마다 300KB/s 로 묶인 원본(12MB 덧붙임): 한 연결로 5초 → 남은 부분을 조각(bytes=시작-끝)으로 동시에 ──
+const SP = 12;
+await fakeSet({ slowCut: { padMB: SP, bps: 300e3 }, slowCutLog: [] });
+await show(pid);
+await send('BV-SPLIT SLOWCUT 느린 회선 나눠 받기');
+const s0 = await started('BV-SPLIT');
+await show(idle);   // 카드 요청(<video> 의 bytes=N-)이 섞이지 않게
+const sClip = await useClip(s0.task, null, undefined);
+const sTotal = sClip ? fs.statSync(path.join(FIX, 'clips', sClip)).size + SP * 1048576 : -1;
+sizes[`/fake/alibaba/EVK/${s0.task}.mp4`] = sTotal; await fakeSet({ sizes });
+const s1 = await settle('BV-SPLIT');
+const sPut = findPut(await waitFor(puts, (p) => !!findPut(p, s0.task, false), 180000, 1000), s0.task, false);
+const sPutAt = Date.now();
+const sLog = (await slowLog()).log.filter((l) => l.path.includes(s0.task));
+const sPieces = sLog.filter((l) => l.status === 206 && /^bytes=[1-9]\d*-\d+$/.test(l.range));   // bytes=0-0 같은 확인 요청은 빼고
+// 조각들이 이어 붙는다: 첫 조각 시작 = 앞의 한 연결이 받은 크기, 끝 = 원본 끝, 사이에 빈틈 · 겹침 없음
+const sSpan = sPieces.map((l) => l.range.slice(6).split('-').map(Number)).sort((a, b) => a[0] - b[0]);
+const sHead = sLog.find((l) => !l.range);
+const sSec = sHead ? +((sPutAt - sHead.at) / 1000).toFixed(1) : -1;   // 보관이 원본을 받기 시작해서 NCP 에 올라갈 때까지
+const sJoined = sSpan.length >= 2 && sSpan.every((r, i) => i === 0 || r[0] === sSpan[i - 1][1] + 1) && sSpan.at(-1)?.[1] === sTotal - 1;
+ok('3-5 느린 원본 → 조각 요청(bytes=시작-끝) 4개가 빈틈 · 겹침 없이 끝까지 · 첫 연결은 끊김 없이 바꿈 · 카드 성공 · 올린 크기 = 원본',
+  s1?.st === 'succeeded' && sPieces.length === 4 && sJoined && !!sHead && sSpan[0][0] <= sHead.sent && sPut?.size === sTotal,
+  { pieces: sPieces.map((l) => `${l.range} ${l.sent}`), head: sHead && `${sHead.status} ${sHead.sent}`, put: sPut?.size, sTotal, sSec });
+// 받은 바이트 그대로 — 이 PC 사본(보관이 끝나면 /api/media 가 디스크에서 낸다) = 클립 + free 상자
+const sWant = (() => { const pad = Buffer.alloc(SP * 1048576); pad.writeUInt32BE(SP * 1048576, 0); pad.write('free', 4, 'latin1'); return Buffer.concat([fs.readFileSync(path.join(FIX, 'clips', sClip)), pad]); })();
+const sGot = Buffer.from(await (await fetch(API + (await urls(s0.id)).master)).arrayBuffer());
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex').slice(0, 16);
+ok('3-5 나눠 받은 사본의 바이트가 원본과 같음(sha256)', sGot.length === sWant.length && sha(sGot) === sha(sWant), { got: sGot.length, want: sWant.length, gotSha: sha(sGot), wantSha: sha(sWant) });
+// 한 연결이었다면 (클립 + 12MB) / 300KB/s ≈ 40초 넘게 — 나눠 받으면 그 절반보다 훨씬 빨리 보관이 끝난다
+ok('3-5 보관이 한 연결로 받을 때의 절반 안에 끝남', sSec > 0 && sSec < (sTotal / 300e3) / 2, { sSec, single: +(sTotal / 300e3).toFixed(1) });
+await fakeSet({ slowCut: null });
 
 // ── 7. /api/download — 원본이 도중에 끊기면 받는 쪽은 오류(잘린 파일을 '완료' 로 받지 않음) ──
 await show(idle);
