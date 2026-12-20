@@ -344,7 +344,7 @@ function ProjectMenu({ at, project, groups, onPick, onNewGroup, onOpenSide, open
         style={{ left, top, width: W }}
         className="absolute bg-white dark:bg-[#1c1c1e] rounded-xl shadow-2xl border border-gray-200 py-1 text-gray-900 overflow-hidden"
       >
-        <div className="px-3 py-1.5 text-[11px] text-gray-400 truncate border-b border-gray-100">{project.name}</div>
+        <div className="px-3 py-1.5 text-[11px] text-gray-400 truncate border-b border-gray-100" title={project.name}>{project.name}</div>
         <div className="flex px-1.5 pt-1.5 pb-1 gap-1" title={openSideOff || undefined}>
           {(['left', 'right'] as PaneSide[]).map((side) => {
             const Icon = side === 'left' ? PanelLeft : PanelRight;
@@ -385,7 +385,7 @@ function ProjectMenu({ at, project, groups, onPick, onNewGroup, onOpenSide, open
               className={`w-full flex items-center gap-2 pr-3 py-1.5 text-[12.5px] text-left transition-colors ${
                 project.groupId === g.id ? 'text-indigo-600 font-medium bg-indigo-50/60 cursor-default' : 'text-gray-700 hover:bg-gray-100'}`}>
               <Folder size={13} className={`shrink-0 ${g.parentId ? 'opacity-35' : 'opacity-60'}`} />
-              <span className="truncate flex-1">{g.name}</span>
+              <span className="truncate flex-1" title={g.name}>{g.name}</span>
               {project.groupId === g.id && <span className="shrink-0 text-[10px]">현재</span>}
             </button>
           ))}
@@ -1109,7 +1109,8 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                     onClick={(e) => e.stopPropagation()}
                   />
                 ) : (
-                  <span className="truncate text-[14px] font-medium">{project.name}</span>
+                  // 긴 이름은 말줄임 — 올리면 전체 이름(12/20, 화면 배치 검사가 찾음 · 채팅 맨 위 제목과 같은 방식)
+                  <span className="truncate text-[14px] font-medium" title={project.name}>{project.name}</span>
                 )}
                 {/* 나눠 보는 중 — 어느 칸에 떠 있는지. 손대는 칸이면 파랗게. */}
                 {editingId !== project.id && (() => {
@@ -1266,6 +1267,7 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
                   if (pendingToggle.current) { clearTimeout(pendingToggle.current); pendingToggle.current = null; }
                   setEditingGroupId(g.id); setEditGroupName(g.name);
                 }}
+                title={g.name}
                 className={cn('flex-1 truncate tracking-tight', depth === 0 ? 'text-[12px] font-semibold' : 'text-[11.5px] font-medium')}>
                 {g.name}
               </span>

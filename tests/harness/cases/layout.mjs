@@ -67,10 +67,11 @@ const open = [], held = [], gone = [];
 const WAIVE = [
   { name: '채팅', rule: 'text-clipped', at: /> h1\.min-w-0/, why: '채팅 맨 위 프로젝트 이름 — title 로 전체 이름(ChatArea h1)' },
   { name: '채팅', rule: 'text-clipped', at: /div\.flex\.items-start > div\.flex-1\.min-w-0/, why: '카드 프롬프트 한 줄 미리보기 — 옆 ▾ 펼치기 단추로 전체(ChatArea 프롬프트 줄)' },
+  { name: '왼쪽 목록', rule: 'text-clipped', at: /span\.tru/, why: '사이드바 프로젝트 · 폴더 이름 말줄임 — title 로 전체 이름(12/20 고침, 아래 2번이 title 을 직접 확인)' },
 ];
 // 알려진 것 — 고칠 것이지만 아직 안 고친 자리(날짜 · 까닭 필수). 실패로 치지 않고 따로 찍는다. 고치면 지운다.
 const KNOWN = [
-  { name: '왼쪽 목록', rule: 'text-clipped', at: /span\.tru/, why: '12/20 찾음 — 사이드바 프로젝트 이름 말줄임에 title 이 없어 전체 이름을 볼 길이 없음(Sidebar.tsx 프로젝트 줄). 26.12.2001 배포 뒤 고침' },
+  // 12/20 첫 실행에 사이드바 이름(title 없음)이 여기 있었다 — 같은 날 고쳐 WAIVE 로 옮김
 ];
 const match = (list, f, name) => list.find((w) => w.name === name && w.rule === f.rule && (w.at.test(f.locator) || w.at.test(f.sentence)));
 const known = [];
@@ -101,6 +102,11 @@ for (const theme of ['light', 'dark']) {
 await main.send('Emulation.clearDeviceMetricsOverride');
 await S(`S.getState().setTheme('light'); return 1;`);
 
+// ── 3. 말줄임된 이름은 올리면 전체 이름 — gstack 은 title 을 '펼쳐 볼 길'로 안 세서, 우리가 직접 본다(WAIVE 의 근거) ──
+const cut = JSON.parse(await main.ev(`JSON.stringify([...document.querySelectorAll('#root > div > div:first-child .truncate'), ...document.querySelectorAll('h1.truncate')]
+  .filter((e) => e.getBoundingClientRect().width && e.scrollWidth > e.clientWidth + 1)
+  .map((e) => ({ text: e.textContent.trim().slice(0, 40), title: e.getAttribute('title') === e.textContent })))`));
+ok('3 사이드바 · 채팅 제목에서 잘린 이름은 모두 title = 전체 이름(올리면 뜸)', cut.length >= 3 && cut.every((c) => c.title), cut);
 ok('1 구역을 다 찾음(왼쪽 목록 · 채팅 · 설정 × 창 3 × 밝음/어두움 · 모델 목록 펼침)', !gone.length, gone);
 const uniq = (a) => [...new Map(a.map((x) => [x.name + '|' + x.line, x])).values()];
 // 확인 detail 은 600자에서 잘리므로 찾은 것은 한 줄씩 따로 찍는다(같은 자리 · 같은 글은 한 번, 어느 창 · 색에서 났는지 모아서)
