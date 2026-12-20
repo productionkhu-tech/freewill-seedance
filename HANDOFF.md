@@ -1097,6 +1097,18 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   시험 `cases/dual` 12-0(모든 쌍 · 모드 · 해상도 · 형식 · HDR · Draft 68,480가지 — 보낸 값 → 되살리기 → 다시 맞추기 = 두 모델 같은 값) ·
   12-1(레퍼런스 3 + 2.6 1080p mov + HappyWan 720p mp4 → 보냄 → 흐트러뜨림 → HappyWan 카드에서 가져와 다시 보냄 = BytePlus · 알리바바 몸통 같음) ·
   12-2(2.5 Draft 둘째) · 12-3(짝 카드 없음) · 8-1(재생성 몸통 = 그때 짝 몸통) · 8-3.
+- **개인판 점검(12/20 — 사용자 "개인판도 패치 진짜 잘해야겠네 — 개인키랑 아틀라스랑")**: 가짜 바깥으로 재현해 세 가지를 고쳤다.
+  ① **BytePlus 키 없이 시댄스가 보임 → 같이 보내기가 반쪽**: `providerKeyOn` 이 BytePlus 는 늘 true 라 MiniMax 키만 있는 사람이 시댄스 2.6 + H3 를 보내면
+  H3 만 만들어지고(과금) 시댄스 카드는 서버에서 "키 없음" 실패(같이 보내기는 A 의 POST 결과를 기다리지 않고 B 를 연다). → store `byteplusOn`(개인판 '내 키' 상태 ·
+  회사판 늘 true · 저장 안 함, App.tsx · `syncPersonalRoute` 가 채움) · `providerKeyOn` 이 개인판 BytePlus 를 그 값으로 → 목록 · 동시 생성 후보 · 짝 불러오기 · 에이전트 허용 목록이
+  다 따라오고, `prepareSend` 가 "BytePlus 키가 없어요" 로 멈춤(두 검사 다 지나야 나가므로 H3 도 안 나감). 시험 `minimax/e2e-personal` 7.
+  ② **Atlas 길 MiniMax 레퍼런스가 R2 셈에서 빠짐**: `/api/atlas/tasks` 가 시댄스 · HappyWan 칸 이름(image · reference_* …)만 세서 MiniMax 의 `end_image` · `refers[].url` 이
+  빠졌다 — 혼자 보내면 안 지워져 남고(버킷 하루 규칙이 지움), 같이 보내기면 붙잡기가 풀리는 60초 뒤 Atlas 가 아직 안 가져간 파일이 지워짐(가짜로 75초에 지워짐 재현).
+  → 몸통 안의 문자열을 칸 이름과 상관없이 모두 걸러 R2 주소를 센다. 재현 다시: 75초 뒤 "still ref'd by 2 task(s)" 로 남음.
+  ③ **Prime 4K 를 Atlas 길로 보내면** "HappyWan Prime 에는 4K 가 없어" 라고 모델 탓을 하고 프로젝트에 1080p 를 되써 원천 길로 돌아와도 4K 가 사라져 있었다 →
+  "Atlas Cloud 길에는 … 4K 가 없어 1080p로 전송합니다(HDR 도 4K 에서만이라 빠져요) · 원천 API 길로 바꾸면 4K" · 되쓰기 안 함. 시험 `atlas/e2e` 3-x.
+  괜찮았던 것: 길은 하나라 Atlas · 원천이 섞인 짝은 없음 · 2.6 은 Atlas 길에서 숨음 · 개인판 Prime 4K/HDR/DCI · 2.6 4K 는 권한을 안 물음 · pair_id 시트 보고는 개인판에서 안 나감 ·
+  asset:// 는 Atlas 길에서 빠짐 · Kling 잠금 그대로. 개인판 Prime 4K 는 재생용 사본이 없다(위 5-9-2 — 알려진 것).
 - **sendDual(inA, settingsB, io)**: 개인판 길 · R2 확인은 한 번, **두 모델 검사를 다 지나야** 무엇이든 한다(경고는 'HappyWan: …' 처럼 모델 이름). 4K 되쓰기는 A 만.
   올리기는 shared(r2 · el · once 맵)로 한 번, 24시간 서명(BytePlus 의 asset:// 바꾸기는 모델마다 그대로라 HappyWan · MiniMax 는 원본 R2 주소). 두 쪽이 올리기를 마치면
   문(ready)에서 R2 를 `/api/r2-hold` 로 붙잡고, 둘 다 보내기 직전 확인을 지난 뒤 A → B 순으로 카드를 붙여 보낸다 — 한쪽이 그 전에 멈추면 다른 쪽도 안 보냄(과금 없음).
@@ -1426,6 +1438,11 @@ MiniMax(§5-11)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 
   `InvalidEndpointOrModel.NotFound` 라 **ID 자체는 맞다**. 출시 날 Ark 콘솔에서 두 모델을 활성화(사람이 — 약관 동의)하면 프로브가 통과한다.
   같은 날 확인: BytePlus 는 모델 → 길이 → 해상도 → 비율 순서로 본다(2.5 Flash 실측 · 1080p 는 거절 = 앱 표와 같음). — 첫 단계가 아래 프로브(`scripts/ship/probe.mjs`, 모델 · 해상도 · 초안은 `next.json` 의 probe)라
   2.6 이 아직 안 열렸으면 아무것도 바꾸지 않고 멈춘다. 표와 다른 것(480p 가 통과 등)은 '확인' 줄로만 알리고 배포는 계속한다(앱이 보수적인 쪽).
+- **12/20 열림 · Flash 보류**: 사용자가 Ark 콘솔에서 2.6 을 켬 → 프로브 모두 통과(모델 열림 · 720p · 1080p · 4K 통과 · 480p · draft 거절 — 앱 표와 같음).
+  **2.6 Flash 는 BytePlus 에 아직 coming soon → 목록에서 뺐다**(사용자 "그냥 빼야겠다 모델 라인업에서") — store 그 줄에 `retired: true`(규칙은 남김 — 목록 · 동시 생성 후보 ·
+  에이전트 설명서 · 권한 목록에서 빠짐). 열리면 그 한 줄을 지우고 next.json 프로브 · `cases/seedance26` 의 Flash 짝 시험(Flash 720p · 레퍼런스 · 1080p · 4k→1080p)을
+  커밋 `f04ca7f` 에서 되살린다. 같은 날 ★SOTA 의 Alibaba 대표를 HappyWan → **HappyWan Prime** 으로(model-groups, 사용자 "알리바바 프라임에 SOTA").
+  모델 칸(닫힌 상태)의 회사 이름은 뺐다 — 남는 자리에 들어갈 때만 보여 칸마다 들쭉날쭉했다(사용자 "어쩔 땐 회사 이름까지 붙고 어쩔 땐 아니던데"). 회사는 펼친 목록의 묶음 제목.
 - **API 가 열리면(배포 전)** 무과금 프로브(일부러 틀린 비율을 같이 보내 동기 400 — 앞 칸이 통과했는지만 본다)로:
   ① 모델이 우리 계정에 열렸나(ModelNotOpen 이면 콘솔에서 켬) ② 480p 가 정말 거절되나 ③ `draft:true` 가 거절되나 ④ 2.6 레퍼런스 이미지 31장 · 영상 11개가
   거절되나(한도 숫자를 API 가 말한다) ⑤ 2.6 4k · Flash 1080p 가 통과하나. 그다음 가장 싼 한 편(720p · 4초)으로 코덱 · 재생 · 토큰을 본다(1080p 이상은 HEVC 일 것 — §5-1).

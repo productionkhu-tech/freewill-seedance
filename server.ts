@@ -4569,10 +4569,18 @@ async function startServer() {
       }
       const taskId = atlasTaskIdOf(pid);
       // R2 정리 — 이 작업이 쓰는 R2 파일을 센다(BytePlus · HappyWan 길과 같이). Atlas 는 URL 을 받아 자기 서버로 가져간다.
+      // 몸통 안의 주소를 칸 이름과 상관없이 모두 센다(12/20 — 개인판 점검). 예전엔 시댄스 · HappyWan 칸 이름만 봐서 MiniMax(Atlas)의
+      // end_image · refers[].url 이 빠졌다: 혼자 보내면 지우지 않고 남았고(하루 뒤 버킷 규칙이 지움), 두 모델 같이 보내기면 붙잡기(hold)가
+      // 풀리는 60초 뒤 Atlas 가 아직 안 가져간 파일이 지워질 수 있었다.
       const urls: string[] = [];
-      for (const k of ['image', 'last_image', 'video']) if (typeof send[k] === 'string') urls.push(send[k]);
-      for (const k of ['reference_images', 'reference_videos', 'reference_audios']) if (Array.isArray(send[k])) urls.push(...send[k].filter((u: unknown) => typeof u === 'string'));
-      const keys = urls.filter(u => isR2Url(u)).map(u => extractR2Key(u)).filter((k): k is string => !!k);
+      const walk = (v: unknown, d = 0): void => {
+        if (d > 6) return;
+        if (typeof v === 'string') urls.push(v);
+        else if (Array.isArray(v)) for (const x of v) walk(x, d + 1);
+        else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x, d + 1);
+      };
+      walk(send);
+      const keys = [...new Set(urls.filter(u => isR2Url(u)).map(u => extractR2Key(u)).filter((k): k is string => !!k))];
       if (keys.length) {
         taskToR2Keys.set(taskId, keys);
         for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);

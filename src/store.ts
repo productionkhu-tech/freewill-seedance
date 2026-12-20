@@ -1336,6 +1336,9 @@ interface AppState {
   // Transient: MiniMax 키가 있나(26.12.12~) — 회사판은 /api/team 의 minimax(게이트웨이 키), 개인판은 '내 키' 상태. happywanOn 과 같은 까닭으로 저장하지 않는다.
   minimaxOn: boolean;
   setMinimaxOn: (v: boolean) => void;
+  // Transient: 개인판 BytePlus 키가 있나(12/20) — '내 키' 상태. 회사판은 늘 true(팀 키는 게이트웨이). 저장하지 않는다.
+  byteplusOn: boolean;
+  setByteplusOn: (v: boolean) => void;
   // Transient: Kling 키가 있나(26.12.15~) — minimaxOn 과 같은 규칙(회사판 /api/team 의 kling · 개인판 '내 키'). 저장하지 않는다.
   klingOn: boolean;
   setKlingOn: (v: boolean) => void;
@@ -1880,7 +1883,9 @@ export const MODELS: {
     notes: ['2.5 의 다음 판 — 빠른 움직임 · 화질 · 지시 따르기가 낫다(BytePlus 소개). 30초 · 편집 · 연장 · 오디오만 레퍼런스는 2.5 와 같다.',
       '해상도는 720p · 1080p · 4K — 480p 는 없다. 초안(draft)이 없다 — 바로 최종이다(1080p 를 볼 거면 처음부터 1080p 로).',
       '누구나 쓴다. 4K 만 과금 프로젝트에 4K 권한(크레딧 시트 F열)이 있을 때 — 없으면 낮추지 않고 거절한다. 4K 는 같은 길이 1080p 의 약 1.6배 값이다.'] },
-  { id: 'dreamina-seedance-2-6-flash-261215', name: 'Seedance 2.6 Flash', ...SEEDANCE_25,
+  // ★ 출시 보류(12/20 — BytePlus 에 아직 'coming soon', 사용자 "그냥 빼야겠다 모델 라인업에서"). retired 라 목록 · 동시 생성 후보 · 에이전트
+  //   설명서 · 권한 목록에 없다. 규칙은 그대로 두었다 — 열리면 아래 retired 한 줄을 지우고 next.json 프로브에 다시 넣는다(HANDOFF §5-13).
+  { id: 'dreamina-seedance-2-6-flash-261215', name: 'Seedance 2.6 Flash', ...SEEDANCE_25, retired: true,
     res: ['720p', '1080p'],
     imgMax: 10, vidMax: 5, audMax: 5,
     editVidMax: 5, extendVidMax: 5, extendImgMax: 10, extendAudMax: 5,
@@ -2569,13 +2574,16 @@ export function taskApiBase(model?: string, taskId?: string): string {
   const p = modelProvider(model || '');
   return p === 'alibaba' ? '/api/happywan/tasks' : p === 'minimax' ? '/api/minimax/tasks' : p === 'kling' ? '/api/kling/tasks' : '/api/byteplus/tasks';
 }
-// 그 모델의 키가 지금 있나(원천 길) — 팀 · 내 키로 받는 회사(HappyWan · MiniMax)만 따진다. 나머지는 늘 true.
+// 그 모델의 키가 지금 있나(원천 길) — 팀 · 내 키로 받는 회사(HappyWan · MiniMax · Kling)와 개인판 BytePlus 를 따진다. 나머지는 늘 true.
 export function providerKeyOn(model: string): boolean {
   const p = modelProvider(model);
   if (p === 'alibaba') return (useAppStore.getState() as any).happywanOn === true;
   if (p === 'minimax') return (useAppStore.getState() as any).minimaxOn === true;
   // Kling 은 키에 더해 출시 예정 잠금이 풀려야 한다(26.12.17~) — 닫혀 있으면 isModelAllowed · 설명서 · 보내기가 모두 막는다.
   if (p === 'kling') return (useAppStore.getState() as any).klingOn === true && (useAppStore.getState() as any).klingOpen === true;
+  // 개인판 시댄스(BytePlus)도 내 키가 있어야(12/20 — 개인판 점검). 예전엔 늘 true 라 MiniMax 키만 있는 사람이 시댄스 + H3 를 같이 보내면
+  // H3 만 만들어지고(과금) 시댄스 카드는 서버에서 '키 없음' 으로 실패했다. 이제 목록 · 동시 생성 후보 · 보내기 · 짝 불러오기가 다 막는다.
+  if (p === 'byteplus') return !PERSONAL || (useAppStore.getState() as any).byteplusOn !== false;
   return true;
 }
 // 출시 예정인 모델인가(26.12.17~) — 지금은 Kling 둘(잠금이 닫혀 있을 때). 목록엔 '출시 예정'으로 보이고 고를 수 없다.
@@ -3396,6 +3404,8 @@ export const useAppStore = create<AppState>()(
       setHappywanOn: (v) => { if (get().happywanOn !== v) set({ happywanOn: v }); },
       minimaxOn: false,
       setMinimaxOn: (v) => { if (get().minimaxOn !== v) set({ minimaxOn: v }); },
+      byteplusOn: true,
+      setByteplusOn: (v) => { if (get().byteplusOn !== v) set({ byteplusOn: v }); },
       klingOn: false,
       setKlingOn: (v) => { if (get().klingOn !== v) set({ klingOn: v }); },
       klingOpen: false,

@@ -133,6 +133,25 @@ try {
   const w6 = await send('MMP-NOKEY 키 없음');
   ok('6 보내면 "MiniMax 키가 없어요" · MiniMax 에 안 나감', w6.some((m) => /MiniMax 키가 없어요/.test(m)) && (await reqs('MMP-NOKEY')).length === 0, w6);
 
+  // ── 7. BytePlus 키 없음(12/20 개인판 점검) — MiniMax 키만 있으면 시댄스는 숨고 · 동시 생성 후보에서 빠지고 · 시댄스 + H3 를 같이 보내도 아무것도 안 나감
+  //    (예전: 시댄스가 보이고 같이 보내기가 H3 만 만들어 과금 · 시댄스 카드는 서버에서 '키 없음' 실패)
+  await post('/api/personal/keys', { minimax: 'mm-test-personal-0001' });
+  const st7 = (await j('/api/personal/status')).j;
+  if (st7?.byteplus?.set) await post('/api/personal/keys', { clear: ['byteplus'] });
+  await S(`await (await import('/src/lib/personal-keys.ts')).refreshPersonalKeyStatus(); return 1;`);
+  const g7 = await waitFor(() => S(`const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects };
+    return JSON.stringify({ bp: st.byteplusOn, mm: st.minimaxOn, s26: M.isModelAllowed('dreamina-seedance-2-6-261215', b), s20: M.isModelAllowed('dreamina-seedance-2-0-260128', b),
+      d26: M.dualPickable('dreamina-seedance-2-6-261215', b), dH3: M.dualPickable('MiniMax-H3', b) });`).then(JSON.parse), (v) => v.bp === false && v.mm === true, 15000);
+  ok('7 BytePlus 키 없음 → 시댄스 숨음 · 동시 생성 후보에서 빠짐 · H3 는 그대로', g7.bp === false && !g7.s26 && !g7.s20 && !g7.d26 && g7.dH3, g7);
+  const w7 = await S(`const w = []; const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)});
+    const A = { ...pr.settings, model: 'dreamina-seedance-2-6-261215', resolution: '720p', duration: 5, output_format: undefined };
+    const B = { ...pr.settings, model: 'MiniMax-H3', resolution: '768p', duration: 5, output_format: undefined };
+    await R.sendDual({ projectId: pr.id, promptHtml: 'MMP-NOBP 시댄스 + H3', settings: A, assets: [] }, B, { warn: (m) => w.push(m) }); return JSON.stringify(w);`).then(JSON.parse);
+  await sleep(2500);
+  const cards7 = await cards('MMP-NOBP');
+  const bp7 = ((await (await fetch(FAKE + '/__seen')).json().catch(() => [])) || []).filter((x) => JSON.stringify(x).includes('MMP-NOBP')).length;
+  ok('7 시댄스 + H3 같이 보내기 → "BytePlus 키가 없어요" · MiniMax · BytePlus 어디에도 안 나감 · 카드 없음', w7.some((m) => /BytePlus 키가 없어요/.test(m)) && (await reqs('MMP-NOBP')).length === 0 && cards7.length === 0 && bp7 === 0, { w7, cards7, bp7 });
+
   const errs = await main.ev(`JSON.stringify(window.__errs || [])`);
   ok('화면 오류 없음', errs === '[]', errs);
 } catch (e) {

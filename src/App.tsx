@@ -108,6 +108,8 @@ export default function App() {
       useAppStore.getState().setHappywanOn(!!personalKeys.happywan?.set);
       // MiniMax(26.12.12~)도 내 키 상태로 보인다(원천 길에서만 — Atlas 길이면 modelOnRoute 가 숨긴다).
       useAppStore.getState().setMinimaxOn(!!personalKeys.minimax?.set);
+      // 시댄스(BytePlus)도 내 키가 있어야 보인다(12/20 — store providerKeyOn).
+      useAppStore.getState().setByteplusOn(!!personalKeys.byteplus?.set);
       // Kling(26.12.15~)도 같은 규칙.
       useAppStore.getState().setKlingOn(!!personalKeys.kling?.set);
       // 출시 예정 잠금(26.12.17~) — 개인판은 앱 판으로만 연다(게이트웨이가 없다).

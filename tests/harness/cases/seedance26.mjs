@@ -70,6 +70,8 @@ ok('0 SOTA ★ 는 2.6 · 2.5 는 내려옴 · ByteDance 묶음 맨 위가 2.6',
   return G.isSotaModel('${S26}') && !G.isSotaModel('${S25}') && !G.isSotaModel('${F26}') && g?.options[0]?.id === '${S26}';`));
 ok('0 Atlas 길에는 없다(Atlas 모드 목록에서 빠짐) · 2.5 는 그대로 있음', await S(`return !A.atlasHasModel('${S26}') && !A.atlasHasModel('${F26}') && A.atlasHasModel('${S25}');`));
 
+ok('0 2.6 Flash 는 출시 보류(retired) — 고를 수 있는 목록 · 동시 생성 후보에 없음 · 표 줄은 남음', await S(`const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects };
+  return !M.PICKABLE_MODELS.some(m => m.id === '${F26}') && !M.dualPickable('${F26}', b) && M.MODELS.some(m => m.id === '${F26}' && m.retired) && M.PICKABLE_MODELS.some(m => m.id === '${S26}');`));
 // ── 1. 실제로 나가는 요청 — 같은 설정의 2.5(· 2.5 Flash) 요청과 모델 이름만 달라야 한다 ──
 const pid = (await cmd('project.create', { name: 'SD26 ' + Date.now() % 100000, open: true }))?.result?.id;
 ok('프로젝트', !!pid);
@@ -106,21 +108,18 @@ await pair('첫 프레임', S25, S26, { draft: false, mode: 'image_to_video_firs
 await pair('레퍼런스(사진 + 소리)', S25, S26, { draft: false, mode: 'multimodal_reference' }, [['image_url', 'reference_image', cImg, 'sd26_char.png'], ['audio_url', 'reference_audio', cAud, 'sd26_aud.wav']]);
 await pair('편집', S25, S26, { draft: false, mode: 'edit_video', ratio: 'adaptive', duration: -1 }, [['video_url', 'reference_video', cVid, 'sd26_vid.mp4']]);
 await pair('연장', S25, S26, { draft: false, mode: 'extend_video', ratio: 'adaptive' }, [['video_url', 'reference_video', cVid, 'sd26_vid.mp4']]);
-await pair('Flash 720p', F25, F26, { draft: false, resolution: '720p' });
-await pair('Flash 레퍼런스', F25, F26, { draft: false, mode: 'multimodal_reference' }, [['image_url', 'reference_image', cImg, 'sd26_char.png']]);
-
-// 2.5 Flash 에 없는 것 — 2.6 Flash 1080p 는 2.6 1080p 와 모델만 다르다
-await pair('Flash 1080p', S26, F26, { draft: false, resolution: '1080p' });
+// 2.6 Flash 는 출시 보류(12/20 — retired) — 보내기 짝 시험은 뺐다(열리면 ff 이전 커밋에서 되살림: Flash 720p · 레퍼런스 · 1080p).
 
 // ── 2. 저장된 값이 그 모델에 없을 때 · 4K 권한 ──
 await panelClear();
 await setS({ model: S26, draft: false, resolution: '480p' }); await send('S26-480');
 const p480 = await postOf('S26-480');
 ok('2 2.6 에 480p 가 저장돼 있으면 720p 로 나간다(비싼 쪽으로 튀지 않음)', p480.p?.resolution === '720p', { p: p480.p?.resolution, warn: lastWarn });
-await setS({ model: F26, draft: false, resolution: '4k' }); await send('F26-4K');
-const pF4 = await postOf('F26-4K');
-ok('2 2.6 Flash 에 4k 가 저장돼 있으면 1080p 로 나간다 · 알림은 "4K 가 없어"(권한 이야기 아님 — 26.12.16 고침)',
-  pF4.p?.resolution === '1080p' && lastWarn.length === 1 && lastWarn[0].includes('Seedance 2.6 Flash 에는 4K 가 없어') && !lastWarn[0].includes('권한'), { p: pF4.p?.resolution, warn: lastWarn });
+// 4K 가 아예 없는 모델에 남은 4k — 2.6 Flash 가 보류라 2.5 Flash(480p · 720p)로 본다
+await setS({ model: F25, draft: false, resolution: '4k' }); await send('F25-4K');
+const pF4 = await postOf('F25-4K');
+ok('2 2.5 Flash 에 4k 가 저장돼 있으면 720p 로 나간다 · 알림은 "4K 가 없어"(권한 이야기 아님 — 26.12.16 고침)',
+  pF4.p?.resolution === '720p' && lastWarn.length === 1 && lastWarn[0].includes('Seedance 2.5 Flash 에는 4K 가 없어') && !lastWarn[0].includes('권한'), { p: pF4.p?.resolution, warn: lastWarn });
 const g0 = await setGrant({ allow4k25: false });
 await setS({ model: S26, draft: false, resolution: '4k' }); await send('S26-4K-NO');
 const p4n = await postOf('S26-4K-NO');
@@ -138,8 +137,8 @@ ok('2 draft:true 저장값이 남은 2.6 → 초안 없이 720p(위 기본 요�
 
 // ── 3. 모델 권한(2.5 칸) ──
 const g2 = await setGrant({ allow25: false });
-const allowedNow = await S(`const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects }; return JSON.stringify([M.isModelAllowed('${S26}', b), M.isModelAllowed('${F26}', b), M.isModelAllowed('${S25}', b)]);`).then(JSON.parse);
-ok('3 시트 2.5 권한을 꺼도 2.6 · 2.6 Flash 는 쓸 수 있다 · 2.5 만 막힘', !g2.a25 && JSON.stringify(allowedNow) === '[true,true,false]', { g2, allowedNow });
+const allowedNow = await S(`const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects }; return JSON.stringify([M.isModelAllowed('${S26}', b), M.isModelAllowed('${S25}', b)]);`).then(JSON.parse);
+ok('3 시트 2.5 권한을 꺼도 2.6 은 쓸 수 있다 · 2.5 만 막힘', !g2.a25 && JSON.stringify(allowedNow) === '[true,false]', { g2, allowedNow });
 await setS({ model: S26, draft: false, resolution: '720p' }); await send('S26-NO25');
 const pNo25 = await postOf('S26-NO25');
 ok('3 2.5 권한 없는 코드로도 2.6 720p 는 나간다(경고 없음)', pNo25.p?.model === S26 && !lastWarn.length, { p: pNo25.p?.model, warn: lastWarn });
@@ -153,10 +152,9 @@ await setGrant({ allow25: true });
 const man = await (await fetch(API + '/api/agent/manual')).json();
 const mm = (id) => (man.manual?.models || []).find((m) => m.id === id);
 const m26 = mm(S26), mF = mm(F26);
-ok('4 설명서: 2.6(권한 없음 · 4K 만 권한) · 2.6 Flash(권한 없음 · 4K 없음) · 둘 다 초안 없음(draft null) · 가이드 sd25-pe · 설명 셋씩',
-  !!m26 && !!mF && m26.needsGrant === false && m26.fourKNeedsGrant === true && m26.draft === null
-  && mF.needsGrant === false && mF.fourKNeedsGrant === false && mF.draft === null
-  && m26.resolutions.join() === '720p,1080p,4k' && mF.resolutions.join() === '720p,1080p' && m26.guide === 'sd25-pe' && mF.guide === 'sd25-pe' && m26.notes.length === 3 && mF.notes.length === 3,
+ok('4 설명서: 2.6(권한 없음 · 4K 만 권한 · 초안 없음 draft null · 가이드 sd25-pe · 설명 셋) · 2.6 Flash 는 없음(출시 보류)',
+  !!m26 && !mF && m26.needsGrant === false && m26.fourKNeedsGrant === true && m26.draft === null
+  && m26.resolutions.join() === '720p,1080p,4k' && m26.guide === 'sd25-pe' && m26.notes.length === 3,
   { m26: m26 && { ...m26, modes: undefined }, mF: mF && { ...mF, modes: undefined } });
 
 // ── 5. 화면 오류 ──

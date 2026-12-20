@@ -14,7 +14,7 @@ import { PersonalKeysCard } from './PersonalKeys';
 import { klHasOf, klAudioChoices, klAudioFor, klMultiShot, klMultiShotFor, type KlAudio } from '../lib/kling';
 import { MiniToggle } from './MiniToggle';
 import { Crown } from 'lucide-react';
-import { groupModelsByCompany, isSotaModel, companyLabel, providerOf } from '../lib/model-groups';
+import { groupModelsByCompany, isSotaModel } from '../lib/model-groups';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'motion/react';
 import { copyImageToClipboard, validateImageFile, validateImageDimensions, validateVideoFile, validateAudioFile, getMediaDurationSec, totalDurationError, createThumbnail, createVideoThumbnail, getFilePath, cacheFile } from '../lib/utils';
 import { HoverZoom } from './HoverZoom';
@@ -403,11 +403,8 @@ function ModelSelect({ value, options, onChange, placeholder, dual, defaultOpen 
           <span className="flex-1 min-w-0 flex items-center gap-1.5">
             <span className="truncate">{selected.name}</span>
             {isSotaModel(selected.id) && <SotaBadge />}
-            {/* 회사 이름 — 남는 자리에 다 들어갈 때만. 모자라면 둘째 줄로 넘어가 통째로 가려진다(반쯤 잘린 'Goo…' 대신) */}
-            <span className="flex-1 min-w-0 h-[18px] flex flex-wrap overflow-hidden">
-              <span className="flex-1 h-[18px]" />
-              <span className="pl-1 whitespace-nowrap text-[11px] leading-[18px] text-gray-400">{companyLabel(providerOf(selected))}</span>
-            </span>
+            {/* 회사 이름은 닫힌 칸에 적지 않는다(12/20 사용자 "어쩔 땐 회사 이름까지 붙고 어쩔 땐 아니던데") — 예전엔 남는 자리에 다 들어갈 때만 보여
+                모델 이름 길이 · 창 너비에 따라 들쭉날쭉했다(Seedance 2.6 칸엔 ByteDance 가 숨고 HappyWan 칸엔 Alibaba 가 보임). 회사는 펼친 목록의 묶음 제목이 말한다. */}
           </span>
         ) : <span className="truncate text-gray-400">{placeholder}</span>}
         <ChevronDown size={16} className={`shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
@@ -517,6 +514,8 @@ export function SettingsPanel() {
   const happywanOn = useAppStore(s => s.happywanOn);
   // MiniMax 키(26.12.12~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 providerKeyOn 이 스토어에서 읽는다).
   const minimaxOn = useAppStore(s => s.minimaxOn);
+  // 개인판 BytePlus 키(12/20) — 바뀌면 시댄스 줄이 다시 그려지게.
+  const byteplusOn = useAppStore(s => s.byteplusOn);
   // Kling 키(26.12.15~)도 같다.
   const klingOn = useAppStore(s => s.klingOn);
   // 출시 예정 잠금(26.12.17~) — 바뀌면 목록을 다시 그린다.
@@ -786,6 +785,7 @@ export function SettingsPanel() {
   const selectableModels = PICKABLE_MODELS.filter(m => modelOnRoute(m.id)
     && (personalRoute === 'atlas' || m.provider !== 'alibaba' || happywanOn)
     && (personalRoute === 'atlas' || m.provider !== 'minimax' || minimaxOn)
+    && (personalRoute === 'atlas' || modelProvider(m.id) !== 'byteplus' || byteplusOn)
     && (personalRoute === 'atlas' || m.provider !== 'kling' || (klingOn && klingOpen)) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
   // 출시 예정(26.12.17~): Kling 은 잠금이 닫혀 있으면 키 · 권한과 상관없이 목록에 흐리게만 보인다(누를 수 없음). 순서는 PICKABLE_MODELS 그대로.
   const soonIds = new Set(PICKABLE_MODELS.filter(m => !klingOpen && m.provider === 'kling' && modelOnRoute(m.id)).map(m => m.id));
@@ -1534,7 +1534,7 @@ export function SettingsPanel() {
               {!modelOnRoute(settings.model)
                 ? (personalRoute === 'atlas' ? `${modelLabel} 은(는) Atlas Cloud 에 없어요 — 설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꾸면 쓸 수 있어요.` : `${modelLabel} 은(는) Atlas Cloud 로만 보낼 수 있어요 — 설정 › 내 키 에서 보내는 길을 'Atlas Cloud' 로 바꿔 주세요.`)
                 : keyOff(settings.model)
-                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : isKl ? 'Kling' : '알리바바'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
+                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : isKl ? 'Kling' : isHw ? '알리바바' : 'BytePlus'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
                 : !billingProjectKey
                 ? `프로젝트 코드를 고르면 ${modelLabel} 사용 가능 여부가 확인됩니다.`
                 : `이 프로젝트 코드는 ${modelLabel} 권한이 없습니다`}

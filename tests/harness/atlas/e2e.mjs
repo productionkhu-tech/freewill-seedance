@@ -581,6 +581,19 @@ try {
   ok('3-11 Atlas 키 없음 → 보내지 않고 "Atlas Cloud 키가 없어요"', w.some((m) => /Atlas Cloud 키가 없어요/.test(m)) && (await req('AT-NOKEY')).length === 0, w);
   ok('3-11 띠: Atlas 키를 넣어 달라', await waitFor(() => main.ev(`(document.querySelector('[data-personal-key-banner]')?.textContent || '').includes('Atlas Cloud 키')`), (v) => v === true, 10000));
 
+  // 3-x HappyWan Prime 4K(원천 길 저장값)를 Atlas 길로 — 4K 는 길에 없어 1080p 로 나가되 '이 모델엔 4K 없음' 이 아니라 길 이야기 · HDR 도 빠진다고 ·
+  //     프로젝트 4K 는 그대로(되쓰면 원천 길로 돌아와도 4K 가 사라져 있었다 — 12/20 개인판 점검 C)
+  // 앞 칸들이 키 · 길을 바꿔 두므로 여기서 다시 맞춘다(Atlas 키 · Atlas 길)
+  await post('/api/personal/keys', { atlas: 'apikey-atlas-test-0001', route: 'atlas' });
+  await S(`await (await import('/src/lib/personal-keys.ts')).refreshPersonalKeyStatus(); return 1;`);
+  await waitFor(() => S(`return S.getState().personalRoute === 'atlas' && S.getState().atlasOn === true;`), (v) => v === true, 15000);
+  await clear(); await setS({ model: 'happywan-prime', mode: 'text_to_video', resolution: '4k', dynamic_range: 'hdr', ratio: '16:9', duration: 5, output_format: 'mp4' });
+  const wHw = await S(`const w = []; const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); await R.sendRequest({ projectId: pr.id, promptHtml: 'AT-HW4K 사막의 해돋이', settings: pr.settings, assets: pr.assets, writeBack4k: true }, { warn: (m) => w.push(m) }); return JSON.stringify(w);`).then(JSON.parse);
+  const qHw = (await waitFor(() => req('AT-HW4K'), (r) => r.length >= 1, 20000))[0];
+  const resHw = await S(`return S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).settings.resolution;`);
+  ok('3-x Prime 4K 를 Atlas 길로: 1080p 로 나감 · "Atlas Cloud 길에는 … 4K 가 없어" · HDR 도 빠진다고 · 프로젝트는 4k 그대로', qHw && /1080/i.test(String(qHw.resolution || '')) && wHw.some((m) => /Atlas Cloud 길에는 HappyWan Prime 4K 가 없어 1080p로 전송합니다\(HDR 도/.test(m)) && !wHw.some((m) => /에는 4K 가 없어/.test(m) && !/Atlas/.test(m)) && resHw === '4k', { q: qHw && { res: qHw.resolution, keys: keysOf(qHw) }, wHw, resHw });
+  await settle('AT-HW4K');
+
   const errs = await main.ev(`JSON.stringify(window.__errs || [])`);
   ok('화면 오류 없음(다시 켜기 전 · 후)', errs === '[]' && errsBefore === '[]', { before: errsBefore, after: errs });
   // 가짜 Atlas 가 400(스키마 위반)으로 거절한 요청이 하나도 없었나 — 위 요청은 모두 받아들여졌어야 한다

@@ -15,7 +15,8 @@ const COMPANY_LABEL: Record<string, string> = {
 const COMPANY_ORDER = ['byteplus', 'alibaba', 'kling', 'minimax', 'gemini', 'sandai'];   // 사용자 26.12.12 — ByteDance → Alibaba → MiniMax → Google · 26.12.15 Kling 은 Alibaba 바로 아래 (Sand AI 는 개인판 Atlas 길에서만)
 
 // ★ SOTA — 회사마다 지금 가장 좋은 모델(대표) 하나. 대표가 바뀌면 이 줄만 고친다.
-export const SOTA_MODEL_IDS: ReadonlySet<string> = new Set(['dreamina-seedance-2-6-261215', 'happywan', 'MiniMax-H3', 'kling-3.0-omni', 'gemini-omni-1.2-flash', 'magi-2']);
+// Alibaba 는 Prime(12/20 사용자 "알리바바 프라임에 SOTA" — 4K · HDR 이 Prime 에만 있다).
+export const SOTA_MODEL_IDS: ReadonlySet<string> = new Set(['dreamina-seedance-2-6-261215', 'happywan-prime', 'MiniMax-H3', 'kling-3.0-omni', 'gemini-omni-1.2-flash', 'magi-2']);
 
 export type ModelOptionLike = { id: string; name: string; provider?: string };
 export type ModelGroup<T extends ModelOptionLike = ModelOptionLike> = { provider: string; label: string; options: T[] };

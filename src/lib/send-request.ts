@@ -508,6 +508,7 @@ async function syncPersonalRoute(warn: (msg: string) => void): Promise<boolean> 
   useAppStore.getState().setPersonalRoute(ks.route === 'atlas' ? 'atlas' : 'direct', !!ks.atlas?.set);
   useAppStore.getState().setHappywanOn(!!ks.happywan?.set);
   useAppStore.getState().setMinimaxOn(!!ks.minimax?.set);
+  useAppStore.getState().setByteplusOn(!!ks.byteplus?.set);
   useAppStore.getState().setKlingOn(!!ks.kling?.set);
   return true;
 }
@@ -568,6 +569,11 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
   }
   if (!modelModes(settings.model).includes(settings.mode)) {
     warn(`${MODELS.find(m => m.id === settings.model)?.name || '이 모델'} 에는 이 모드가 없어요 — Generation Mode 를 다시 골라 주세요.`);
+    return;
+  }
+  // 개인판 시댄스(BytePlus) 키(12/20) — 아래 HappyWan · MiniMax 와 같이 이유를 따로 말한다. 두 모델 같이 보내기도 이 검사를 둘 다 지나야 나간다.
+  if (PERSONAL && !isAtlas && modelProvider(settings.model) === 'byteplus' && !useAppStore.getState().byteplusOn) {
+    warn('BytePlus 키가 없어요 — 설정 › 내 키 에서 본인 BytePlus API 키를 넣어 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
     return;
   }
   // HappyWan 은 팀 키가 있어야 한다(isModelAllowed 가 막는다) — 프로젝트 코드 권한 문제로 읽히지 않게 이유를 따로 말한다.
@@ -783,6 +789,10 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
       // 남은 4k 저장값(4K 모델에서 바꿔 옴)은 권한이 아니라 '이 모델엔 없음' 이다. 보내는 값(clamped)은 예전과 같다.
       const was4k = currentSettings.resolution === '4k' && modelResolutions(currentSettings.model).includes('4k');
       const no4k = currentSettings.resolution === '4k' && !was4k;
+      // 모델엔 4K 가 있는데 Atlas 길에만 없음(HappyWan Prime — atlasCaps.res, 12/20 개인판 점검) — 길 이야기로 말하고 프로젝트에 되쓰지 않는다
+      // (되쓰면 원천 길로 돌아와도 4K 가 사라져 있었다). HDR 도 4K 에서만이라 같이 빠진다.
+      const routeNo4k = no4k && sendRoute() === 'atlas' && (MODELS.find(m => m.id === currentSettings.model)?.res || []).includes('4k');
+      const hadHdr = currentSettings.dynamic_range === 'hdr';
       if (input.strictResolution) {
         warn(was4k
           ? `프로젝트 코드 "${bill.project}" 는 4K 권한이 없어 보내지 않았습니다(낮춰 보내지 않습니다).\n해상도를 낮추거나, 4K 권한(크레딧 시트 F열)이 있는 코드로 바꿔 달라고 사람에게 말해 주세요.`
@@ -793,8 +803,9 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
       // Write back ONLY now, so the panel visibly returns to the allowed tier once the
       // user actually sends — never while they're still composing.
       // 둘 같이 보내기는 두 모델 검사가 다 지나간 뒤에 되쓴다(sendDual — 한쪽이 막히면 프로젝트를 바꾸지 않게).
-      if (input.writeBack4k) { if (dual) writeBack = clamped; else useAppStore.getState().updateProjectSettings(project.id, { resolution: clamped }); }
-      if (was4k) warn(`이 프로젝트 코드는 4K 권한이 없어 ${clamped}로 전송합니다.`);
+      if (input.writeBack4k && !routeNo4k) { if (dual) writeBack = clamped; else useAppStore.getState().updateProjectSettings(project.id, { resolution: clamped }); }
+      if (routeNo4k) warn(`Atlas Cloud 길에는 ${MODELS.find(m => m.id === currentSettings.model)?.name || '이 모델'} 4K 가 없어 ${clamped}로 전송합니다${hadHdr ? '(HDR 도 4K 에서만이라 빠져요)' : ''}.\n설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꾸면 4K 로 보낼 수 있어요.`);
+      else if (was4k) warn(`이 프로젝트 코드는 4K 권한이 없어 ${clamped}로 전송합니다.`);
       else if (no4k) warn(`${MODELS.find(m => m.id === currentSettings.model)?.name || '이 모델'} 에는 4K 가 없어 ${clamped}로 전송합니다.`);
     }
   }
