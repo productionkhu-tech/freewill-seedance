@@ -1052,8 +1052,8 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **HDR 그림(12/18)**: 원본은 그대로(다운로드 = 진짜 HDR 10비트). 썸네일 · 재생용 사본 · 장면 캡처는 **파일의 color_transfer**(smpte2084 · arib-std-b67)를 보고
   bt709 로 톤매핑(`transcode.ts toneMapFilter` — zscale + tonemap **mobius**. hable 은 100nit 흰색이 약 30% 어두워 바꿈, 실측 평균 밝기 원본 126 · mobius 112 · hable 86).
   카드 · 프로젝트 갤러리 · 전체 갤러리에 `4K · HDR` 배지, 전체 갤러리 해상도 거르기에 '4K HDR' 이 따로.
-- **시트 덤(12/18)**: usage_sec(HappyWan)에 `dynamic_range`, 모든 보고에 `pair_id`(두 모델 동시 생성 — 아래 5-9-3) — 시트는 머리줄에 없는 칸을 버리므로 지금은 영향 없음,
-  칸을 만들면 그때부터 쌓인다. 응답 usage 에 dynamic_range 가 없으면 서버가 만들 때 적어 둔 값(taskToProject `hdr`)으로 채운다.
+- **시트 덤(12/18)**: usage_sec(HappyWan)에 `dynamic_range`, 모든 보고에 `pair_id`(두 모델 동시 생성 — 아래 5-9-3) — 지금 시트(GAS v79)는 정해진 값만 적어 이 둘은 버려진다(영향 없음).
+  머리줄에 칸만 만들면 빈칸 — 남기려면 GAS(secRecordUsage_ · ulRowFor_ 의 rec)도 고쳐야 한다(트래커 쪽 몫 · 12/20 트래커 확인: 4k · 4k-hdr 정산 이미 맞음, ratio UHD · DCI 는 GAS 가 버림). 응답 usage 에 dynamic_range 가 없으면 서버가 만들 때 적어 둔 값(taskToProject `hdr`)으로 채운다.
 
 ### 5-9-3. 모델 바꿔도 레퍼런스 유지 · 두 모델 동시 생성 · 큰 영상 재생 (26.12.18~ — 가지 `release-26`)
 
