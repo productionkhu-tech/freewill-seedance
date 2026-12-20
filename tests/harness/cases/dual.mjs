@@ -58,6 +58,9 @@ const urlsOf = (x) => [...((x && x.content) || []).slice(1).map((c) => c?.[c.typ
 const rows = async () => { const u = await getJ('/__usage'), h = await getJ('/__hw'); return { log: u.rows, sec: h.usage, hdr: u.pairHdrs }; };
 // 몸통 견주기 — 서명 주소는 열쇠(이름-md5) 만, 글의 표지는 TAG 로
 const keyBase = (u) => decodeURIComponent(new URL(u).pathname.split('/').pop()).replace(/-\d{10,}(\.[A-Za-z0-9]+)$/, '$1');
+const flatK = (o, p = '', out = {}) => { if (o && typeof o === 'object') { for (const k of Object.keys(o)) flatK(o[k], p ? p + '.' + k : k, out); } else out[p] = o; return out; };
+// 두 몸통의 차이(정규화 뒤) — 어긋나면 어느 칸이 다른지만 보이게
+const bodyDiff = (x, y, tag) => { if (!x || !y) return ['몸통 없음']; const a = flatK(JSON.parse(norm(x, tag))), b = flatK(JSON.parse(norm(y, tag))); return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k]).map((k) => `${k}: ${J(a[k])} → ${J(b[k])}`); };
 const sortK = (o) => Array.isArray(o) ? o.map(sortK) : o && typeof o === 'object' ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, sortK(o[k])])) : o;
 const norm = (body, tag) => J(sortK(JSON.parse(J(body), (k, v) => typeof v === 'string' ? (/^https?:\/\//.test(v) ? 'R2:' + keyBase(v) : v.split(tag).join('TAG')) : v)));
 
@@ -326,15 +329,18 @@ const rw9 = await waitFor(() => rows(), (r) => r.log.some((x) => x.task_id === a
 const l9 = rw9.log.find((x) => x.task_id === a9?.task), s9 = rw9.sec.find((x) => x.task_id === m9?.task);
 ok('9 시트: usage_log · usage_sec(provider minimax) 둘 다 같은 pair_id · MiniMax 줄엔 dynamic_range 없음', l9?.pair_id === a9?.pair?.id && s9?.pair_id === a9?.pair?.id && s9?.provider === 'minimax' && !('dynamic_range' in (s9 || {})), { l9, s9 });
 
-// ── 8-3. 둘째(B) 카드 재사용 → 첫 모델 = B · 동시 생성은 예전 첫 모델로 맞바꿈(맞으면) · 아니면 꺼짐 — 어느 쪽이든 짧은 알림 · 보내지 않음 ──
-const stOf = (pid) => S(`const p = S.getState().projects.find(x => x.id === ${J(pid)}); return JSON.stringify({ a: p.settings.model, d: p.dualModel || '' });`).then(JSON.parse);
-const reuse = async (pid, mid) => { const w = await warnCount(), s0 = await snap();
+// ── 8-3. 짝 카드 재사용(12/20 — 사용자 "동시에 보냈으면 그 파라미터 보낸 대로 그대로") → 어느 카드든 첫 모델 = 그때 첫 모델 · 둘째 = 그때 둘째 + 그 카드 값 · 보내지 않음 ──
+const stOf = (pid) => S(`const p = S.getState().projects.find(x => x.id === ${J(pid)}); return JSON.stringify({ a: p.settings.model, d: p.dualModel || '', pick: p.dualPick || null, res: p.settings.resolution });`).then(JSON.parse);
+// 알림 기록은 바로 앞과 같은 글을 거른다 — 같은 알림이 두 번 이어 떠도 잡히게 칸막이를 넣고 센다.
+const reuse = async (pid, mid) => { await main.ev(`window.__warns.push('[재사용]'), 1`); const w = await warnCount(), s0 = await snap();
   await main.ev(`(document.querySelector('#msg-${mid} button[title="프롬프트 재사용"]') || { click() {} }).click(), 1`);
   await sleep(2500); const s1 = await snap();
   return { ...(await stOf(pid)), warns: (await warnsFrom(w)).map(unTag), sent: s1.bp - s0.bp + s1.mm - s0.mm + s1.hw - s0.hw }; };
 await focus(p6);
 const r83a = await reuse(p6, m9?.id);
-ok('8-3 H3(둘째) 카드 재사용 → 첫 모델 H3 · 동시 생성은 Seedance 2.6 로 맞바꿈 · 알림 · 보내지 않음', r83a.a === H3 && r83a.d === S26 && r83a.warns.some((m) => /동시 생성/.test(m)) && r83a.sent === 0, r83a);
+const pick83 = await S(`const p = S.getState().projects.find(x => x.id === ${J(p6)}); return JSON.stringify(M.dualPickFromSent(p.messages.find(x => x.id === ${J(m9?.id)}).usedSettings));`).then(JSON.parse);
+ok('8-3 H3(둘째) 카드 재사용 → 첫 모델 2.6(그때 첫 모델) · 둘째 H3 · 고른 값 = 그 카드가 실제로 나간 값 · 맞바꾸지 않음 · 보내지 않음',
+  r83a.a === S26 && r83a.d === H3 && J(r83a.pick) === J(pick83) && !!pick83.resolution && r83a.sent === 0, { r83a, pick83 });
 // 맞지 않는 예전 첫 모델 — 2.6 카드(5초 · 16:9 · 사진 2 · 영상 1)에 못 따라오는 모델(없으면 고를 수 없는 Omni)
 const misfit = await S(`const st = S.getState(); const p = st.projects.find(x => x.id === ${J(p6)}); const m = p.messages.find(x => x.id === ${J(a9?.id)}); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects };
   const bad = M.PICKABLE_MODELS.map(x => x.id).filter(id => id !== ${J(S26)} && M.modelProvider(id) !== 'gemini' && M.modelProvider(id) !== 'kling').find(id => (M.dualPickable && !M.dualPickable(id, b)) || M.dualFit(m.usedSettings, id, p.assets, { allow4k: true }).reasons.length);
@@ -342,7 +348,8 @@ const misfit = await S(`const st = S.getState(); const p = st.projects.find(x =>
 await S(`S.getState().updateProjectSettings(${J(p6)}, { model: ${J(misfit)} }); S.getState().setDualModel(${J(p6)}, ${J(S26)}); return 1;`);
 await sleep(800);
 const r83b = await reuse(p6, a9?.id);
-ok(`8-3 2.6(둘째) 카드 재사용 · 예전 첫 모델 ${misfit} 은 안 맞음 → 첫 모델 2.6 · 동시 생성 꺼짐 · 알림(조용히 끄지 않음)`, !!misfit && r83b.a === S26 && r83b.d === '' && r83b.warns.some((m) => /동시 생성/.test(m)) && r83b.sent === 0, { misfit, ...r83b });
+ok(`8-3 작성 칸이 ${misfit} + 동시 2.6 인 채 2.6(첫) 카드 재사용 → 첫 모델 2.6 · 둘째 H3(짝 그대로) · 알림 "그때 보낸 값 그대로" · 보내지 않음`,
+  !!misfit && r83b.a === S26 && r83b.d === H3 && J(r83b.pick) === J(pick83) && r83b.warns.some((m) => /동시 생성: MiniMax H3 — 그때 보낸 값 그대로/.test(m)) && r83b.sent === 0, { misfit, ...r83b });
 
 // ── 8. 한 모델 길 — 재생성(짝 카드에서) · 에이전트 작업함 ──
 await focus(p1);
@@ -351,8 +358,10 @@ await main.ev(`(document.querySelector('#msg-${cA1?.id} button[title^="재생성
 await waitFor(() => bpReqs('DUAL-1'), (r) => r.length >= before8.bp + 1, 30000);
 await sleep(3000);
 const c8a = (await cards(p1, 'DUAL-1')).filter((x) => !before8.ids.includes(x.id));
-ok('8-1 2.6 짝 카드 재생성 → BytePlus 1번만(알리바바 0) · 새 카드 1장 2.6 · pair 없음 · 동시 생성은 켜진 그대로', (await bpReqs('DUAL-1')).length === before8.bp + 1 && (await hwReqs('DUAL-1')).length === before8.hw
+const bpAll8 = await bpReqs('DUAL-1');
+ok('8-1 2.6 짝 카드 재생성 → BytePlus 1번만(알리바바 0) · 새 카드 1장 2.6 · pair 없음 · 동시 생성은 짝 그대로(HappyWan)', bpAll8.length === before8.bp + 1 && (await hwReqs('DUAL-1')).length === before8.hw
   && c8a.length === 1 && c8a[0].model === S26 && !c8a[0].pair && await dualOf(p1) === HW, { c8a, dual: await dualOf(p1) });
+ok('8-1 재생성 BytePlus 몸통 = 그때 짝으로 보낸 몸통(서명 주소 · 표지 빼고)', norm(bpAll8[bpAll8.length - 1], 'DUAL-1') === norm(bpAll8[0], 'DUAL-1'), bodyDiff(bpAll8[0], bpAll8[bpAll8.length - 1], 'DUAL-1'));
 await settle(p1, 'DUAL-1', before8.ids.length + 1);
 await sleep(1600);
 const ids8b = (await cards(p1, 'DUAL-1')).map((x) => x.id), w8b = await warnCount();
@@ -362,7 +371,12 @@ await sleep(3000);
 const c8b = (await cards(p1, 'DUAL-1')).filter((x) => !ids8b.includes(x.id)), st8b = await stOf(p1), w8bs = (await warnsFrom(w8b)).map(unTag);
 ok('8-1 HappyWan 짝 카드 재생성 → 알리바바 1번만(BytePlus 그대로) · 새 카드 HappyWan · pair 없음', (await hwReqs('DUAL-1')).length === before8.hw + 1 && (await bpReqs('DUAL-1')).length === before8.bp + 1
   && c8b.length === 1 && c8b[0].model === HW && !c8b[0].pair, { c8b });
-ok('8-1 그 뒤 첫 모델 HappyWan · 동시 생성은 Seedance 2.6 로 맞바꿈 · 알림', st8b.a === HW && st8b.d === S26 && w8bs.some((m) => /동시 생성/.test(m)), { st8b, w8bs });
+const hwAll8 = await hwReqs('DUAL-1');
+ok('8-1 재생성 알리바바 몸통 = 그때 짝으로 보낸 HappyWan 몸통(첫 모델 2.6 설정이 섞이지 않음)', norm(hwAll8[hwAll8.length - 1], 'DUAL-1') === norm(hwAll8[0], 'DUAL-1'), bodyDiff(hwAll8[0], hwAll8[hwAll8.length - 1], 'DUAL-1'));
+ok('8-1 그 뒤 작성 칸 = 짝 그대로(첫 모델 2.6 · 둘째 HappyWan) — 맞바꾸지 않음', st8b.a === S26 && st8b.d === HW, { st8b, w8bs });
+// 혼자 보낸 카드(방금 재생성한 2.6 한 편) 재사용 → 동시 생성 끔 · 알림
+const r8s = await reuse(p1, c8a[0]?.id);
+ok('8-1 혼자 보낸 카드 재사용 → 동시 생성 끔 · 알림 "한 모델로 만들었어요" · 보내지 않음', r8s.a === S26 && r8s.d === '' && r8s.warns.some((m) => /동시 생성 끔 — 이 영상은 한 모델로 만들었어요/.test(m)) && r8s.sent === 0, r8s);
 // 에이전트 작업함 — 동시 생성이 켜진 프로젝트여도 한 모델
 const pAg = await newProject('DUALAG');
 await setS(pAg, { mode: 'text_to_video' }); await panelClear(pAg); await setDual(pAg, HW);
@@ -458,6 +472,116 @@ const fit116c = await S(`const p = S.getState().projects.find(x => x.id === ${J(
 ok('11-6 B Prime: 1080p 엔 HDR 칸 없음 · B 4K 고르면 생김 · 켜면 B 만 hdr(A 는 그대로) · B 를 1080p 로 내리면 칸 사라지고 hdr 안 나감',
   !h116a && pk116 === 'ok' && h116b && fit116.res === '4k' && fit116.hdr === 'hdr' && !fit116.aHdr && !h116c && fit116c === '', { h116a, pk116, h116b, fit116, h116c, fit116c });
 await setDual(p11, undefined);
+
+// ── 12. 짝 카드 가져오기 = 보낸 그대로(12/20) ──
+// 12-0 모든 쌍 · 모드 · A 해상도 · 형식 × B 해상도 · 형식 · HDR · Draft 고르기 — 보낸 값(usedSettings)으로 되살리고 다시 맞추면 두 모델 모두 같은 값이 나감
+const rt12 = await S(`const models = M.MODELS.filter(m => !m.soon && !['gemini', 'kling'].includes(M.modelProvider(m.id)) && m.id !== 'magi-2').map(m => m.id);
+  const sentOf = (x) => { const c = M.applyTaskConstraints(x.model, x.mode, { ...x }); const mm = M.MODELS.find(m => m.id === c.model);
+    if (M.modelAudioAlways(c.model)) c.generate_audio = true; if (mm && mm.noLastFrame) c.return_last_frame = false;
+    c.resolution = M.clampResolution(c.model, c.resolution, true);
+    if (c.output_format) c.output_format = M.resolveOutputFormat(c.model, c.output_format, c.resolution);
+    if (!M.modelHdrAt(c.model, c.resolution)) delete c.dynamic_range; else c.dynamic_range = c.dynamic_range === 'hdr' ? 'hdr' : 'sdr';
+    if (!M.ratioFitsAt(c.model, c.mode, c.resolution, c.ratio)) c.ratio = '16:9';
+    return c; };
+  const sortK = (o) => JSON.stringify(Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => [k, o[k]]));
+  // 되살리기 = ChatArea cardSettings + applyReuse: 저장된 카드 기록(JSON — 빈 칸 사라짐)을 흐트러진 작성 칸 위에 병합 · 형식 · HDR 은 칸째로
+  const scrambled = { ...M.defaultSettings, output_format: 'mov', dynamic_range: 'hdr', generate_audio: false, return_last_frame: true, resolution: '4k', ratio: '9:16', duration: 12 };
+  const back = (used0, curRes) => { const used = JSON.parse(JSON.stringify(used0)); let r = { ...scrambled, ...used, output_format: used.output_format, dynamic_range: used.dynamic_range }; if (used.draft) r.resolution = M.modelResolutions(used.model).includes(curRes) ? curRes : (M.MODELS.find(m => m.id === used.model).defaults || {}).resolution || '720p';
+    r.draft = !!used.draft; if (r.dynamic_range && !M.modelHdrAt(r.model, r.resolution)) r.dynamic_range = undefined; return r; };
+  const bad = []; let n = 0;
+  for (const A of models) for (const B of models) { if (A === B) continue;
+    for (const mode of M.modelModes(A)) for (const ra of [...M.allowedResolutions(A, true), ...(M.modelSupportsDraft(A) ? ['DRAFT'] : [])]) for (const fa of [undefined, ...M.modelOutputFormatsAt(A, ra === 'DRAFT' ? '480p' : ra)]) {
+      const a = { ...M.defaultSettings, model: A, mode, resolution: ra === 'DRAFT' ? '1080p' : ra, draft: ra === 'DRAFT' ? true : (M.modelSupportsDraft(A) ? false : undefined), ratio: M.modelRatiosFor(A, mode)[0], duration: Math.max(4, M.modelDurationRange(A)[0]), output_format: fa, dynamic_range: M.modelHdrAt(A, ra) ? 'hdr' : undefined };
+      for (const rb of [undefined, ...M.allowedResolutions(B, true)]) for (const fb of [undefined, ...M.modelOutputFormatsAt(B, rb || '720p')]) for (const hp of [undefined, 'hdr']) for (const dp of M.modelSupportsDraft(B) ? [undefined, true] : [undefined]) {
+        const pick = { resolution: rb, output_format: fb, dynamic_range: hp, draft: dp };
+        const fit = M.dualFit(a, B, [], { allow4k: true }, pick);
+        if (fit.reasons.length) continue;   // 못 보낸 조합은 가져올 것도 없다
+        n++;
+        const usedA = sentOf(a), usedB = sentOf(fit.settings);
+        const a2 = back(usedA, '720p');
+        if (M.durationLockedFor(A, usedA.mode) && !M.durationLockedFor(B, usedB.mode) && usedB.duration > 0) a2.duration = usedB.duration;   // ChatArea pairSourceOf aPatch
+        const fit2 = M.dualFit(a2, B, [], { allow4k: true }, M.dualPickFromSent(usedB));
+        const sa = sentOf(a2), sb = sentOf(fit2.settings);
+        if (fit2.reasons.length) bad.push(['다시 맞추면 막힘', A, B, mode, ra, JSON.stringify(pick), fit2.reasons[0]]);
+        else if (sortK(sa) !== sortK(usedA)) bad.push(['첫 모델 값이 다름', A, B, mode, ra, JSON.stringify(pick), sortK(usedA), sortK(sa)]);
+        else if (sortK(sb) !== sortK(usedB)) bad.push(['둘째 모델 값이 다름', A, B, mode, ra, JSON.stringify(pick), sortK(usedB), sortK(sb)]);
+      }
+    }
+  }
+  return JSON.stringify({ n, nb: bad.length, bad: bad.slice(0, 8) });`).then(JSON.parse);
+ok('12-0 모든 쌍 · 모드 · 해상도 · 형식 · HDR · Draft: 보낸 값으로 되살려 다시 맞추면 두 모델 모두 그때와 같은 값이 나감', rt12.n > 1000 && rt12.nb === 0, rt12);
+// 12-1 레퍼런스(사진 2 · 영상 1) + 2.6 1080p mov + HappyWan(고름: 720p · mp4) → 보냄 → 작성 칸을 흐트러뜨림 → HappyWan(둘째) 카드에서 가져오기 → 다시 보냄 = 같은 몸통
+const p12 = await newProject('DUALRT');
+await setS(p12, { resolution: '1080p', output_format: 'mov' }); await refs3(p12); await setDual(p12, HW); await focus(p12);
+await S(`S.getState().setDualPick(${J(p12)}, { resolution: '720p', output_format: 'mp4' }); return 1;`);
+const b121 = await snap();
+await typeSend(p12, PROMPT('DUAL-RT'));
+const bp121 = (await waitFor(() => bpReqs('DUAL-RT'), (r) => r.length >= 1, 60000))[0];
+const hw121 = (await waitFor(() => hwReqs('DUAL-RT'), (r) => r.length >= 1, 60000))[0];
+await settle(p12, 'DUAL-RT', 2);
+const c121 = await cards(p12, 'DUAL-RT');
+const cHW = c121.find((x) => x.model === HW), cSD = c121.find((x) => x.model === S26);
+ok('12-1 보냄: BytePlus 1080p · 알리바바 720p · 카드 2(짝)', bp121?.resolution === '1080p' && /720/i.test(J(hw121?.parameters || {})) && !!cHW?.pair && cHW?.pair?.id === cSD?.pair?.id, { bpRes: bp121?.resolution, hwParams: hw121?.parameters, c121 });
+const assets121 = await S(`return JSON.stringify(S.getState().projects.find(x => x.id === ${J(p12)}).assets.map(a => a.cacheId));`).then(JSON.parse);
+// 흐트러뜨림 — 720p · mp4 · 레퍼런스 비움 · 둘째 H3 · 작성 칸 비움
+await setS(p12, { resolution: '720p', output_format: 'mp4' }); await panelClear(p12); await setDual(p12, H3);
+await main.ev(`(() => { const ed = document.querySelector('[contenteditable="true"]'); ed.innerHTML = ''; ed.dispatchEvent(new Event('input', { bubbles: true })); return 1; })()`);
+await sleep(500);
+const r121 = await reuse(p12, cHW?.id);
+const st121 = await S(`const p = S.getState().projects.find(x => x.id === ${J(p12)}); return JSON.stringify({ a: p.settings.model, res: p.settings.resolution, fmt: p.settings.output_format, mode: p.settings.mode, d: p.dualModel || '', pick: p.dualPick || null, assets: p.assets.map(a => a.cacheId) });`).then(JSON.parse);
+ok('12-1 HappyWan(둘째) 카드에서 가져오기 → 첫 모델 2.6 · 1080p · mov · 레퍼런스 3(같은 파일 · 순서) · 둘째 HappyWan · 고른 값 720p · mp4 · 알림 · 보내지 않음',
+  st121.a === S26 && st121.res === '1080p' && st121.fmt === 'mov' && st121.mode === 'multimodal_reference' && J(st121.assets) === J(assets121) && st121.d === HW
+  && st121.pick?.resolution === '720p' && st121.pick?.output_format === 'mp4' && r121.warns.some((m) => /그때 보낸 값 그대로/.test(m)) && r121.sent === 0, { st121, assets121, r121 });
+const sum121 = await waitFor(async () => ({ a: await txt('[data-dual-summary-line="a"]'), b: await txt('[data-dual-summary-line="b"]') }), (x) => !!x.a && !!x.b, 5000);
+ok('12-1 요약 줄 = 그때 값(2.6 · 1080p · mov / HappyWan · 720p · mp4)', /1080p/.test(sum121.a) && /mov/.test(sum121.a) && /720p/.test(sum121.b) && /mp4/.test(sum121.b), sum121);
+// 다시 보냄(가져온 작성 칸 그대로 Enter)
+await focus(p12);
+await main.ev(`(() => { const ed = document.querySelector('[contenteditable="true"]'); ed.focus(); ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 1; })()`);
+const bp122 = await waitFor(() => bpReqs('DUAL-RT'), (r) => r.length >= 2, 60000);
+const hw122 = await waitFor(() => hwReqs('DUAL-RT'), (r) => r.length >= 2, 60000);
+await settle(p12, 'DUAL-RT', 4);
+ok('12-1 가져온 그대로 다시 보내면 BytePlus 몸통 = 처음 몸통(서명 주소 · 표지 빼고)', bp122.length === 2 && norm(bp122[1], 'DUAL-RT') === norm(bp122[0], 'DUAL-RT'), { n: bp122.length, diff: bodyDiff(bp122[0], bp122[1], 'DUAL-RT') });
+ok('12-1 가져온 그대로 다시 보내면 알리바바 몸통 = 처음 몸통', hw122.length === 2 && norm(hw122[1], 'DUAL-RT') === norm(hw122[0], 'DUAL-RT'), { n: hw122.length, diff: bodyDiff(hw122[0], hw122[1], 'DUAL-RT') });
+// 12-2 2.5 가 둘째: 안 고르면 최종(예전엔 2.5 기본 Draft 480p 로 나감) · B 칸 'Draft' 를 고르면 그때만 · Draft 카드에서 가져와 다시 보내면 같은 몸통
+const S25 = await S(`return M.MODELS.find(m => m.draftMode === true).id;`);
+await setS(p12, { mode: 'text_to_video', resolution: '720p' }); await panelClear(p12); await setDual(p12, S25); await focus(p12);
+const fit122 = await S(`const p = S.getState().projects.find(x => x.id === ${J(p12)}); const f = M.dualFit(p.settings, p.dualModel, p.assets, { allow4k: true }, p.dualPick); return JSON.stringify({ draft: M.draftEffective(f.settings.model, f.settings.draft), res: f.settings.resolution, why: f.reasons[0] || '' });`).then(JSON.parse);
+const n122 = await optNames('[data-dual-res]');
+const sumD0 = await txt('[data-dual-summary-line="b"]');
+const pk122 = await pickIn('[data-dual-res]', 'Draft');
+const sumD1 = await waitFor(() => txt('[data-dual-summary-line="b"]'), (v) => /Draft/.test(v), 4000);
+ok('12-2 둘째 2.5: 안 고르면 Draft 아님(720p 최종) · 해상도 목록 끝에 Draft · 고르면 요약 "Draft 480p"',
+  !fit122.draft && fit122.res === '720p' && !fit122.why && n122[n122.length - 1] === 'Draft' && !/Draft/.test(sumD0) && pk122 === 'ok' && /Draft 480p/.test(sumD1), { fit122, n122, sumD0, pk122, sumD1 });
+await typeSend(p12, 'DUAL-DR 해 질 녘 바닷가를 달리는 개');
+const dr1 = await waitFor(() => bpReqs('DUAL-DR'), (r) => r.length >= 2, 60000);
+await settle(p12, 'DUAL-DR', 2);
+const b25 = dr1.find((x) => x.model === S25), b26 = dr1.find((x) => x.model === S26);
+ok('12-2 보냄: 2.5 몸통 draft · 480p / 2.6 몸통 720p · draft 없음', b25?.draft === true && b25?.resolution === '480p' && b26?.resolution === '720p' && !b26?.draft, { b25: b25 && { draft: b25.draft, res: b25.resolution }, b26: b26 && { draft: b26.draft, res: b26.resolution } });
+const cDR = (await cards(p12, 'DUAL-DR')).find((x) => x.model === S25);
+await setDual(p12, HW); await setS(p12, { mode: 'text_to_video', resolution: '1080p' }); await sleep(400);
+const r122 = await reuse(p12, cDR?.id);
+ok('12-2 2.5 Draft(둘째) 카드에서 가져오기 → 첫 모델 2.6 720p · 둘째 2.5 · 고른 값 Draft', r122.a === S26 && r122.res === '720p' && r122.d === S25 && r122.pick?.draft === true, r122);
+await focus(p12);
+await main.ev(`(() => { const ed = document.querySelector('[contenteditable="true"]'); ed.focus(); ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); return 1; })()`);
+const dr2 = await waitFor(() => bpReqs('DUAL-DR'), (r) => r.length >= 4, 60000);
+await settle(p12, 'DUAL-DR', 4);
+const by = (arr, m) => arr.filter((x) => x.model === m);
+ok('12-2 다시 보내면 2.5 · 2.6 몸통 모두 처음과 같음', dr2.length === 4 && norm(by(dr2, S25)[1], 'DUAL-DR') === norm(by(dr2, S25)[0], 'DUAL-DR') && norm(by(dr2, S26)[1], 'DUAL-DR') === norm(by(dr2, S26)[0], 'DUAL-DR'),
+  { s25: bodyDiff(by(dr2, S25)[0], by(dr2, S25)[1], 'DUAL-DR'), s26: bodyDiff(by(dr2, S26)[0], by(dr2, S26)[1], 'DUAL-DR') });
+// 12-3 짝 카드가 없을 때(지운 경우) — 첫 카드만 있으면 둘째 모델은 이름만(값 기본) · 알림 / 둘째 카드만 있으면 그 카드 하나로 · 동시 생성 끔 · 알림
+const p123 = await newProject('DUALMISS');
+await S(`const A = { ...M.defaultSettings, model: ${J(S26)}, mode: 'text_to_video', resolution: '1080p', ratio: '16:9', duration: 5, output_format: 'mp4', draft: false };
+  const B = { ...A, model: ${J(H3)}, resolution: '2k', output_format: undefined, draft: undefined };
+  S.getState().addMessage(${J(p123)}, { role: 'system', status: 'succeeded', promptText: 'DUAL-MISS-A', promptHtml: 'DUAL-MISS-A', usedSettings: A, usedAssets: [], pair: { id: 'pair-miss-a', models: [${J(S26)}, ${J(H3)}] }, taskId: 'miss-a' });
+  S.getState().addMessage(${J(p123)}, { role: 'system', status: 'succeeded', promptText: 'DUAL-MISS-B', promptHtml: 'DUAL-MISS-B', usedSettings: B, usedAssets: [], pair: { id: 'pair-miss-b', models: [${J(S26)}, ${J(H3)}] }, taskId: 'miss-b' });
+  return 1;`);
+const mid = await S(`const p = S.getState().projects.find(x => x.id === ${J(p123)}); return JSON.stringify({ a: p.messages.find(m => m.taskId === 'miss-a').id, b: p.messages.find(m => m.taskId === 'miss-b').id });`).then(JSON.parse);
+await setS(p123, { mode: 'text_to_video', resolution: '720p' }); await setDual(p123, HW); await focus(p123);
+const r123a = await reuse(p123, mid.a);
+ok('12-3 첫 카드만 있음 → 첫 모델 2.6 1080p · 둘째 H3 · 고른 값 없음(기본) · 알림 "두 번째 모델 값은 기본"', r123a.a === S26 && r123a.res === '1080p' && r123a.d === H3 && !r123a.pick && r123a.warns.some((m) => /두 번째 모델 값은 기본/.test(m)), r123a);
+const r123b = await reuse(p123, mid.b);
+ok('12-3 둘째 카드만 있음 → 그 카드 하나로(H3 2K) · 동시 생성 끔 · 알림', r123b.a === H3 && r123b.res === '2k' && r123b.d === '' && r123b.warns.some((m) => /이 카드 하나로 불러왔어요/.test(m)), r123b);
+await S(`S.getState().deleteProject(${J(p123)}); return 1;`);
 
 // ── 10. 짝 표시는 제공처까지 안 감(헤더) · 화면 오류 0 ──
 ok('10 x-seedance-pair 헤더가 가짜 제공처에 닿은 적 없음(앱 서버에서 멈춤)', (await rows()).hdr.length === 0, (await rows()).hdr);

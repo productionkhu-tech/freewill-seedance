@@ -11,7 +11,8 @@ import { RevealSourceButton, REVEAL_ON_THUMB } from './RevealSource';
 import { findSourcePath, sourcePathOf } from '../lib/source-path';
 import { Send, Loader2, AlertCircle, Play, UploadCloud, Video, Music, Image as ImageIcon, Download, RefreshCw, X, Trash2, Search, LayoutGrid, ArrowUp, ArrowDown, Eye, ChevronDown, ChevronUp, Copy, Check, FolderOpen, Sparkles, Star, ArrowLeftRight, ClipboardCopy, ImageDown, ShieldCheck, Hourglass } from 'lucide-react';
 import { PICKABLE_MODELS, modelExtendAddRange, modelMediaShape } from '../store';
-import { dualFit, dualPickable, modelHdrAt } from '../store';
+import { dualFit, dualPickable, modelHdrAt, dualPickFromSent, durationLockedFor } from '../store';
+import type { DualPick } from '../store';
 import { getAssetNames, getPlainText, OMNI_TASK_LABELS, sendRequest, attachFilesTo, projectAssetSink, memoryAssetSink, attachAssetRefTo } from '../lib/send-request';
 import { sendDual } from '../lib/send-request';
 import { agentSettings, buildAgentManual, AGENT_COMMANDS, AGENT_FEATURES } from '../lib/agent-inbox';
@@ -1677,7 +1678,7 @@ type RestoreTarget = {
   candidates?: LocalMatch[];       // 설정도 번호도 없을 때 — 만든 시각이 가까운 이 PC 카드
 };
 // 불러오기 직전의 작성 칸 · 레퍼런스 · 오른쪽 설정 · 컬렉션 연결 — 불러오기는 초기화부터 하므로 안내의 '되돌리기' 를 위해 둔다.
-type ComposerSnapshot = { projectId: string; promptHtml: string; assets: any[]; settings: any; collectionId: string | null };
+type ComposerSnapshot = { projectId: string; promptHtml: string; assets: any[]; settings: any; collectionId: string | null; dualModel?: string; dualPick?: DualPick };
 // 불러온 뒤 작성 칸 위에 남는 안내 — 머리 한 줄 + 앱이 대신 바꾼 것(notes)과 빠졌거나 그때와 다른 것(missing)만. 닫기를 눌러야 닫힌다.
 type RestoreReport = {
   how: 'paste' | 'restore';
@@ -2264,10 +2265,20 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   // touches focus, so the caret stays and typing keeps working right after a warning.
   const [toast, setToast] = useState<{ msg: string; ok?: boolean; sub?: string } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const toastNowRef = useRef<{ msg: string; ok: boolean; sub?: string; at: number } | null>(null);
+  useEffect(() => { if (!toast) toastNowRef.current = null; }, [toast]);
   const showToast = (msg: string, ok = false, sub?: string) => {
+    toastNowRef.current = { msg, ok, sub, at: Date.now() };
     setToast({ msg, ok, sub });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), sub ? 8000 : ok ? 2200 : 5000);   // 경로까지 읽을 시간
+  };
+  // 같은 동작에서 잇따라 뜬 알림은 한 장에 모은다(12/20) — 토스트는 한 칸이라 뒤의 것이 앞의 것을 바로 덮었다
+  // (가져오기: '레퍼런스 복원 실패' 경고가 16ms 뒤 '동시 생성 …' 알림에 덮여 사용자가 못 봤다). 1.5초 안에 뜬 것만 잇는다.
+  const addToast = (msg: string, ok = false) => {
+    const prev = toastNowRef.current;
+    if (prev && Date.now() - prev.at < 1500 && !prev.msg.includes(msg)) showToast(`${prev.msg}\n\n${msg}`, prev.ok && ok, prev.sub);
+    else showToast(msg, ok);
   };
   // 에이전트 작업(아래 '에이전트 작업함')을 보내는 동안 뜬 경고를 모아, 그 작업의 실패 이유로 돌려준다.
   // 화면 토스트는 평소처럼 뜬다 — 사용자도 왜 안 나갔는지 본다.
@@ -3157,7 +3168,8 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   const takeSnapshot = (pid: string): ComposerSnapshot => {
     const st = useAppStore.getState();
     const p = st.projects.find(x => x.id === pid);
-    return { projectId: pid, promptHtml: contentEditableRef.current?.innerHTML || '', assets: p?.assets || [], settings: { ...(p?.settings || {}) }, collectionId: st.projectCollectionId[pid] || null };
+    return { projectId: pid, promptHtml: contentEditableRef.current?.innerHTML || '', assets: p?.assets || [], settings: { ...(p?.settings || {}) }, collectionId: st.projectCollectionId[pid] || null,
+      dualModel: p?.dualModel, dualPick: p?.dualPick ? { ...p.dualPick } : undefined };
   };
   // 오른쪽 패널의 '초기화' 와 같다 — 설정을 기본값으로(keep 만 남기고), 레퍼런스를 비우고, 작성 칸을 비운다. 받은 영상을 불러올 때는
   // 언제나 여기서 시작한다(사용자 2026-10-08: 쓰던 글 · 레퍼런스 · 설정이 남은 채 섞이면 안 된다).
@@ -3226,7 +3238,10 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   // 알약은 '[Image 1]' 같은 글자로 남아 새로 붙이는 레퍼런스의 순서를 가리킨다(BytePlus 는 [Image N] 을 패널 순서로 읽는다).
   // 사용자: "프롬프트만 가져오기 했는데 래퍼런스도 다 오는데 … 설정 그대로도 같은 내용 아님?" — 레퍼런스까지는 '그때 설정 그대로'.
   // 모델 · 모드만 그 영상대로(어셋 언급은 레퍼런스 → 영상 · 영상 편집에서만 쓰인다), 나머지 설정은 그 조합의 기본값. 컬렉션 연결은 그대로.
-  const restorePromptOnly = async (pid: string, msg: any, fromFile: boolean, sink: ReportSink, before: ComposerSnapshot) => {
+  const restorePromptOnly = async (pid: string, msg0: any, fromFile: boolean, sink: ReportSink, before: ComposerSnapshot) => {
+    const src = pairSourceOf(msg0);
+    const msg = src.base;
+    if (!src.dual && src.note) sink.missing.push(src.note);
     const us = msg.usedSettings || {};
     const km = knownModel(us.model, before.settings.model);
     if (km.unknown) sink.missing.push(`모르는 모델(${km.unknown}) — 지금 모델로 두었어요`);
@@ -3236,7 +3251,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     resetComposer(pid, keep);
     const refCount = Array.isArray(msg.usedAssets) ? msg.usedAssets.length : 0;
     await handleReuse({ ...msg, promptHtml: msg.promptHtml ? unpillReferences(msg.promptHtml) : undefined, usedAssets: [], usedSettings: undefined },
-      { fromFile, report: sink, collectionId: findUsedCollection(msg, fromFile).found?.id });
+      { fromFile, report: sink, collectionId: findUsedCollection(msg, fromFile).found?.id, dual: src.dual ? { model: src.dual.model } : null });
     if (refCount) sink.notes.push(`레퍼런스 ${refCount}개는 빼고 불러왔어요`);
   };
   // 두 칸의 공통 틀(26.10.801 검토): 하나가 끝날 때까지 다음 것을 받지 않고(두 초기화가 섞이지 않게), 시작한 채팅을 고정하고
@@ -3284,6 +3299,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const restore: Record<string, unknown> = { ...snap.settings };
     for (const k of Object.keys(now)) if (!(k in snap.settings)) restore[k] = undefined;   // 새로 생긴 키는 비운다 — 합치기라서
     st.updateProjectSettings(pid, restore as Partial<GenerationSettings>);
+    st.setDual(pid, snap.dualModel, snap.dualPick);   // 동시 생성(둘째 모델 · 고른 값)도 불러오기 전 그대로
     st.replaceAllAssets(pid, snap.assets.map(({ id: _id, ...rest }: any) => rest));
     const html = rebindMentionPills(snap.promptHtml, getAssetNames(useAppStore.getState().projects.find(p => p.id === pid)?.assets || []));
     putPromptHtml(pid, html);
@@ -3837,7 +3853,44 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   // opts.fromFile(26.10.801~): 끌어다 놓은 받은 영상에서 온 메시지 — 다른 PC 것일 수 있다. 어셋 멘션을 id 대신
   // 이름으로도 찾고(그때 컬렉션 opts.collectionId 의 것을 먼저), 이 PC 에 없는 어셋은 지우지 않고 '@이름' 글자로 남긴다.
   // opts.report: 받은 영상에서 불러올 때 — 결과를 토스트 대신 작성 칸 위 안내에 모은다.
-  type Reused = { settings?: Partial<GenerationSettings>; assets?: Asset[]; html?: string; assetsOk: boolean };
+  // dual: undefined = 동시 생성은 건드리지 않음 · null = 끔(혼자 보낸 카드) · { model, pick } = 그 짝 그대로. notes = 짝 카드를 못 찾은 사정.
+  type Reused = { settings?: Partial<GenerationSettings>; assets?: Asset[]; html?: string; assetsOk: boolean; dual?: { model: string; pick?: DualPick } | null; notes?: string[] };
+  // 카드의 설정 → 작성 칸에 넣을 설정(재사용 · 재생성 · 받은 영상). 없어진 모델 id 는 지금 id 로, 초안 카드의 강제 480p 는 빼고(지금 해상도),
+  // Draft 는 그 카드 그대로 true/false. 재생성은 짝의 첫 모델 카드 설정만 따로 쓴다(레퍼런스는 누른 카드 것 — 같은 묶음).
+  // Past messages keep the model they were generated on, and one of those (the 2.5 demo)
+  // no longer exists. Reusing such a card would restore a dead id into the live settings
+  // and the send would 400 — map it forward here, the same way hydration does for the
+  // project's own settings.
+  const cardSettings = (msg: any, pid: string, report?: ReportSink): Partial<GenerationSettings> | undefined => {
+    if (!msg?.usedSettings) return undefined;
+    const targetModel = msg.usedSettings.model ? resolveModelId(msg.usedSettings.model) : undefined;
+    // 초안 카드의 480p 는 사용자가 고른 값이 아니라 초안이 강제한 값이다. 그대로 되살리면
+    // 나중에 초안을 껐을 때 해상도가 480p 로 남는다 — "끄면 쓰던 해상도로 돌아온다" 가
+    // 깨진다. 그래서 초안 카드는 해상도만 빼고 되살린다(초안 모드 자체는 켜진다).
+    // 지금 해상도가 그 모델에 없는 값이면(2.0 의 4K → 2.5) 모델 기본값으로 둔다.
+    let restore: any = msg.usedSettings;
+    if (msg.usedSettings.draft) {
+      const { resolution: _forced, ...rest } = msg.usedSettings;
+      const cur = useAppStore.getState().projects.find(p => p.id === pid)?.settings.resolution;
+      const m: string = targetModel || msg.usedSettings.model || '';
+      restore = { ...rest, resolution: cur && modelResolutions(m).includes(cur) ? cur : (MODELS.find(x => x.id === m)?.defaults?.resolution || '720p') };
+    }
+    const out: Partial<GenerationSettings> = {
+      ...restore,
+      // 형식 · HDR 은 '없음'(모델 기본 · SDR)도 그 카드 값이다 — 카드 기록은 저장하면 빈 칸이 사라져, 넣지 않으면 지금 작성 칸 값이 남아
+      // 그때와 다르게 나갔다(12/20 '보낸 그대로'). 빈 값도 칸째로 넣는다.
+      output_format: msg.usedSettings.output_format,
+      dynamic_range: msg.usedSettings.dynamic_range,
+      ...(targetModel ? { model: targetModel } : {}),
+      // Draft 는 그 카드가 실제로 어땠는지를 true/false 로 못 박는다. 2.5 는 Draft 가 기본이라,
+      // 값을 비워 두면 Draft 이전에 1080p 로 만든 카드를 재생성해도 480p Draft 가 나간다.
+      draft: !!msg.usedSettings.draft,
+    };
+    if (report && targetModel && msg.usedSettings.model && targetModel !== msg.usedSettings.model) {
+      report.missing.push(`그때 모델은 없어져서 ${MODELS.find(m => m.id === targetModel)?.name || targetModel} 로 바꿨어요`);
+    }
+    return out;
+  };
   const prepareReuse = async (msg: any, pid: string, opts: { fromFile?: boolean; report?: ReportSink; collectionId?: string; warn: (m: string) => void }): Promise<Reused> => {
     const out: Reused = { assetsOk: true };
     const report = opts.report;
@@ -3850,34 +3903,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     // 그래서 알약을 이름이 아니라 이 표로 묶는다 — 예전에는 이름으로 묶어서 [Image 2] 알약이 원래의 Image 3 을 가리켰고
     // 빠진 것도 모른 채 다른 그림으로 보냈다(26.10.801 고침). 못 되살린 레퍼런스의 알약은 '[빠진 레퍼런스: 이름]' 글자가 된다.
     const pillMap = new Map<string, { ok: true; index: number } | { ok: false; label: string }>();
-    // Past messages keep the model they were generated on, and one of those (the 2.5 demo)
-    // no longer exists. Reusing such a card would restore a dead id into the live settings
-    // and the send would 400 — map it forward here, the same way hydration does for the
-    // project's own settings.
-    if (msg.usedSettings) {
-      const targetModel = msg.usedSettings.model ? resolveModelId(msg.usedSettings.model) : undefined;
-      // 초안 카드의 480p 는 사용자가 고른 값이 아니라 초안이 강제한 값이다. 그대로 되살리면
-      // 나중에 초안을 껐을 때 해상도가 480p 로 남는다 — "끄면 쓰던 해상도로 돌아온다" 가
-      // 깨진다. 그래서 초안 카드는 해상도만 빼고 되살린다(초안 모드 자체는 켜진다).
-      // 지금 해상도가 그 모델에 없는 값이면(2.0 의 4K → 2.5) 모델 기본값으로 둔다.
-      let restore: any = msg.usedSettings;
-      if (msg.usedSettings.draft) {
-        const { resolution: _forced, ...rest } = msg.usedSettings;
-        const cur = useAppStore.getState().projects.find(p => p.id === pid)?.settings.resolution;
-        const m: string = targetModel || msg.usedSettings.model || '';
-        restore = { ...rest, resolution: cur && modelResolutions(m).includes(cur) ? cur : (MODELS.find(x => x.id === m)?.defaults?.resolution || '720p') };
-      }
-      out.settings = {
-        ...restore,
-        ...(targetModel ? { model: targetModel } : {}),
-        // Draft 는 그 카드가 실제로 어땠는지를 true/false 로 못 박는다. 2.5 는 Draft 가 기본이라,
-        // 값을 비워 두면 Draft 이전에 1080p 로 만든 카드를 재생성해도 480p Draft 가 나간다.
-        draft: !!msg.usedSettings.draft,
-      };
-      if (report && targetModel && msg.usedSettings.model && targetModel !== msg.usedSettings.model) {
-        report.missing.push(`그때 모델은 없어져서 ${MODELS.find(m => m.id === targetModel)?.name || targetModel} 로 바꿨어요`);
-      }
-    }
+    out.settings = cardSettings(msg, pid, report);
     if (msg.usedAssets) {
       // Build the full restored list FIRST, then commit in one atomic store call.
       // Old approach (clearAssets + N×addAsset across awaits) could interleave
@@ -4031,56 +4057,83 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     return out;
   };
 
-  // 되살린 값을 그 프로젝트의 작성 칸 · 설정 · 레퍼런스에 넣는다.
-  // 동시 생성(26.12.18~): 카드의 모델이 첫 모델로 돌아온다 — 그게 둘째 모델과 같으면(B 카드) 맞바꾼다(둘째 = 옛 첫 모델, 같이 나갈 수 있을 때),
-  // 안 되면 끈다. Omni 면 끈다. 어느 쪽이든 토스트 한 줄. 다른 모델이면 둔다(안 맞으면 패널 빨간 줄).
+  // 짝 카드(동시 생성으로 보낸 카드)에서 가져오기 — 보낸 그대로(12/20 사용자 "시댄스 · 해피완 동시에 보냈으면 그 파라미터 보낸 대로 그대로, 꼬임 없이").
+  // 어느 카드에서 가져오든 첫 모델 = 그때 첫 모델(pair.models[0]) 카드의 설정, 둘째 모델 = models[1] + 그 카드에 실제로 나간 해상도 · 형식 ·
+  // HDR · Draft(dualPickFromSent — dualSettingsB 에 다시 넣으면 같은 값이 나간다). 예전엔 누른 카드가 첫 모델이 되고 둘째와 맞바꾸거나
+  // 지금 켜진 둘째 모델 · 고른 값을 그대로 둬서 그때와 다른 조합이 됐다.
+  // 짝 카드는 pair.id 로 이 PC 의 모든 채팅에서 찾는다(모델마다 N개씩 보냈어도 같은 모델 카드는 설정이 같다).
+  // 짝이 아닌 카드 = 혼자 보낸 것 → 동시 생성 끔. 첫 모델 카드가 없으면(지움) 이 카드 하나로 · 끔. 둘째 카드만 없으면 모델만 · 값은 기본.
+  // 받은 영상 파일 속 설정에는 짝이 없다(이 PC 에 그 카드가 있으면 그 카드로 — 짝도 같이).
+  const pairSourceOf = (msg: any): { base: any; dual: { model: string; pick?: DualPick } | null; note?: string; aPatch?: Partial<GenerationSettings> } => {
+    const pair = msg?.pair;
+    if (!pair?.id || !Array.isArray(pair.models) || pair.models.length !== 2) return { base: msg, dual: null };
+    const [mA, mB] = (pair.models as string[]).map(m => resolveModelId(m));
+    const own = msg.usedSettings?.model ? resolveModelId(msg.usedSettings.model) : '';
+    const projects = useAppStore.getState().projects;
+    const find = (m: string) => {
+      if (own === m) return msg;
+      let hit: any = null;
+      for (const p of projects) for (const x of p.messages as any[]) {
+        if (x?.pair?.id !== pair.id || !x.usedSettings?.model || resolveModelId(x.usedSettings.model) !== m) continue;
+        if (!hit || (x.status === 'succeeded' && hit.status !== 'succeeded')) hit = x;
+      }
+      return hit;
+    };
+    const a = find(mA), b = find(mB);
+    const nameOf = (m: string) => MODELS.find(x => x.id === m)?.name || m;
+    if (!a) return { base: msg, dual: null, note: `짝(첫 모델 ${nameOf(mA)}) 카드가 없어 이 카드 하나로 불러왔어요 — 동시 생성은 껐어요` };
+    // 첫 모델이 길이를 원본으로 못 박는 모드(HappyWan 편집 등)면 그 카드 기록엔 -1 만 남는다 — 그때 작성 칸 길이는 둘째 카드에 있다
+    // (둘째 길이가 거기서 왔다). 안 넣으면 둘째 모델이 -1 을 따라가 그때(예: 4초)와 다르게 나갔다(12/20 시험 12-0).
+    const ua = a.usedSettings || {}, ub = b?.usedSettings;
+    const aPatch = ub && durationLockedFor(mA, ua.mode) && !durationLockedFor(mB, ub.mode) && typeof ub.duration === 'number' && ub.duration > 0 ? { duration: ub.duration } : undefined;
+    return { base: a, dual: { model: mB, pick: b ? dualPickFromSent(b.usedSettings) : undefined }, aPatch,
+      note: b ? undefined : `짝(둘째 모델 ${nameOf(mB)}) 카드가 없어 두 번째 모델 값은 기본으로 두었어요` };
+  };
+  // 되살린 값을 그 프로젝트의 작성 칸 · 설정 · 레퍼런스 · 동시 생성에 넣는다.
+  // 동시 생성(r.dual): undefined 면 그대로, null 이면 끔, 값이면 그 둘째 모델 · 고른 값 통째로(setDual). 첫 모델이 Omni 거나 둘째 모델을
+  // 지금 고를 수 없으면(키 · 길 · 권한 — dualPickable) 끄고 까닭을 알린다. 알림은 바뀐 때만 — 안내(sink)가 있으면 거기에.
   // HDR: 카드 설정은 병합이라 1080p 카드에는 dynamic_range 가 없어 지금 값이 남는다 — 그 모델 · 해상도에 HDR 이 없으면 지운다.
-  const applyReuse = (pid: string, r: Reused) => {
+  const applyReuse = (pid: string, r: Reused, sink?: ReportSink) => {
     const st = useAppStore.getState();
     const before = st.projects.find(p => p.id === pid);
-    const dual = before?.dualModel, prevA = before?.settings.model;
     if (r.settings) {
       const merged = { ...(before?.settings || {}), ...r.settings } as GenerationSettings;
       st.updateProjectSettings(pid, merged.dynamic_range && !modelHdrAt(merged.model, merged.resolution) ? { ...r.settings, dynamic_range: undefined } : r.settings);
     }
     if (r.assets) st.replaceAllAssets(pid, r.assets);   // 알약이 묶인 그 id 그대로
     if (r.html !== undefined) putPromptHtml(pid, r.html);
-    const cardModel = r.settings?.model;
-    if (!dual || !cardModel || (cardModel !== dual && modelProvider(cardModel) !== 'gemini')) return;
-    const tell = (msg: string, ok: boolean) => { if (paneProjectRef.current === pid) showToast(msg, ok); else window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg, ok } })); };
-    let why = '';
-    if (modelProvider(cardModel) === 'gemini') why = 'Omni(구글)는 동시 생성을 할 수 없어요';
-    else {
-      const prevName = MODELS.find(m => m.id === prevA)?.name || prevA || '';
-      const now = useAppStore.getState().projects.find(p => p.id === pid);
-      if (!prevA || prevA === cardModel || !now || !dualPickable(prevA, billingOf(useAppStore.getState(), pid))) why = `${prevName || '첫 모델'} 은(는) 두 번째 모델로 고를 수 없어요`;
-      else {
-        // 프롬프트 멘션 — 되살린 글(r.html)의 @어셋 그림 수(DOMParser 는 그림을 안 읽는다). 글이 없으면 이 칸 작성 칸 그대로.
-        let mentions = 0;
-        try {
-          if (r.html === undefined) mentions = paneProjectRef.current === pid ? mentionedElementStats().count : 0;
-          else {
-            const ids = new Set<string>();
-            new DOMParser().parseFromString(r.html, 'text/html').querySelectorAll('.element-pill').forEach(p => {
-              const id = p.getAttribute('data-element-id');
-              if (id && !ids.has(id)) { ids.add(id); mentions += elementAssets.find(e => e.id === id)?.images.length || 0; }
-            });
-          }
-        } catch { /* 못 세면 0 — 보낼 때 다시 본다 */ }
-        try { why = dualFit(now.settings, prevA, now.assets, { allow4k: isFourKAllowed(billingOf(useAppStore.getState(), pid)), mentionedElementImages: mentions }).reasons[0] || ''; }
-        catch { why = '동시 생성 확인에 실패했어요'; }
-        if (!why) { useAppStore.getState().setDualModel(pid, prevA); tell(`동시 생성 모델을 맞바꿈 — 두 번째 모델은 이제 ${prevName}`, true); return; }
-      }
-    }
-    useAppStore.getState().setDualModel(pid, undefined);
-    tell(`동시 생성 끔 — ${why}`, false);
+    const tell = (msg: string, ok: boolean) => {
+      if (sink) { (ok ? sink.notes : sink.missing).push(msg); return; }
+      if (paneProjectRef.current === pid) addToast(msg, ok); else window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg, ok } }));
+    };
+    for (const n of r.notes || []) tell(n, false);
+    if (r.dual === undefined) return;
+    const now = useAppStore.getState().projects.find(p => p.id === pid);
+    if (!now) return;
+    const prevModel = now.dualModel, prevPick = JSON.stringify(now.dualPick || null);
+    let want = r.dual, why = '';
+    const nameB = want ? (MODELS.find(m => m.id === want!.model)?.name || want.model) : '';
+    if (want && modelProvider(now.settings.model) === 'gemini') { why = 'Omni(구글)는 동시 생성을 할 수 없어요'; want = null; }
+    else if (want && (want.model === now.settings.model || !dualPickable(want.model, billingOf(useAppStore.getState(), pid)))) { why = `${nameB} 은(는) 지금 고를 수 없어요`; want = null; }
+    useAppStore.getState().setDual(pid, want?.model, want?.pick);
+    const after = useAppStore.getState().projects.find(p => p.id === pid);
+    const changed = (after?.dualModel || undefined) !== (prevModel || undefined) || JSON.stringify(after?.dualPick || null) !== prevPick;
+    if (!changed && !why) return;
+    if (want) tell(`동시 생성: ${nameB} — 그때 보낸 값 그대로`, true);
+    else if (why) tell(`동시 생성 끔 — ${why}`, false);
+    else tell('동시 생성 끔 — 이 영상은 한 모델로 만들었어요', true);
   };
-  // 카드의 설정을 이 칸의 작성 칸 · 설정 · 레퍼런스에 넣는다(재사용 · 받은 영상 불러오기).
+  // 카드의 설정을 이 칸의 작성 칸 · 설정 · 레퍼런스에 넣는다(재사용 · 받은 영상 불러오기). 짝 카드면 짝 통째로(pairSourceOf).
+  // opts.dual 을 주면 짝을 찾지 않고 그 값으로(프롬프트만 — 모델 이름만).
   // Returns false if any reference asset could not be restored (already alerted).
-  const handleReuse = async (msg: any, opts?: { fromFile?: boolean; report?: ReportSink; collectionId?: string }): Promise<boolean> => {
+  const handleReuse = async (msg: any, opts?: { fromFile?: boolean; report?: ReportSink; collectionId?: string; dual?: { model: string; pick?: DualPick } | null }): Promise<boolean> => {
     const pid = project.id;
-    const r = await prepareReuse(msg, pid, { ...opts, warn: warnFor(pid) });
-    applyReuse(pid, r);
+    const src: ReturnType<typeof pairSourceOf> = opts?.dual !== undefined ? { base: msg, dual: opts.dual } : pairSourceOf(msg);
+    const r = await prepareReuse(src.base, pid, { ...opts, warn: warnFor(pid) });
+    if (src.aPatch && r.settings) r.settings = { ...r.settings, ...src.aPatch };
+    r.dual = src.dual;
+    if (src.note) r.notes = [src.note];
+    applyReuse(pid, r, opts?.report);
     if (showGallery) exitGallery();
     setPreviewItem(null);
     return r.assetsOk;
@@ -4839,15 +4892,25 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
       // 재생성은 늘 한 편(사용자 결정 2026-10-21) — 그 카드 묶음의 개수(×1~3)는 되살리지 않는다(예전엔 ×3 묶음의 한 장을 다시 만들면
       // 3편이 과금됐다). 작성 칸의 개수는 사용자가 고른 그대로 둔다.
       if (r.settings) { const { output_count: _n, ...rest } = r.settings; r.settings = rest; }
-      applyReuse(pid, r);
+      // 짝 카드: 작성 칸은 가져오기와 같게 짝 통째로(첫 모델 = 그때 첫 모델 카드), 보내는 것은 누른 카드 그 모델 한 편(아래 own).
+      const own = r.settings;
+      const src = pairSourceOf(msg);
+      const composer: Reused = { ...r, dual: src.dual, notes: src.note ? [src.note] : undefined };
+      if (src.base !== msg) { const sa = cardSettings(src.base, pid); if (sa) { const { output_count: _n, ...rest } = sa; composer.settings = rest; } }
+      if (src.aPatch && composer.settings) composer.settings = { ...composer.settings, ...src.aPatch };
+      applyReuse(pid, composer);
       if (paneProjectRef.current === pid) { if (showGallery) exitGallery(); setPreviewItem(null); }
       if (!r.assetsOk) return;
       const now = useAppStore.getState().projects.find(p => p.id === pid);
       if (!now) return;
       // 카드에 프롬프트가 없으면(아주 옛 카드) 그 프로젝트의 지금 글 — 이 칸에 떠 있으면 작성 칸, 아니면 작성 중 글.
       const html = r.html ?? (paneProjectRef.current === pid && contentEditableRef.current ? contentEditableRef.current.innerHTML : now.draftPrompt || '');
+      // 누른 카드가 짝의 둘째 모델이면 작성 칸(첫 모델)이 아니라 그 카드 설정 그대로 — 기본값 위에(형식 · HDR 이 첫 모델에서 섞이지 않게).
+      // 4K 되쓰기는 작성 칸 설정을 보낼 때만.
+      const mine = !own?.model || own.model === now.settings.model;
+      const solo = mine ? null : ({ ...defaultSettings, output_format: undefined, dynamic_range: undefined, ...own, output_count: 1 } as GenerationSettings);
       await sendRequest(
-        { projectId: pid, promptHtml: html, settings: { ...now.settings, output_count: 1 }, assets: now.assets, writeBack4k: true },
+        { projectId: pid, promptHtml: html, settings: solo || { ...now.settings, output_count: 1 }, assets: now.assets, writeBack4k: mine },
         { warn: warnFor(pid), busy: lock.busy, sent: () => { if (paneProjectRef.current === pid) setTimeout(() => scrollToBottom(), 150); } },
       );
     } finally {

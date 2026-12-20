@@ -1397,6 +1397,8 @@ interface AppState {
   setDualModel: (projectId: string, model: string | undefined) => void;
   // 둘째 모델의 해상도 · 형식 · HDR(Project.dualPick). 값이 undefined 인 칸은 지운다(그 모델 기본으로).
   setDualPick: (projectId: string, patch: Partial<DualPick>) => void;
+  // 둘째 모델과 그 칸의 고른 값을 통째로 바꾼다(파라미터 가져오기 · 되돌리기 — 보낸 그대로). model 이 없으면 동시 생성 끔.
+  setDual: (projectId: string, model: string | undefined, pick?: DualPick) => void;
   addAsset: (projectId: string, asset: Omit<Asset, 'id'>) => void;
   removeAsset: (projectId: string, assetId: string) => void;
   replaceAsset: (projectId: string, assetId: string, updates: Partial<Omit<Asset, 'id'>>) => void;
@@ -3041,13 +3043,15 @@ function dualAxisWhy(a: GenerationSettings, b: GenerationSettings, changes: Sett
   return '';
 }
 /** 둘째 모델 칸에서 고른 그 모델만의 값(Project.dualPick) — 해상도 · 출력 형식 · HDR. */
-export type DualPick = { resolution?: string; output_format?: string; dynamic_range?: 'sdr' | 'hdr' };
+export type DualPick = { resolution?: string; output_format?: string; dynamic_range?: 'sdr' | 'hdr'; draft?: boolean };
 /**
  * B 의 설정 — 같아야 하는 칸(모드 · 길이 · 비율 · 소리 등)은 모델 바꾸기와 같은 정리(settingsForModel), 모델마다 달라도 되는 칸은 B 칸에서 고른 값.
  *   해상도: 고른 값이 그 모델 · 권한에 있으면 그것, 아니면 첫 모델 값에서 한 칸씩 내린 값(clampResolution — 예전과 같음).
  *   형식: 고른 값이 그 해상도에서 되면 그것. 안 골랐으면 같은 회사 모델일 때만 첫 모델 형식을 따르고(같은 파일), 다른 회사면 B 기본값 —
  *         같은 'mov' 라도 시댄스는 H.264 · HappyWan 은 ProRes 4444(1080p 30초 1GB)라 따라가면 엉뚱하게 커진다.
  *   HDR: B 가 그 해상도에서 받고(HappyWan Prime 4K) B 칸에서 켠 때만 — 값이 더 들어 첫 모델에서 따라오지 않는다.
+ *   Draft: B 가 초안을 받는 모델(2.5)이고 B 칸에서 'Draft' 를 고른 때만. 안 고르면 최종(false 로 못 박음) — 2.5 는 Draft 가 기본이라
+ *         비워 두면 2.6 1080p 옆의 2.5 가 480p 초안으로 나갔다(12/20 고침). 첫 모델의 Draft 는 따라오지 않는다(초안을 받는 모델은 2.5 하나).
  *   4K 전용 비율(DCI): B 해상도가 바뀌었으면 다시 본다(비율은 같아야 하는 칸이라 안 맞으면 dualAxisWhy 가 막는다).
  */
 export function dualSettingsB(a: GenerationSettings, modelB: string, ctx: { allow4k: boolean }, pick?: DualPick): { settings: GenerationSettings; changes: SettingChange[] } {
@@ -3059,8 +3063,23 @@ export function dualSettingsB(a: GenerationSettings, modelB: string, ctx: { allo
   s.output_format = pick?.output_format && fmts.includes(pick.output_format) ? pick.output_format
     : sameMaker && a.output_format && fmts.includes(a.output_format) ? a.output_format : undefined;
   s.dynamic_range = modelHdrAt(modelB, s.resolution) && pick?.dynamic_range === 'hdr' ? 'hdr' : undefined;
+  s.draft = modelSupportsDraft(modelB) ? pick?.draft === true : undefined;
   if (!ratioFitsAt(modelB, s.mode, s.resolution, s.ratio)) s.ratio = '16:9';
   return { settings: s, changes };
+}
+/**
+ * 짝 카드의 둘째 모델 기록(usedSettings — 실제로 나간 값) → 둘째 모델 칸에서 고른 값. 이 값으로 dualSettingsB 를 다시 돌리면
+ * 첫 모델이 같을 때 같은 값이 나간다(파라미터 가져오기 — 12/20 사용자 "보낸 대로 그대로"). 초안 카드의 해상도(480p)는 초안이
+ * 강제한 값이라 고른 해상도로 넣지 않는다(Draft 만).
+ */
+export function dualPickFromSent(used: Partial<GenerationSettings> | undefined): DualPick {
+  const p: DualPick = {};
+  if (!used) return p;
+  if (used.draft === true) p.draft = true;
+  else if (used.resolution) p.resolution = used.resolution;
+  if (used.output_format) p.output_format = used.output_format;
+  if (used.dynamic_range === 'hdr') p.dynamic_range = 'hdr';
+  return p;
 }
 /** B 로 보낼 설정(sendDual 의 settingsB)과 막는 까닭. reasons 가 비면 같이 보낼 수 있다 — 화면에는 첫 줄. pick = 둘째 모델 칸에서 고른 값(Project.dualPick). */
 export function dualFit(a: GenerationSettings, modelB: string, assets: Asset[], ctx: { allow4k: boolean; mentionedElementImages?: number }, pick?: DualPick): { settings: GenerationSettings; reasons: string[] } {
@@ -3822,6 +3841,21 @@ export const useAppStore = create<AppState>()(
               // 둘째 모델이 바뀌면 그 모델에서 고른 해상도 · 형식 · HDR 도 버린다(다른 모델의 값 — 2K 가 시댄스로 따라가지 않게).
               const { dualModel: _old, dualPick: _pick, ...rest } = p;
               return model ? { ...rest, dualModel: model, updatedAt: Date.now() } : { ...rest, updatedAt: Date.now() };
+            }),
+          };
+        });
+      },
+      setDual: (projectId, model, pick) => {
+        set((state) => {
+          const cur = state.projects.find(p => p.id === projectId);
+          if (!cur) return state;
+          const nextPick = model && pick && Object.keys(pick).length ? { ...pick } : undefined;
+          if ((cur.dualModel || undefined) === (model || undefined) && JSON.stringify(cur.dualPick || null) === JSON.stringify(nextPick || null)) return state;
+          return {
+            projects: state.projects.map((p) => {
+              if (p.id !== projectId) return p;
+              const { dualModel: _m, dualPick: _p, ...rest } = p;
+              return { ...rest, ...(model ? { dualModel: model } : {}), ...(nextPick ? { dualPick: nextPick } : {}), updatedAt: Date.now() };
             }),
           };
         });

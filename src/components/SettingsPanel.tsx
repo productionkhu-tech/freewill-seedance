@@ -833,7 +833,9 @@ export function SettingsPanel() {
   // 둘째 모델만의 칸(26.12.18~) — 해상도 · 출력 형식 · HDR 은 모델마다 달라도 되므로 둘째 모델 칸에서 따로 고른다(store dualSettingsB).
   // 보이는 값 = 보낼 값(dualNow.settings). 고르면 Project.dualPick 에 남고, 둘째 모델을 바꾸면 지워진다.
   const dualB = dualNow && dualOptions.some(o => o.id === dualModel) ? dualNow.settings : null;
-  const dualResOpts = dualB ? RESOLUTIONS.filter(r => allowedResolutions(dualB.model, allow4k).includes(r.id)) : [];
+  // 둘째 모델이 초안을 받으면(2.5) 해상도 목록 끝에 'Draft' — 위 첫 모델 칸과 같은 모양. 안 고르면 최종(dualSettingsB 가 false 로 못 박음).
+  const dualDraftOk = !!dualB && modelSupportsDraft(dualB.model);
+  const dualResOpts = dualB ? [...RESOLUTIONS.filter(r => allowedResolutions(dualB.model, allow4k).includes(r.id)), ...(dualDraftOk ? [{ id: DRAFT_OPTION, name: 'Draft' }] : [])] : [];
   const dualFmtOpts = dualB ? modelOutputFormatsAt(dualB.model, dualB.resolution) : [];
   const dualFmtNow = dualB ? resolveOutputFormat(dualB.model, dualB.output_format, dualB.resolution) : undefined;
   const dualHdrShown = !!dualB && modelHdrAt(dualB.model, dualB.resolution);
@@ -1469,8 +1471,8 @@ export function SettingsPanel() {
                   <div data-dual-own className="grid grid-cols-2 gap-1.5">
                     <div data-dual-res>
                       <span className="block text-[10px] font-semibold text-gray-500 mb-0.5">해상도</span>
-                      <CustomSelect value={dualB.resolution} options={dualResOpts}
-                        onChange={(val) => setDualPick(project.id, { resolution: val })} />
+                      <CustomSelect value={dualDraftOk && dualB.draft ? DRAFT_OPTION : dualB.resolution} options={dualResOpts}
+                        onChange={(val) => setDualPick(project.id, val === DRAFT_OPTION ? { draft: true } : { resolution: val, draft: undefined })} />
                     </div>
                     {dualFmtOpts.length > 1 ? (
                       <div data-dual-fmt>
