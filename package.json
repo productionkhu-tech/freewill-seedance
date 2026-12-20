@@ -1,7 +1,7 @@
 {
   "name": "freewill-seedance",
   "private": true,
-  "version": "26.12.1402",
+  "version": "26.12.2001",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
