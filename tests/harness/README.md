@@ -37,6 +37,9 @@
 - `lib/app.mjs` 시험 앱 켜고 끄기 · `lib/cdp.mjs` 화면에 붙기 · `lib/t.mjs` 확인과 증거 · `lib/stamp.mjs` 코드 도장 · `lib/tree.mjs` 코드 사본
 - `fakes/` 가짜 BytePlus · 게이트웨이 · 앱 띄우기 · `cases/` 시험 · `lib/fixtures.mjs` 사진 · 영상 만들기(ffmpeg)
 - 새 시험: `cases/이름.mjs` 를 쓰고 `lib/select.mjs` 의 CASES · RULES 에 적는다
+- `cases/layout.mjs` 화면 배치(12/20~) — 최악의 값(긴 이름 · 이모지 · 끊을 곳 없는 주소 · 카드 여러 장 · 두 모델 칸)을 채우고 창 900 · 1400 · 1920 × 밝음/어두움으로
+  글자 잘림 · 겹침 · 넘침 · 목록 줄 간격을 잰다. 재는 코드는 gstack design-lint 의 앱 측정(`vendor/gstack`, MIT — 고치지 않고 `lib/layout-lint.mjs` 가 감싼다).
+  일부러 말줄임한 자리는 layout.mjs 의 WAIVE 에 이유와 함께. QA 결과를 적을 때의 심각도 · 분류는 `vendor/gstack/qa/issue-taxonomy.md`.
 - `atlas/`(개인판 Atlas Cloud 길, 26.12.9~) — `schemas.json` 모델 페이지의 원본 Input 스키마 · `payload-check.ts` 앱이 만드는 요청을 스키마에 대 봄(앱 안 띄움) · `e2e.mjs` 개인판 앱(`fakes/app-personal.cjs`, 슬롯 9)을 가짜 Atlas 에 붙여 끝까지. verify 가 늘 돌린다(`atlas` · `atlas-e2e`). 가짜 Atlas 는 `fakes/byteplus.mjs` 안 — 스키마를 어기면 400.
 
 - `minimax/`(MiniMax H3, 26.12.12~) — `payload-check.ts` 앱이 만드는 요청을 가짜 MiniMax 와 같은 규칙(`fakes/minimax-rules.mjs` — 문서대로)에 대 봄 · 응답 · 오류 · 과금 판정(앱 안 띄움, units `mm-payload`) ·
