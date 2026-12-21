@@ -986,9 +986,12 @@ export async function recoverFromHints(
 export async function backfillPosters(): Promise<{ had: number; got: number; made: number; failed: number }> {
   const out = { had: 0, got: 0, made: 0, failed: 0 };
   const todo: string[] = [];
+  // ★ 12/21 — 보관본마다 existsSync 를 하나씩 부르던 것(수천 번 · 설치본은 그동안 창이 멈춘다 — server.ts '캐시 합계' 주석)을
+  //   썸네일 폴더 목록 한 번으로. 이름 규칙은 localPosterPath 그대로 쓴다.
+  const have = new Set(await fs.promises.readdir(posterDir()).catch(() => [] as string[]));
   for (const [taskId, row] of mediaIndex) {
     if (!row?.poster) continue;                       // 썸네일이 없는 것은 아래 2) 에서 만든다
-    if (fs.existsSync(localPosterPath(taskId))) { out.had++; continue; }
+    if (have.has(path.basename(localPosterPath(taskId)))) { out.had++; continue; }
     todo.push(taskId);
   }
   // 1) NCP 에 있는 썸네일을 로컬로.

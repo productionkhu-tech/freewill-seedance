@@ -810,16 +810,22 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
   }, [pendingDelete, deleteProject]);
 
   useEffect(() => {
+    // ★ 12/21 — 서버 캐시 합계는 1분에 한 번만 · 앞의 요청이 안 끝났으면 건너뛴다 · 창이 숨어 있으면 안 묻는다.
+    //   예전엔 5초마다 물었고, 서버가 그때마다 파일 수천 개를 멈춘 채로 훑어서 설치본이 통째로 굳었다(server.ts '캐시 합계' 주석).
+    //   정리창을 열 때는 새로 센다(handleClearCache). 아래 두 값(브라우저 캐시 · 메모리 풀)은 가벼워서 5초 그대로.
+    let srvAt = 0, srvBusy = false;
     const refresh = async () => {
       const api = (window as any).electronAPI;
       if (api?.getCacheSize) {
         try { const r = await api.getCacheSize(); setDiskCacheSize(r.size ?? 0); } catch {}
       }
       setMemCacheBytes(getBlobCacheStats().bytes);
+      if (srvBusy || document.hidden || Date.now() - srvAt < 60_000) return;
+      srvBusy = true;
       try {
         const r = await fetch('/api/cache/stats');
-        if (r.ok) setSrvCache(await r.json());
-      } catch { /* 서버가 아직이면 다음 주기에 */ }
+        if (r.ok) { setSrvCache(await r.json()); srvAt = Date.now(); }
+      } catch { /* 서버가 아직이면 다음 주기에 */ } finally { srvBusy = false; }
     };
     refresh();
     const interval = setInterval(refresh, 5000);
@@ -868,6 +874,8 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
     if (!api?.clearCache) { setCacheDone('이 기능은 데스크톱 앱에서만 사용할 수 있습니다.'); return; }
     setCacheDone(null);
     setCacheAsk(true);
+    // 정리창의 숫자는 지금 것으로 — 서버는 1분 동안 지난 합계를 돌려주므로 여기서만 새로 세게 한다.
+    fetch('/api/cache/stats?fresh=1').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) setSrvCache(j); }).catch(() => {});
   };
 
   const doClearCache = async () => {

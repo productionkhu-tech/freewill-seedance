@@ -1115,23 +1115,33 @@ async function startServer() {
   // history still points at, and those get their clock reset. Unreferenced staging files
   // still age out exactly as before.
   const CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
-  try {
+  // ★ 12/21 — 켤 때 그 자리에서 statSync 로 하나씩 훑던 것을 15초 뒤 비동기로 돌린다. 설치본은 서버가 창과 같은 메인 스레드에서
+  //   돌아서, 파일 수천 개를 멈춘 채로 훑으면 켜자마자 창 · 서버가 같이 굳었다(사용자 PC 캐시 약 4천 개 — 켜고 약 40초).
+  //   자세한 사정은 아래 '캐시 합계' 주석. 15초 뒤라 그사이 화면의 keep(기록이 가리키는 원본 시계 되감기)이 먼저 닿는다.
+  setTimeout(() => { void (async () => {
     const now = Date.now();
-    for (const f of fs.readdirSync(CACHE_DIR)) {
-      if (CONTROL_FILES.has(f)) continue;
+    let names: string[] = [];
+    try { names = await fs.promises.readdir(CACHE_DIR); } catch { return; }
+    await eachLimited(names, 2, async (f) => {
+      if (CONTROL_FILES.has(f)) return;
       const fp = path.join(CACHE_DIR, f);
-      const st = fs.statSync(fp);
+      const st = await fs.promises.stat(fp).catch(() => null);
       // 폴더는 건너뛴다. 이유가 둘이다.
       //   1) posters/ 는 여기서 지우면 안 된다 — 썸네일은 영상보다 오래 남아야 한다.
-      //   2) unlinkSync 는 폴더에 EPERM 을 던지는데 그 예외를 루프 바깥 try 가 잡아
-      //      나머지 정리가 통째로 멈춘다. 폴더 하나 때문에 30일 청소가 조용히 안 돌고
-      //      있을 수 있었다.
-      if (st.isDirectory()) continue;
-      const age = now - st.mtimeMs;
-      // 하나를 못 지워도(재생 중인 사본 — 윈도우 EBUSY) 나머지는 계속 지운다.
-      if (age > CACHE_MAX_AGE_MS) { try { fs.unlinkSync(fp); console.log(`[Cache] Deleted old file: ${f}`); } catch { /* 다음 실행에 */ } }
-    }
-  } catch {};
+      //   2) unlink 는 폴더에 EPERM 을 던진다 — 예전엔 그 예외가 루프 바깥 try 에 잡혀 나머지 정리가 통째로 멈췄다.
+      if (!st || st.isDirectory()) return;
+      // 하나를 못 지워도(재생 중인 사본 — 윈도우 EBUSY) 나머지는 계속 지운다(eachLimited 가 하나씩 넘긴다).
+      if (now - st.mtimeMs > CACHE_MAX_AGE_MS) { await fs.promises.unlink(fp); console.log(`[Cache] Deleted old file: ${f}`); }
+    });
+  })(); }, 15_000).unref?.();
+
+  // 일을 동시에 n 개까지만 돌린다 — 파일 수천 개를 비동기로 훑을 때. fs.promises 는 libuv 스레드(기본 4개)에서 도는데,
+  // 그걸 다 차지하면 영상 · 썸네일 읽기(/api/cache/:id · /api/media)가 줄을 선다. 하나가 실패해도 나머지는 계속한다.
+  async function eachLimited<T>(items: T[], n: number, fn: (x: T) => Promise<void>): Promise<void> {
+    let i = 0;
+    const worker = async () => { while (i < items.length) { const x = items[i++]; try { await fn(x); } catch { /* 하나 실패는 넘어간다 */ } } };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(n, items.length)) }, worker));
+  }
 
   // LRU lifetime extension: any use of a cache entry resets its 30-day clock
   function touchCache(cachePath: string) {
@@ -1306,26 +1316,41 @@ async function startServer() {
     res.json({ cacheId });
   });
 
-  // Cache stats (count + bytes) — for the cleanup confirm dialog.
+  // Cache stats (count + bytes) — 사이드바 '캐시 정리' 버튼의 합계 · 정리창.
   // NOTE: must be registered BEFORE /api/cache/:cacheId or it matches as cacheId.
-  app.get('/api/cache/stats', (_req, res) => {
-    try {
-      let count = 0, bytes = 0;
-      for (const f of fs.readdirSync(CACHE_DIR)) {
-        const st = fs.statSync(path.join(CACHE_DIR, f));
-        if (st.isFile()) { count++; bytes += st.size; }
-      }
+  //
+  // ★ 12/21 설치본이 통째로 굳었다(창 응답 없음 · 바로가기를 눌러도 안 켜짐). 멈춘 앱의 메인 스레드를 세 번 찍어 보니 세 번 다
+  //   여기였다: 사이드바가 5초마다 묻고, 여기서 media-cache(1,411) + posters(2,551) ≈ 4천 개를 statSync 로 하나씩 훑었다.
+  //   그 PC 에선 한 번에 5~10초 — 그동안 서버와 창(설치본은 같은 메인 스레드)이 전부 멈췄고, 5초마다 새 요청이 뒤에 쌓여 끝내
+  //   풀리지 않았다. 9월부터 있던 길인데 썸네일이 쌓이며 한계를 넘었다 — 카드가 많은 PC 는 다 같은 길로 간다.
+  //   → 비동기(메인 스레드를 막지 않음) · 한 번에 하나만(겹친 요청은 같은 계산을 기다림) · 1분 동안은 지난 값(?fresh=1 이면 새로).
+  type CacheStats = { count: number; bytes: number; posters: number; posterBytes: number };
+  const CACHE_STATS_TTL_MS = 60_000;
+  let cacheStatsMemo: { at: number; v: CacheStats } | null = null;
+  let cacheStatsRun: Promise<CacheStats> | null = null;
+  const sumDir = async (dir: string) => {
+    let n = 0, bytes = 0, names: string[] = [];
+    try { names = await fs.promises.readdir(dir); } catch { return { n, bytes }; }   // 없으면 0
+    await eachLimited(names, 2, async (f) => { const st = await fs.promises.stat(path.join(dir, f)); if (st.isFile()) { n++; bytes += st.size; } });
+    return { n, bytes };
+  };
+  function cacheStats(fresh = false): Promise<CacheStats> {
+    if (!fresh && cacheStatsMemo && Date.now() - cacheStatsMemo.at < CACHE_STATS_TTL_MS) return Promise.resolve(cacheStatsMemo.v);
+    if (cacheStatsRun) return cacheStatsRun;
+    cacheStatsRun = (async () => {
+      const c = await sumDir(CACHE_DIR);
       // 썸네일도 캐시 비우기로 사라지므로 합계에 넣는다 — 안 그러면 안내에 적힌
       // 용량과 실제로 비워지는 양이 어긋난다.
-      let posters = 0, posterBytes = 0;
-      try {
-        for (const p of fs.readdirSync(posterDir())) {
-          const st = fs.statSync(path.join(posterDir(), p));
-          if (st.isFile()) { posters++; posterBytes += st.size; }
-        }
-      } catch { /* 없으면 0 */ }
-      res.json({ count: count + posters, bytes: bytes + posterBytes, posters, posterBytes });
-    } catch (e: any) { res.status(500).json({ error: e.message }); }
+      const p = await sumDir(posterDir());
+      const v = { count: c.n + p.n, bytes: c.bytes + p.bytes, posters: p.n, posterBytes: p.bytes };
+      cacheStatsMemo = { at: Date.now(), v };
+      return v;
+    })().finally(() => { cacheStatsRun = null; });
+    return cacheStatsRun;
+  }
+  app.get('/api/cache/stats', async (req, res) => {
+    try { res.json(await cacheStats(req.query.fresh === '1')); }
+    catch (e: any) { res.status(500).json({ error: e.message }); }
   });
 
   // Keep-alive for everything the message history still points at. The client posts the
@@ -1333,18 +1358,19 @@ async function startServer() {
   // opened at least once every 30 days — which is what "내 기록" should mean.
   // Deliberately NOT a "protected" list on disk: mtime is already the pruner's clock, and
   // a second source of truth would be one more thing to keep in sync with reality.
-  app.post('/api/cache/keep', (req, res) => {
+  // ★ 12/21 — 켤 때 한 번 오는데 id 가 수천 개라, 하나씩 existsSync + utimesSync 하면 켜자마자 창 · 서버가 굳었다(캐시 합계 주석).
+  //   비동기로 — 시계 되감기(utimes)가 되면 있는 것, 안 되면 없는 것(재생 중이라 잠긴 파일도 '없음'으로 셈 — 기록용 숫자일 뿐이다).
+  app.post('/api/cache/keep', async (req, res) => {
     try {
       const ids: string[] = Array.isArray(req.body?.ids) ? req.body.ids : [];
       let touched = 0, missing = 0;
-      for (const raw of ids) {
-        // Ids come from persisted state, so treat them as untrusted input: basename()
-        // keeps a crafted "../../" from reaching outside the cache directory.
-        const id = path.basename(String(raw || ''));
-        if (!id) continue;
-        const fp = path.join(CACHE_DIR, id);
-        if (fs.existsSync(fp)) { touchCache(fp); touched++; } else missing++;
-      }
+      // Ids come from persisted state, so treat them as untrusted input: basename()
+      // keeps a crafted "../../" from reaching outside the cache directory.
+      const names = ids.map((raw) => path.basename(String(raw || ''))).filter(Boolean);
+      const now = new Date();
+      await eachLimited(names, 2, async (id) => {
+        try { await fs.promises.utimes(path.join(CACHE_DIR, id), now, now); touched++; } catch { missing++; }
+      });
       console.log(`[Cache] keep-alive: ${touched} refreshed, ${missing} already gone`);
       res.json({ ok: true, touched, missing });
     } catch (e: any) { res.status(500).json({ ok: false, error: e.message }); }
@@ -1969,24 +1995,26 @@ async function startServer() {
   // cleanup means full cleanup (user decision). Old messages' clipboard
   // references become unrecoverable; file references can still recover via
   // originalPath at reuse time.
-  app.post('/api/cache/clear', (_req, res) => {
+  // ★ 12/21 — 비동기로(파일 수천 개를 멈춘 채로 지우면 그동안 창이 굳는다 — 캐시 합계 주석). 끝나면 합계 기억도 버린다.
+  app.post('/api/cache/clear', async (_req, res) => {
     try {
       let deleted = 0, bytes = 0;
-      for (const f of fs.readdirSync(CACHE_DIR)) {
-        if (CONTROL_FILES.has(f)) continue; // 원장은 캐시가 아니다 — CONTROL_FILES 주석 참고
+      const names = await fs.promises.readdir(CACHE_DIR);
+      await eachLimited(names, 2, async (f) => {
+        if (CONTROL_FILES.has(f)) return; // 원장은 캐시가 아니다 — CONTROL_FILES 주석 참고
         const fp = path.join(CACHE_DIR, f);
-        const st = fs.statSync(fp);
+        const st = await fs.promises.stat(fp);
         // 재생 중인 파일(윈도우 EBUSY) 하나 때문에 비우기가 통째로 500 이 되지 않게 — 하나씩 시도한다.
-        if (st.isFile()) { try { fs.unlinkSync(fp); bytes += st.size; deleted++; } catch { /* 쓰는 중 */ } }
-      }
+        if (st.isFile()) { await fs.promises.unlink(fp); bytes += st.size; deleted++; }
+      });
       // 썸네일 폴더는 30일 프루너가 안 건드린다. 사용자가 비우겠다고 할 때만 비운다.
-      try {
-        for (const p of fs.readdirSync(posterDir())) {
-          const pp = path.join(posterDir(), p);
-          const pst = fs.statSync(pp);
-          if (pst.isFile()) { bytes += pst.size; fs.unlinkSync(pp); deleted++; }
-        }
-      } catch { /* 폴더가 없으면 지울 것도 없다 */ }
+      const posters = await fs.promises.readdir(posterDir()).catch(() => [] as string[]);   // 폴더가 없으면 지울 것도 없다
+      await eachLimited(posters, 2, async (p) => {
+        const pp = path.join(posterDir(), p);
+        const pst = await fs.promises.stat(pp);
+        if (pst.isFile()) { await fs.promises.unlink(pp); bytes += pst.size; deleted++; }
+      });
+      cacheStatsMemo = null;
       console.log(`[Cache] Cleared by user: ${deleted} files, ${(bytes / 1024 / 1024).toFixed(1)}MB`);
       res.json({ ok: true, deleted, bytes });
     } catch (e: any) { res.status(500).json({ ok: false, error: e.message }); }
