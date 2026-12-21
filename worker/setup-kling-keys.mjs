@@ -43,7 +43,8 @@ const putSecret = (name, value) => {
   }
   return false;
 };
-const delSecret = (name) => { const r = wrangler(['secret', 'delete', name, '--force']); return r.status === 0; };
+// wrangler 4.x 에는 --force 가 없다(12/21 실제로 지울 때 15개 모두 '모르는 옵션'으로 실패) — 묻는 말에 y 로 답하고, 성공 문구까지 본다.
+const delSecret = (name) => { const r = wrangler(['secret', 'delete', name], 'y\n'); return r.status === 0 && /Success|Deleted/i.test(String((r.stdout || '') + (r.stderr || ''))); };
 
 // 없는 작업 조회(돈 안 듦) — 'ok' · 'invalid'(틀린 키) · 그 밖(확인 못 함).
 async function probe(key) {
