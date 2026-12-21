@@ -1349,6 +1349,10 @@ MiniMax(§5-11)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 
   **여는 법 — 회사판: 게이트웨이 비밀값 `PC_SEEDANCE_KLING_OPEN` = `1`**(`echo 1 | npx wrangler secret put PC_SEEDANCE_KLING_OPEN` · 앱 재배포 없음 · 각 PC 는 다음 실행 때 · 닫기는 그 값을 지움).
   개인판은 게이트웨이가 없어 `KL_PERSONAL_OPEN` 을 true 로 바꿔 배포해야 열린다. 팀 키 15개(`PC_SEEDANCE_KLING_KEY__T1~T9 · TA · AFX_1~3 · AIP · Special`)는 12/17 미리 넣었다
   (`setup-kling-keys.mjs --teams` — 키마다 없는 작업 조회로 확인 · 키 파일의 `1T` → `T1`, `AFX 1` → `AFX_1`, `special` → `Special`). **AFX · T10 은 키가 없다**(열려도 그 두 팀엔 안 보임).
+  **12/21 키 전부 교체**: 잠겨 있어도 게이트웨이 묶음(bundleFor 의 PC_*)은 켤 때 팀 PC 로 Kling 키를 내려보낸다(12/17~ 약 25대가 받음 — 앱은 잠금으로 못 씀).
+  사용자가 콘솔에서 옛 키를 지우고(옛 admin 키 401 · 1002 확인) 새 키 16개를 발급 → 게이트웨이 15개 지우고 새로 넣음(키마다 조회 확인, admin 은 안 넣음).
+  키 파일(F:\kling · G 드라이브 사본 `kling all key.txt`)은 사람이 쓴 모양이라 `--teams` 가 그대로 못 읽는다 — 이름을 바꿔 읽어야 함(맨 윗줄 이름 없는 28자는 키 아님).
+  `--remove` 는 wrangler 4.x 에 `--force` 가 없어 조용히 실패했다(고침 beb64b5). 리포트의 조회 키(KLING_API_KEY · secrets.dat · gh secret)는 크레딧 관리 쪽에서 바꿈.
   시험 앱은 `SEEDANCE_KLING_OPEN=1` 로 열어 둔 채 기존 Kling 시험을 돌고, 닫힌 모습은 cases/kling 0-2 가 화면 값을 꺼서 본다 · 규칙은 kl-payload.
 - **4.0 · 4.0 Flash 는 12/16 뺐다**(사용자 "패키지 따로 사야되더라" — 4.0 계열은 리소스 팩을 따로 사야 쓴다). 지금 모델은 **3.0 · 3.0 Omni 둘**.
   넣었던 판(4.0 규칙 · HDR · adaptive · 자동 길이 · usage 기다림 · 패널 · 시험)은 커밋 `ff56bba` — 다시 넣을 땐 거기서 가져온다.
