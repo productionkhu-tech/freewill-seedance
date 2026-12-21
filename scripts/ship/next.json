@@ -1,7 +1,7 @@
 {
   "_": "다음 배포 한 판의 설명 — ship.mjs 가 읽는다. 배포가 끝나면 다음 판을 준비할 때 이 파일을 고친다(title · handoff · probe · markers). keep 은 늘 남아 있어야 할 지난 판 표지.",
-  "title": "회사판 · 개인판: Seedance 2.6 · HappyWan Prime 4K · HDR · 두 모델 동시 생성 · 모델 바꿔도 레퍼런스 유지 · Kling 3.0 · 3.0 Omni 출시 예정(잠금)",
-  "handoff": "회사판 · 개인판 — **Seedance 2.6**(일반 화질 누구나 · 4K 만 F열 · 초안 없음 · 2.6 Flash 는 BytePlus 가 아직 안 열어 목록에서 뺌, §5-13) · **HappyWan Prime 4K · HDR**(누구나 · 4K 는 mp4 만 · HDR 은 4K 에서만 · 시트 해상도 4k / 4k-hdr · ★SOTA 는 Prime, §5-9-2) · **두 모델 동시 생성 · 모델 바꿔도 레퍼런스 유지 · 짝 카드 가져오기 = 보낸 그대로 · 큰 영상 재생 고침**(§5-9-3) · 개인판 BytePlus 키 없으면 시댄스 숨김(§5-9-3 개인판 점검) · **Kling 3.0 · 3.0 Omni 는 목록에 '출시 예정'으로만**(잠금 — 회사판은 게이트웨이 PC_SEEDANCE_KLING_OPEN=1 로 연다, §5-12).",
+  "title": "회사판 · 개인판: 앱이 통째로 굳던 것 고침(캐시 합계 · 켤 때 정리) · 사이드바 이름 전체 보기",
+  "handoff": "회사판 · 개인판 — **앱이 굳던 것 고침**(사이드바가 5초마다 캐시 합계를 묻고 서버가 파일 수천 개를 멈춘 채로 훑어 창 '응답 없음' · 바로가기로 안 켜짐 → 비동기 · 1분 기억 · 켤 때 약 40초 굳던 keep · 30일 청소 · 썸네일 확인도 같이, §7 '메인 스레드') · 사이드바 프로젝트 · 폴더 이름에 올리면 전체 이름.",
   "probe": {
     "models": [
       {
@@ -20,22 +20,11 @@
   },
   "markers": {
     "screen": [
-      "dreamina-seedance-2-6-261215",
-      "kling-3.0-omni",
-      "data-model-soon",
-      "출시 예정",
-      "data-hw-hdr",
-      "2개 모델로 생성",
-      "data-model-switch-note",
-      "BytePlus 키가 없어요"
+      "/api/cache/stats?fresh=1"
     ],
     "server": [
-      "kling_coming_soon",
-      "SEEDANCE_KLING_OPEN",
-      "api-singapore.klingai.com",
-      "4k-hdr",
-      "pair_id",
-      "archive_gave_up"
+      "cacheStatsMemo",
+      "eachLimited"
     ]
   },
   "keep": {
@@ -46,7 +35,12 @@
       "MiniMax-H3",
       "seedance-records",
       "allow4k25",
-      "data-bp-register-ref"
+      "data-bp-register-ref",
+      "dreamina-seedance-2-6-261215",
+      "data-hw-hdr",
+      "2개 모델로 생성",
+      "data-model-switch-note",
+      "출시 예정"
     ],
     "server": [
       "personal_edition",
@@ -54,7 +48,11 @@
       "/api/bp-assets/register",
       "/api/r2-hold",
       "/api/minimax/tasks",
-      "/api/happywan/tasks"
+      "/api/happywan/tasks",
+      "4k-hdr",
+      "kling_coming_soon",
+      "SEEDANCE_KLING_OPEN",
+      "pair_id"
     ]
   }
 }
