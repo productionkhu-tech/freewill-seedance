@@ -14,6 +14,7 @@
 // 실패(시간 초과 포함)는 청구하지 않는다(/docs/billing/refunds). 결과 파일은 기본 14일(/docs/en/data-retention). 취소 API 는 없다.
 //
 import { mmPromptText, MM_TEXT_MAX, MM_CAPS } from './minimax';
+import { swapTags, hwPromptText } from './prompt-tags';
 
 // 앱 카드의 작업 번호는 'atlas-<예측 id>' 다 — 이 접두어 하나로 조회 · 본편이 Atlas 로 간다(토글을 나중에 바꿔도 그 카드는 Atlas 에 묻는다).
 
@@ -103,15 +104,13 @@ export function atlasPromptText(model: string, text: string): string {
   const k = FAMILY[model]?.kind;
   if (k === 'magi') {
     // Sand AI 공식: @Image1 · @Video1 · @Audio1(올린 순서). 첫 · 끝 프레임은 이름 없이 말로.
-    return text.replace(/\[(Image|Video|Audio) (\d+)\]/g, '@$1$2')
-      .replace(/\[Start Frame\]/g, 'the first frame').replace(/\[End Frame\]/g, 'the last frame');
+    return swapTags(text, { ref: (kind, n) => `@${kind}${n}`, start: 'the first frame', end: 'the last frame' });
   }
   // MiniMax 는 원천(MiniMax 직통) 길과 같은 글 — reference image 1 · the first frame(src/lib/minimax.ts mmPromptText 그대로).
   if (k === 'minimax') return mmPromptText(text);
   if (k === 'happywan') {
     // 원천(알리바바 직통) 길과 같은 글 — 같은 모델이 받는다(send-request hwPayload 와 같은 규칙).
-    return text.replace(/\[(Image|Video|Audio) (\d+)\]/g, '$1 $2')
-      .replace(/\[Start Frame\]/g, 'the first frame').replace(/\[End Frame\]/g, 'the last frame');
+    return hwPromptText(text);
   }
   // 시댄스는 원천(BytePlus 직통)과 한 글자도 다르지 않게 — Atlas 가 BytePlus 에 그대로 넘긴다. 같은 글 = 같은 결과.
   return text;

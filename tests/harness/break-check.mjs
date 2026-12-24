@@ -43,17 +43,21 @@ const BREAKS = [
   ['끊김의 charged 를 서버가 안 알림', 'agent-wait', 'server.ts', "error: createFailText(error), ...(neverSent(error) ? { charged: 'none' } : net ? { charged: 'unknown' } : {})", "error: createFailText(error)"],
   ['본편이 대기열에 막히면 실패', 'busy-line', 'src/components/ChatArea.tsx', "if (!atlasDraft && isLineFull(res.status, data)) { busyError = byteplusErrorText(data); return 'busy'; }", ''],
   ['HappyWan 편집 · 연장을 auto 로 보냄(모드가 서버에 안 감)', 'happywan', S, "    : want === 'edit' || want === 'extend' ? (types.includes('reference_video') ? want : 'auto') : 'auto';", "    : 'auto';"],
-  ['HappyWan 프롬프트에 [Image N] 을 그대로 보냄', 'happywan', S, "    .replace(/\\[(Image|Video|Audio) (\\d+)\\]/g, '$1 $2')", ''],
+  ['HappyWan 프롬프트에 [Image N] 을 그대로 보냄', 'happywan', S, 'const text = hwPromptText(content[0]?.text);', "const text = String(content[0]?.text || '');"],
   ['HappyWan 5xx 를 과금 없음으로 판정(두 번 과금 길)', 'happywan', 'server.ts', "const charged = response.ok || response.status >= 500 || response.status === 408 ? 'unknown' : 'none';", "const charged = response.ok ? 'unknown' : 'none';"],
   ['HappyWan 젊은 UNKNOWN 을 만료로 닫음', 'happywan', 'server.ts', "if (data.raw_status === 'UNKNOWN' && madeAt && Date.now() - madeAt < 23 * 3600_000) {", 'if (false as boolean) {'],
   ['화면을 못 푸는 원본(ProRes)을 검은 화면으로 둠(12/12)', 'happywan', 'src/components/ChatArea.tsx', "if (v.videoWidth === 0 && !isProxySrc(activeSrc)) { autoPause(v); setNoPicture(true); }", 'if (false as boolean) { autoPause(v); setNoPicture(true); }'],
   ['사본이 생겨도 다시 안 물음(12/12)', 'happywan', 'src/components/ChatArea.tsx', "if (!noPicture || !proxySrc || PERSONAL) return;", 'return;'],
   ['정리 뒤 옛 번호를 돌려줌(옛 버그)', 'evict', 'worker/seedance-gateway.js', 'try { await env.SD_TOKENS.delete(`ast:lock:${project}:${x.Name}`); } catch {}', ''],
   // MiniMax(26.12.12~)
-  ['MiniMax 프롬프트에 [Image N] 을 그대로 보냄', 'minimax', 'src/lib/minimax.ts', "    .replace(/\\[(Image|Video|Audio) (\\d+)\\]/g, (_m, k: string, n: string) => `reference ${k.toLowerCase()} ${n}`)", ''],
+  ['MiniMax 프롬프트에 [Image N] 을 그대로 보냄', 'minimax', 'src/lib/minimax.ts', '  return swapTags(text, { ref: (k, n) => `reference', "  if (text) return text;\n  return swapTags(text, { ref: (k, n) => `reference"],
   ['MiniMax 생성 중 · 끝난 작업에도 DELETE 를 부름(끝난 기록이 지워짐)', 'minimax', 'server.ts', '      const st = q.data?.status;\n      if (st === \'running\') return res.status(409).json(running);', "      const st = 'queued' as string;\n      if (st === 'running') return res.status(409).json(running);"],
   ['MiniMax 죽은 결과 주소를 새로 받지 않음(보관 실패)', 'minimax', 'ncp.ts', '        if (r.status === 403 || r.status === 410) {', '        if (false as boolean) {'],
   ['MiniMax 5xx 를 과금 없음으로 판정(두 번 과금 길)', 'minimax', 'src/lib/minimax.ts', "  if (code && MM_RETRY_CODES.has(code)) return 'unknown';", "  if (code && MM_RETRY_CODES.has(code)) return 'none';"],
+  // 무작위 조작(26.12.25~)
+  ['순서를 바꾼 틱에 보내면 옛 번호로 나감', 'random', S, "      if (a) {\n        pill.setAttribute('data-name', a.name);", "      if (a && (false as boolean)) {\n        pill.setAttribute('data-name', a.name);"],
+  ['Enter 를 연타하면 두 번 나감', 'random', 'src/components/ChatArea.tsx', '    if (!project || sendingNow(project.id)) return;\n    const pid = project.id;\n    // 동시 생성', '    if (!project) return;\n    const pid = project.id;\n    // 동시 생성'],
+  ['새 회사 영상이 보관함의 unknown 폴더로 감', 'random', 'src/lib/model-access.ts', "  [/^muse-/i, 'meta'],", ''],
   // FLUX(26.12.25~)
   ['FLUX 앞단의 일시 오류를 작업 실패로 닫음(과금된 영상을 잃음)', 'flux', 'src/lib/flux.ts', "!['error', 'failed'].includes(rawStatus(j)) ||", 'true ||'],
   ['FLUX 주소 없이 끝난 작업을 먼저 시트에 적음(서버가 더 안 물어 영상을 잃음)', 'flux', 'server.ts', "(data?.no_url && data?.hw && data?.status === 'expired')", '(data?.no_url && data?.hw)'],

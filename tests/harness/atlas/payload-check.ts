@@ -191,6 +191,7 @@ ok(atlasEndpoint('magi-2', 'edit_video') === null && atlasEndpoint('magi-2', 'ex
 ok(atlasPromptText('magi-2', 'A [Image 1] and [Image 2] with [Video 1] [Audio 2]') === 'A @Image1 and @Image2 with @Video1 @Audio2', 'MAGI-2 태그 → @Image1');
 ok(atlasPromptText('magi-2', 'From [Start Frame] to [End Frame]') === 'From the first frame to the last frame', 'MAGI-2 첫 · 끝 프레임 말로');
 ok(atlasPromptText('happywan', '[Image 1] [Video 2]') === 'Image 1 Video 2', 'HappyWan 태그 → Image 1(원천과 같음)');
+ok(atlasPromptText('happywan', '[Image 1]2명이 [Image 2][Image 3]와') === 'Image 1 2명이 Image 2 Image 3와' && atlasPromptText('magi-2', '[Image 1]2명이') === '@Image1 2명이', '붙여 쓴 숫자 · 태그가 번호에 섞이지 않음(HappyWan · MAGI-2)');
 ok(atlasPromptText('dreamina-seedance-2-5-260628', '[Image 1][Image 2] [Start Frame]') === '[Image 1][Image 2] [Start Frame]', '시댄스 글은 그대로(원천과 같음)');
 
 // ── 작업 번호 ↔ 예측 id(콜론은 '~' 로 — 받은 영상 파일 이름에 콜론을 못 쓴다) ──

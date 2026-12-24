@@ -118,6 +118,7 @@ ok(!!flxInvalid({ prompt: 'x', references: [{ type: 'image', url: 'https://a', r
 
 // ── ② 프롬프트 ──
 ok(flPromptText('[Image 1] 과 [Image 2] 가 [Video 1] 처럼 [Audio 3]') === 'image 1 과 image 2 가 video 1 처럼 audio 3', '태그 → image N', flPromptText('[Image 1] 과 [Image 2] 가 [Video 1] 처럼 [Audio 3]'));
+ok(flPromptText('[Image 1]2명이 [Image 2][Image 3]a와 [Video 1]처럼 the[Audio 1]') === 'image 1 2명이 image 2 image 3 a와 video 1처럼 the audio 1', '붙여 쓴 숫자 · 영문 · 태그가 번호에 섞이지 않음', flPromptText('[Image 1]2명이 [Image 2][Image 3]a와 [Video 1]처럼 the[Audio 1]'));
 ok(flPromptText('[Start Frame] 에서') === 'the first frame 에서' && flPromptText('[Imagine 1]') === '[Imagine 1]', '프레임 칸 · 태그 아닌 대괄호');
 // ── ③ 편집 길이 ──
 for (const [src, want] of [[4.5, 5], [4.9, 5], [5, 5], [5.04, 5], [5.25, 5], [5.3, 6], [7.4, 8], [8, 8], [19.9, 20], [20, 20], [20.1, 20], [31, 20]]) ok(flEditSec(src) === want, `편집 길이 ${src} → ${want}`, String(flEditSec(src)));

@@ -37,6 +37,8 @@
 - `lib/app.mjs` 시험 앱 켜고 끄기 · `lib/cdp.mjs` 화면에 붙기 · `lib/t.mjs` 확인과 증거 · `lib/stamp.mjs` 코드 도장 · `lib/tree.mjs` 코드 사본
 - `fakes/` 가짜 BytePlus · 게이트웨이 · 앱 띄우기 · `cases/` 시험 · `lib/fixtures.mjs` 사진 · 영상 만들기(ffmpeg)
 - 새 시험: `cases/이름.mjs` 를 쓰고 `lib/select.mjs` 의 CASES · RULES 에 적는다
+- `cases/random.mjs` 무작위 조작(12/25~) — 모델 · 모드 · 레퍼런스 · 순서 · 동시 생성 · 재사용 · 재생성 · 프로젝트 이동 · Enter 연타 · 보낸 직후 딴짓을 섞어 누르고, 나간 요청을 하나하나 대 본다. 프롬프트의 알약마다 그 파일의 이름표를 적어 두어
+  태그가 가리키는 주소가 정말 그 파일인지 글만 보고 안다. `HARNESS_SEED`(기본 1) · `HARNESS_ROUNDS`(기본 16) — 씨앗을 바꿔 여러 벌 돌리면 다른 조합이 나온다.
 - `cases/layout.mjs` 화면 배치(12/20~) — 최악의 값(긴 이름 · 이모지 · 끊을 곳 없는 주소 · 카드 여러 장 · 두 모델 칸)을 채우고 창 900 · 1400 · 1920 × 밝음/어두움으로
   글자 잘림 · 겹침 · 넘침 · 목록 줄 간격을 잰다. 재는 코드는 gstack design-lint 의 앱 측정(`vendor/gstack`, MIT — 고치지 않고 `lib/layout-lint.mjs` 가 감싼다).
   일부러 말줄임한 자리는 layout.mjs 의 WAIVE 에 이유와 함께. QA 결과를 적을 때의 심각도 · 분류는 `vendor/gstack/qa/issue-taxonomy.md`.

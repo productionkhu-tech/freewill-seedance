@@ -8,7 +8,7 @@
 //   프롬프트: MTFAIL → failed(generation_failed) · MTMOD → failed(content_policy_violation · block_reasons) · MTDENY → 만들기 400 content_policy_violation · MTPEND → 2분 queued ·
 //        MTODD → 문서에 없는 상태를 한동안 · MTGONE → 조회가 늘 404.
 //   오류 넣기(남은 수만큼): state.mt429(분당 한도 · Retry-After 는 mtRetryAfter 초) · mt402 · mt401 · mt500(코드는 mt500Code) · mtDrop(작업은 만들고 답 없이 끊음) · mtNoId(200 — 또는 mtNoIdSt — 인데 번호 없음) ·
-//        mtPoll429 · mtPoll500 · mtEdge(앞단이 대신 답함 — 작업 번호 없는 503) · mtFile429 · mtFile500(결과 받기) · mtRedirect(결과를 키 없는 딴 길 /mtv/ 로 302).
+//        mtPoll429 · mtPoll500 · mtEdge(앞단이 대신 답함 — 작업 번호 없는 503) · mtFile429 · mtFile500(결과 받기) · mtRedirect(글 — 프롬프트에 그 글이 든 작업의 결과만 키 없는 딴 길 /mtv/ 로 302. 횟수로 세면 앞 영상의 늦은 받기가 먼저 써 버린다).
 //   state.mtGone: true 면 결과 파일이 404(보관 30일이 지난 흉내).
 //   /__mt — 받은 요청(seen — 넣은 영상을 잰 값 videos) · 조회(polls) · 결과 받기(hits — 키가 왔는지 auth) 기록. /mtv/ 에 키가 오면 auth: true 로 남는다(오면 안 된다).
 import { execFile } from 'node:child_process';
@@ -78,7 +78,7 @@ export async function museRoute({ req, res, u, body, state, send, clips, serveFi
     if (state.mtFile429 > 0) { state.mtFile429--; hit.st = 429; return limited(); }
     if (state.mtFile500 > 0) { state.mtFile500--; hit.st = 500; return err(500, 'The server had an error while processing your request.'); }
     if (!known || t.gone || state.mtGone || t.end !== 'ok' || Date.now() - t.at < t.pend + t.run) { hit.st = 404; return err(404, 'Video not found.'); }
-    if (state.mtRedirect > 0) { state.mtRedirect--; hit.st = 302; res.writeHead(302, { Location: `http://127.0.0.1:${FAKE_PORT}/mtv/${id}.mp4?sig=fake` }); res.end(); return true; }
+    if (state.mtRedirect && String(t.p?.prompt || '').includes(state.mtRedirect)) { hit.st = 302; res.writeHead(302, { Location: `http://127.0.0.1:${FAKE_PORT}/mtv/${id}.mp4?sig=fake` }); res.end(); return true; }
     return serveFile(req, res, clipOf(id)), true;
   }
   (state.mtPolls ||= []).push({ id, at: Date.now() });

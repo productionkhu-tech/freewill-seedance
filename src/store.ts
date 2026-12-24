@@ -1859,7 +1859,7 @@ export const MODELS: {
   // ★ 모델을 추가하면 이 둘도 적는다 — 팀원 PC 의 에이전트는 이걸 읽고 그 모델을 쓴다(커넥터는 손댈 필요 없음).
   guide?: string; notes?: string[];
 }[] = [
-  // 이 순서가 패널 목록 순서다 — HappyWan 이 맨 위, 그 아래 2.5(사용자 2026-12-08 "해피 완은 시댄스 2.5 위로 · 디폴트는 시댄스").
+  // 이 순서가 패널 목록 순서다(회사 묶음 안에서 — model-groups). 알리바바는 Prime 이 HappyWan 위(사용자 2026-12-25 "서로 바꿔야" — 대표 모델이 먼저).
   // 새 프로젝트 기본값은 defaultSettings.model 이 따로 정하고, 목록 첫 줄을 고르는 곳은 없다 — 순서를 바꿔도 기본값은 그대로다.
   // ── MAGI-2 (Sand AI, 26.12.9~) — 위 MAGI2 주석. 개인판에서 보내는 길을 Atlas Cloud 로 골랐을 때만 보인다(atlasOnly). ──
   { id: 'magi-2', name: 'MAGI-2', ...MAGI2,
@@ -1867,11 +1867,6 @@ export const MODELS: {
       '프롬프트에서 레퍼런스는 [Image 1] 처럼 쓰면 보낼 때 @Image1 로 바뀐다. 각 레퍼런스가 무엇(얼굴 · 옷 · 장소 · 카메라 · 소리)을 맡는지 적는다.',
       '첫(+끝) 프레임 · 레퍼런스(이미지 10 · 영상 5 · 오디오 5, 영상 · 오디오는 합계 30초) — 둘은 한 요청에 못 섞는다. 편집 · 연장은 없다.'] },
   // ── HappyWan (알리바바, 26.12.08~) — 위 HAPPYWAN 주석. prime 은 빠른 판(기능 같음 · 생성 값이 약 1.4배 · 동시 한도가 하루 단위로 늘어남). ──
-  { id: 'happywan', name: 'HappyWan', ...HAPPYWAN,
-    notes: ['알리바바 모델 — 팀에 HappyWan 키가 있을 때만 보인다. 길이 2~45초(또는 -1 자동), 480p · 720p · 1080p.',
-      '회사 전체에서 동시에 5개까지 돈다 — 넘치면 실패가 아니라 대기열(queued)이다. 6~15분 걸리는 게 보통이니 다시 보내지 말 것.',
-      '편집은 비율 adaptive · 길이 -1 로만, 연장은 영상만 받는다. 프롬프트에서 레퍼런스는 Image 1 · Video 1 · Audio 1 처럼 부른다.',
-      'BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다.'] },
   // 4K · HDR 은 prime 만(26.12.18~ — 위 HAPPYWAN 주석). Atlas 길(개인판)에는 4K 가 없다 — 원천 길에서만.
   { id: 'happywan-prime', name: 'HappyWan Prime', ...HAPPYWAN, res: ['480p', '720p', '1080p', '4k'],
     formats4k: ['mp4'], hdr4k: true,
@@ -1881,6 +1876,11 @@ export const MODELS: {
       '4K 는 이 모델만(누구나 — 4K 권한 없음). 4K 는 mp4(H.265 10비트)로만 나오고, dynamic_range "hdr" 로 HDR 을 고를 수 있다(4K 에서만 · 기본 sdr · 값이 조금 더 든다).',
       '4K 의 글→영상 · 레퍼런스는 비율 "DCI"(17:9 · 4096×2160)도 된다 — 4K 의 16:9 가 곧 UHD(3840×2160). 첫(끝) 프레임 · 편집 · 연장에는 DCI 가 없다.',
       '팀에 HappyWan 키가 있을 때만 보인다. 회사 전체 동시 한도를 같이 쓴다(넘치면 대기열).'] },
+  { id: 'happywan', name: 'HappyWan', ...HAPPYWAN,
+    notes: ['알리바바 모델 — 팀에 HappyWan 키가 있을 때만 보인다. 길이 2~45초(또는 -1 자동), 480p · 720p · 1080p.',
+      '회사 전체에서 동시에 5개까지 돈다 — 넘치면 실패가 아니라 대기열(queued)이다. 6~15분 걸리는 게 보통이니 다시 보내지 말 것.',
+      '편집은 비율 adaptive · 길이 -1 로만, 연장은 영상만 받는다. 프롬프트에서 레퍼런스는 Image 1 · Video 1 · Audio 1 처럼 부른다.',
+      'BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다 — 사진 · 영상은 원본 그대로 보낸다.'] },
   // ── MiniMax (26.12.12~) — 위 MINIMAX 주석. H3 는 2K 까지, Highspeed 는 768P 까지(더 싸고 빠른 판). ──
   { id: 'MiniMax-H3', name: 'MiniMax H3', ...MINIMAX, res: ['768p', '2k'], atlasCaps: mmAtlasCaps('MiniMax-H3'),
     defaults: { resolution: '768p', ratio: '16:9', duration: 5 },

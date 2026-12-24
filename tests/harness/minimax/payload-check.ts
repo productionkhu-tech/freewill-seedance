@@ -101,6 +101,7 @@ ok(/64MB/.test(mmInvalid({ model: 'MiniMax-H3' }, 65 * 1024 * 1024)), '가짜 �
 
 // ② 프롬프트
 ok(mmPromptText('[Image 1] 과 [Image 2] 가 [Video 1] 처럼 [Audio 3]') === 'reference image 1 과 reference image 2 가 reference video 1 처럼 reference audio 3', '태그 → reference … N', mmPromptText('[Image 1] 과 [Image 2] 가 [Video 1] 처럼 [Audio 3]'));
+ok(mmPromptText('[Image 1]2명이 [Image 2][Image 3]와 [Video 1]처럼') === 'reference image 1 2명이 reference image 2 reference image 3와 reference video 1처럼', '붙여 쓴 숫자 · 태그가 번호에 섞이지 않음', mmPromptText('[Image 1]2명이 [Image 2][Image 3]와 [Video 1]처럼'));
 ok(mmPromptText('[Start Frame] → [End Frame]') === 'the first frame → the last frame', '프레임 칸 이름 → 말로');
 ok(mmPromptText('보통 글 [Imagine 1]') === '보통 글 [Imagine 1]', '태그가 아닌 대괄호는 그대로');
 

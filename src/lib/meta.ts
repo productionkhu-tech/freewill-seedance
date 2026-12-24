@@ -19,6 +19,8 @@
 //   오류: { error{ message, type, param, code } } — 401 invalid_api_key · 402 billing_not_configured · 403 · 404 · 429 rate_limit_exceeded · 5xx.
 // 미확인: 작업 번호 모양 · R2 서명 주소를 받아 가는지 · /content 의 Range 지원 · 실패 과금 · 진짜 걸리는 시간(문서 1~4분).
 
+import { swapTags } from './prompt-tags';
+
 export const MT_MODELS = ['muse-video-2.0'] as const;
 export const MT_MODEL_RE = /^muse-video-2\.0$/;
 export const MT_BASE_DEFAULT = 'https://api.meta.ai';
@@ -53,10 +55,7 @@ export const MT_SHAPE_WHY = 'Muse Video 2 는 16:9 · 9:16 · 4:3 · 3:4 · 1:1 
 /** 앱 프롬프트의 [Image N] · [Video N] · [Audio N] → '@Image N' 이 아니라 '@ImageN'(문서 — 붙여 쓰고 대소문자를 가린다).
  *  이어 만들기의 영상은 앞 영상(previous_video) 하나뿐이라 "the previous video" 로 부른다(문서 권고). */
 export function mtPromptText(text: string, mode = ''): string {
-  let t = String(text || '');
-  if (mode === 'extend_video') t = t.replace(/\[Video 1\]/g, 'the previous video');
-  // 바로 뒤에 숫자 · 영문이 붙으면 한 칸 띄운다 — '[Image 1]2명' 이 '@Image12명'(12번 사진)이 되지 않게.
-  return t.replace(/\[(Image|Video|Audio) (\d+)\](?=(\w)?)/g, (_m, k: string, n: string, next?: string) => `@${k}${n}${next ? ' ' : ''}`);
+  return swapTags(text, { ref: (k, n) => (mode === 'extend_video' && k === 'Video' && n === '1' ? 'the previous video' : `@${k}${n}`) });
 }
 /** 프롬프트가 부르는데 안 넣은 것 — 메타가 400 으로 거절한다. 없으면 ''. */
 export function mtMissingTag(prompt: string, have: { Image: number; Video: number; Audio: number }): string {

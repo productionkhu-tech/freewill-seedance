@@ -18,6 +18,8 @@
 //   실측(12/25): 없는 작업 = HTTP 404 { status:'Task not found' } · 모양이 틀린 키 = HTTP 422 { detail:'Invalid API key format' }.
 // 미확인: cost 의 진짜 값 · 만료 뒤 다시 물으면 새 주소를 주는지 · 작업 기록을 얼마나 두는지 · R2 서명 주소를 받아 가는지 · 이 모델의 동시 한도.
 
+import { swapTags } from './prompt-tags';
+
 export const FL_MODELS = ['flux-3.1-video', 'flux-3.1-video-fast'] as const;
 export const FL_MODEL_RE = /^flux-3\.1-video(-fast)?$/;
 export const FL_BASE_DEFAULT = 'https://api.bfl.ai';
@@ -52,9 +54,7 @@ export function flPollUrlOk(url: unknown, testBase = ''): boolean {
 
 /** 앱 프롬프트의 [Image N] · [Video N] · [Audio N] → 'image N' 처럼(문서 예시 글 — 종류마다 따로 센다, 앱과 같은 규칙). */
 export function flPromptText(text: string): string {
-  return String(text || '')
-    .replace(/\[(Image|Video|Audio) (\d+)\]/g, (_m, k: string, n: string) => `${k.toLowerCase()} ${n}`)
-    .replace(/\[Start Frame\]/g, 'the first frame').replace(/\[End Frame\]/g, 'the last frame');
+  return swapTags(text, { ref: (k, n) => `${k.toLowerCase()} ${n}`, start: 'the first frame', end: 'the last frame' });
 }
 
 /** 편집 길이 — 원본에 맞춘다. FLUX 에는 '원본 길이대로' 가 없어(auto 는 모델이 정하고 나온 초를 알려 주지 않는다) 앱이 원본을 재서 정수로 적는다.

@@ -18,6 +18,8 @@
 //   조회 응답이 { task:{…} } 로 감싸 오는지 맨 위인지(둘 다 읽는다) · 시각 모양(초 · 밀리초 · ISO 모두 읽는다) · 주소가 언제 죽는지 ·
 //   실패 · 검수에 걸린 작업이 과금되는지(문서에 없다 — '과금 없음' 이라고 말하지 않는다) · 2K 의 화소 · 코덱.
 
+import { swapTags } from './prompt-tags';
+
 export const MM_MODELS = ['MiniMax-H3', 'MiniMax-H3-Highspeed'] as const;
 export const MM_MODEL_RE = /^MiniMax-H3(-Highspeed)?$/;
 // 작업 번호 모양은 문서에 예시가 없다 — 경로에 넣어도 되는 글자만 넓게 받는다.
@@ -38,9 +40,7 @@ export const mmResultHostOk = (h: string) => MM_RESULT_HOSTS.includes(String(h |
 
 /** 앱 프롬프트의 [Image N] · [Video N] · [Audio N] → 'reference image N' 처럼(문서 예시 글). 첫 · 끝 프레임 칸 이름은 말로. */
 export function mmPromptText(text: string): string {
-  return String(text || '')
-    .replace(/\[(Image|Video|Audio) (\d+)\]/g, (_m, k: string, n: string) => `reference ${k.toLowerCase()} ${n}`)
-    .replace(/\[Start Frame\]/g, 'the first frame').replace(/\[End Frame\]/g, 'the last frame');
+  return swapTags(text, { ref: (k, n) => `reference ${k.toLowerCase()} ${n}`, start: 'the first frame', end: 'the last frame' });
 }
 
 type Settings = { model: string; mode: string; resolution?: string; ratio?: string; duration?: number; generate_audio?: boolean };

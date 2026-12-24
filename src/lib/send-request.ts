@@ -14,6 +14,7 @@ import { bpScopeQuick, assetUrlFor, hasActiveBp, certifiedAssetUrl, certifiedAny
 import { isLineFull, joinLine } from './busy-line';
 import { atlasPayload, atlasSpacedTags } from './atlas';
 import { mmPayload } from './minimax';
+import { hwPromptText } from './prompt-tags';
 import { klPayload, KL_SOON_TEXT } from './kling';
 import { flPayload } from './flux';
 import { mtPayload } from './meta';
@@ -442,9 +443,7 @@ function hwPayload(cs: GenerationSettings, content: any[], outFmt: string | unde
     }
     return { type, url: c[c.type]?.url };
   });
-  const text = String(content[0]?.text || '')
-    .replace(/\[(Image|Video|Audio) (\d+)\]/g, '$1 $2')
-    .replace(/\[Start Frame\]/g, 'the first frame').replace(/\[End Frame\]/g, 'the last frame');
+  const text = hwPromptText(content[0]?.text);
   // 모드를 못 박는다 — 단, 요청이 뒷받침할 때만(refTaskTypeFor 와 같은 규칙: 편집 · 연장은 영상이, 레퍼런스는 레퍼런스가 실려야). 아니면 auto.
   const want = modelRefTaskType(cs.model, cs.mode);
   const types = media.map(m => m.type);

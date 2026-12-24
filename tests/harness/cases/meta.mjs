@@ -76,7 +76,7 @@ const settle = (tag, n = 1, ms = 120000, p = pid) => waitFor(() => cards(tag, p)
 const one = async (tag, ms = 40000) => (await waitFor(() => reqs(tag), (r) => r.length >= 1 && (r[0].videos || !(r[0].body.reference_videos || r[0].body.previous_video)), ms))[0];
 const cImg1 = await cacheOf(R('A.png'), 'mt_a.png'), cImg2 = await cacheOf(R('B.png'), 'mt_b.png'), cV7 = await cacheOf(R('fl-7s.mp4'), 'mt_v7.mp4'), cHd = await cacheOf(R('mt-hd30.mp4'), 'mt_hd30.mp4'),
   cVert = await cacheOf(R('mt-vert.mov'), 'mt_vert.mov'), c30 = await cacheOf(R('mt-30s.mp4'), 'mt_30.mp4'), c54 = await cacheOf(R('mt-54.mp4'), 'mt_54.mp4'), c2 = await cacheOf(R('mt-2s.mp4'), 'mt_2.mp4'), cAud = await cacheOf(WAV, 'mt_a.wav'), cRed = await cacheOf(R('mt-red30.mp4'), 'mt_red30.mp4'), cHd25 = await cacheOf(R('mt-hd25.mp4'), 'mt_hd25.mp4');
-await fakeSet({ mtPendMs: 1200, mtRunMs: 2000, mtRetryAfter: 2, mt429: 0, mt401: 0, mt402: 0, mt500: 0, mtDrop: 0, mtNoId: 0, mtPoll429: 0, mtPoll500: 0, mtEdge: 0, mtFile429: 0, mtFile500: 0, mtRedirect: 0, mtGone: false, refuse: 0 });
+await fakeSet({ mtPendMs: 1200, mtRunMs: 2000, mtRetryAfter: 2, mt429: 0, mt401: 0, mt402: 0, mt500: 0, mtDrop: 0, mtNoId: 0, mtPoll429: 0, mtPoll500: 0, mtEdge: 0, mtFile429: 0, mtFile500: 0, mtRedirect: '', mtGone: false, refuse: 0 });
 
 // ── 1. 모드마다 실제로 나가는 요청(가짜가 문서 규칙 · 넣은 영상 규격을 어기면 400 — 모두 받아들여졌는지는 2 에서) ──
 const Q = {}, fits = (v, w, h) => !!v && v.width === w && v.height === h && v.fps === 24 && !v.rotate && v.codec === 'h264';
@@ -151,7 +151,7 @@ const tpj = tpf ? JSON.parse(fs.readFileSync(tpf, 'utf8'))[ends['MT-E1']?.task] 
 ok('3 디스크 기록: provider meta · 보낸 값(다시 켜도 이어짐)', tpj?.provider === 'meta' && tpj.mt?.dur === 8 && tpj.mt.ratio === '16:9' && tpj.mt.refs === 2 && Math.abs(tpj.mt.inSec - 7.38) < 0.06, { tpf: !!tpf, tpj });
 
 // ── 4. 결과 받기의 갈래 — 딴 곳으로 넘김 · 한도 · 없어짐 ──
-await fakeSet({ mtRedirect: 1 }); await panelClear(); await setS({});
+await fakeSet({ mtRedirect: 'MT-RD' }); await panelClear(); await setS({});
 await send('MT-RD 결과를 딴 곳으로 넘김'); const rd = (await settle('MT-RD'))[0]; const rdPut = await waitFor(puts, (p) => p.some((x) => x.path.includes('/meta/') && x.path.includes(rd?.task)), 60000, 1000);
 const rdHits = (await mt()).hits.filter((h) => h.id === rd?.task);
 ok('4-1 302 로 넘기면 따라가 받아 보관 — 넘어간 곳에는 키를 안 보냄', rdPut.some((x) => x.path.includes('/meta/') && x.path.includes(rd?.task)) && rdHits.some((h) => h.st === 302) && rdHits.some((h) => h.via === 'open') && rdHits.filter((h) => h.via === 'open').every((h) => h.auth === false), rdHits);
