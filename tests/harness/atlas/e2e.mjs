@@ -399,7 +399,7 @@ try {
   const dlgDirect = await waitFor(dialogInputs, (v) => Array.isArray(v) && v.includes('byteplus'), 10000);
   const restDirect = await resting();
   // MiniMax 칸(26.12.12~)도 원천 길에만 — HappyWan 다음.
-  ok('3-18 키 창(원천 길): BytePlus · R2 · HappyWan · MiniMax · Kling(26.12.15~) · Gemini 칸 — Atlas 칸 없음 · 저장된 Atlas 키는 "쉬는 키"', JSON.stringify(dlgDirect) === '["byteplus","r2-endpoint","happywan-key","happywan-base","minimax","kling","gemini"]' && /Atlas Cloud ••••0001/.test(restDirect), { dlgDirect, restDirect });
+  ok('3-18 키 창(원천 길): BytePlus · R2 · HappyWan · MiniMax · Kling(26.12.15~) · FLUX · Gemini 칸 — Atlas 칸 없음 · 저장된 Atlas 키는 "쉬는 키"', JSON.stringify(dlgDirect) === '["byteplus","r2-endpoint","happywan-key","happywan-base","minimax","kling","bfl","gemini"]' && /Atlas Cloud ••••0001/.test(restDirect), { dlgDirect, restDirect });
   const keysKept = (await j('/api/personal/status')).j;
   ok('3-18 길을 바꿔도 다른 길의 키는 지워지지 않음', keysKept?.byteplus?.set === true && keysKept?.atlas?.set === true, { bp: keysKept?.byteplus, atlas: keysKept?.atlas });
   await main.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1`);
