@@ -6,15 +6,15 @@ import { KeyRound, Check, ChevronDown, X } from 'lucide-react';
 import { usePersonalKeyStatus, refreshPersonalKeyStatus, openPersonalKeys, onOpenPersonalKeys, savePersonalRoute, type PersonalKeyStatus } from '../lib/personal-keys';
 
 type ItemResult = { saved: boolean; ok: boolean; message: string };
-type Which = 'byteplus' | 'gemini' | 'r2' | 'happywan' | 'atlas' | 'minimax' | 'kling';
+type Which = 'byteplus' | 'gemini' | 'r2' | 'happywan' | 'atlas' | 'minimax' | 'kling' | 'bfl';
 type Route = 'direct' | 'atlas';
 
-// 생성할 키가 없나 — 보내는 길마다 다르다(26.12.9~). 원천 길은 BytePlus · HappyWan · MiniMax(26.12.12~) 중 하나, Atlas 길은 Atlas 키.
+// 생성할 키가 없나 — 보내는 길마다 다르다(26.12.9~). 원천 길은 BytePlus · HappyWan · MiniMax(26.12.12~) · FLUX(26.12.25~) 중 하나, Atlas 길은 Atlas 키.
 // Kling 은 출시 예정(KL_PERSONAL_OPEN=false)인 동안 키가 있어도 만들 수 없다 — '키 있음' 으로 세면 Kling 키만 넣은 사람에게 배너가 사라진다(12/17).
 const klCounts = (s: PersonalKeyStatus) => KL_PERSONAL_OPEN && !!s.kling?.set;
 const KL_HINT = KL_PERSONAL_OPEN ? ' · Kling' : '';
 const keyMissing = (s: PersonalKeyStatus | null): boolean => !!s && !s.pending
-  && (s.route === 'atlas' ? !s.atlas?.set : !s.byteplus.set && !s.happywan?.set && !s.minimax?.set && !klCounts(s));
+  && (s.route === 'atlas' ? !s.atlas?.set : !s.byteplus.set && !s.happywan?.set && !s.minimax?.set && !s.bfl?.set && !klCounts(s));
 
 /** 보내는 길 고르기(26.12.9~) — 원천 API / Atlas Cloud. 누르는 즉시 서버 '내 키' 파일에 저장된다(껐다 켜도 그대로). */
 function RouteToggle({ route, onError }: { route: Route; onError?: (m: string) => void }) {
@@ -42,8 +42,8 @@ function RouteToggle({ route, onError }: { route: Route; onError?: (m: string) =
   );
 }
 const routeHint = (r: Route) => r === 'atlas'
-  ? 'Atlas Cloud 키 하나로 시댄스 · HappyWan · MAGI-2 를 보내요. 본인 BytePlus · 알리바바 · MiniMax · Kling · Google 키는 쓰지 않아요(옴니 · MiniMax · Kling 은 Atlas 에 없어 원천 API 에서만).'
-  : '본인 BytePlus · 알리바바 · MiniMax · Kling · Google 키로 각 회사에 바로 보내요. Atlas Cloud 키는 쓰지 않아요(MAGI-2 는 Atlas Cloud 에서만).';
+  ? 'Atlas Cloud 키 하나로 시댄스 · HappyWan · MiniMax · MAGI-2 를 보내요. 회사마다 따로 넣은 본인 키는 쓰지 않아요(옴니 · Kling · FLUX 는 Atlas 에 없어 원천 API 에서만).'
+  : '본인 BytePlus · 알리바바 · MiniMax · Kling · FLUX · Google 키로 각 회사에 바로 보내요. Atlas Cloud 키는 쓰지 않아요(MAGI-2 는 Atlas Cloud 에서만).';
 
 const card = 'bg-white dark:bg-[#1c1c1e] p-4 rounded-[12px] shadow-[0_3px_15px_rgba(0,0,0,0.03)] space-y-2';
 const input = 'w-full px-3 py-2 text-[13px] rounded-lg border border-gray-200 dark:border-white/15 bg-white dark:bg-[#2c2c2e] text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#0071e3]/40 font-mono';
@@ -98,7 +98,7 @@ export function PersonalKeyBanner() {
       <KeyRound size={16} className="shrink-0 text-amber-600" />
       <span className="text-[13px] leading-snug flex-1">{atlas
         ? <>보내는 길이 Atlas Cloud 예요. 생성하려면 <b>본인 Atlas Cloud 키</b>를 넣어 주세요.</>
-        : <>개인판이에요. 생성하려면 <b>본인 BytePlus 키</b>(또는 HappyWan · MiniMax{KL_HINT} 키)를 넣어 주세요.</>}</span>
+        : <>개인판이에요. 생성하려면 <b>본인 BytePlus 키</b>(또는 HappyWan · MiniMax · FLUX{KL_HINT} 키)를 넣어 주세요.</>}</span>
       <button onClick={openPersonalKeys} className="shrink-0 text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 active:scale-95 transition-all">키 넣기</button>
     </div>
   );
@@ -119,6 +119,7 @@ export function PersonalKeysDialog() {
   const [hw, setHw] = useState({ key: '', base: '' });
   const [mm, setMm] = useState('');
   const [kl, setKl] = useState('');
+  const [fl, setFl] = useState('');
   const [at, setAt] = useState('');
   const [guide, setGuide] = useState(false);
   const [routeErr, setRouteErr] = useState('');
@@ -147,6 +148,7 @@ export function PersonalKeysDialog() {
       if (res.happywan?.saved) setHw({ key: '', base: '' });
       if (res.minimax?.saved) setMm('');
       if (res.kling?.saved) setKl('');
+      if (res.bfl?.saved) setFl('');
       if (res.atlas?.saved) setAt('');
     } catch {
       setResults({ _: { saved: false, ok: false, message: '앱 서버에 닿지 않았어요. 잠시 뒤 다시 해 주세요.' } });
@@ -167,6 +169,7 @@ export function PersonalKeysDialog() {
     if (route === 'direct' && (hw.key.trim() || hw.base.trim())) body.happywan = { key: hw.key.trim(), base: hw.base.trim() };
     if (route === 'direct' && mm.trim()) body.minimax = mm.trim();
     if (route === 'direct' && kl.trim()) body.kling = kl.trim();
+    if (route === 'direct' && fl.trim()) body.bfl = fl.trim();
     if (route === 'atlas' && at.trim()) body.atlas = at.trim();
     if (!Object.keys(body).length) { setResults({ _: { saved: false, ok: false, message: '새로 넣은 키가 없어요.' } }); return; }
     void post(body);
@@ -199,11 +202,11 @@ export function PersonalKeysDialog() {
           <RouteToggle route={route} onError={setRouteErr} />
           <p className="text-[11px] text-black/45 dark:text-white/45 leading-relaxed">{routeHint(route)} 바꿔도 이미 만든 카드는 보낸 길에서 그대로 받아요.</p>
           {routeErr && <p className="text-[11px] text-red-600">{routeErr}</p>}
-          {keyMissing(s) && <p className="text-[11px] text-amber-600" data-key-missing>{route === 'atlas' ? '본인 Atlas Cloud 키를 넣어야 생성할 수 있어요.' : `본인 BytePlus(시댄스) · HappyWan(알리바바) · MiniMax${KL_HINT} 키 중 하나를 넣어야 생성할 수 있어요.`}</p>}
+          {keyMissing(s) && <p className="text-[11px] text-amber-600" data-key-missing>{route === 'atlas' ? '본인 Atlas Cloud 키를 넣어야 생성할 수 있어요.' : `본인 BytePlus(시댄스) · HappyWan(알리바바) · MiniMax · FLUX${KL_HINT} 키 중 하나를 넣어야 생성할 수 있어요.`}</p>}
           {/* 다른 길의 저장된 키 — 지우지 않고 쉬게 둔다. 이 길에서는 그 키로 아무것도 보내지 않는다(서버도 막는다). */}
           {(() => {
             const resting = route === 'atlas'
-              ? [s?.byteplus.set && `BytePlus ••••${s.byteplus.tail}`, s?.happywan?.set && `HappyWan ••••${s.happywan.tail}`, s?.minimax?.set && `MiniMax ••••${s.minimax.tail}`, s?.kling?.set && `Kling ••••${s.kling.tail}`, s?.gemini.set && `Gemini ••••${s.gemini.tail}`].filter(Boolean)
+              ? [s?.byteplus.set && `BytePlus ••••${s.byteplus.tail}`, s?.happywan?.set && `HappyWan ••••${s.happywan.tail}`, s?.minimax?.set && `MiniMax ••••${s.minimax.tail}`, s?.kling?.set && `Kling ••••${s.kling.tail}`, s?.bfl?.set && `FLUX ••••${s.bfl.tail}`, s?.gemini.set && `Gemini ••••${s.gemini.tail}`].filter(Boolean)
               : [s?.atlas?.set && `Atlas Cloud ••••${s.atlas.tail}`].filter(Boolean);
             return resting.length ? <p className="text-[11px] text-black/40 dark:text-white/40" data-resting-keys>쉬는 키(이 길에서는 안 써요): {resting.join(' · ')}</p> : null;
           })()}
@@ -211,7 +214,7 @@ export function PersonalKeysDialog() {
 
         {route === 'atlas' && (
         <div className={card} data-atlas-card>
-          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Atlas Cloud <span className="text-black/40 dark:text-white/40 font-normal">시댄스 · HappyWan · MAGI-2</span></label>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Atlas Cloud <span className="text-black/40 dark:text-white/40 font-normal">시댄스 · HappyWan · MiniMax · MAGI-2</span></label>
           {savedLine(!!s?.atlas?.set, ` ••••${s?.atlas?.tail || ''}`, 'atlas')}
           <input type="password" autoComplete="off" spellCheck={false} value={at} onChange={(e) => setAt(e.target.value)} placeholder={s?.atlas?.set ? '바꾸려면 새 키를 넣으세요' : 'Atlas Cloud API Key (apikey-…)'} className={input} data-key-input="atlas" />
           <p className="text-[11px] text-black/45 dark:text-white/45">atlascloud.ai › Console › API Keys 에서 만들어요(관리 키 mgmt-… 말고 apikey-…). 선불 잔액에서 빠져요. 레퍼런스를 보내려면 아래 R2 도 필요해요.</p>
@@ -232,7 +235,7 @@ export function PersonalKeysDialog() {
         <div className={card}>
           <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Cloudflare R2 <span className="text-black/40 dark:text-white/40 font-normal">선택 · 레퍼런스용</span></label>
           {savedLine(!!s?.r2.set, ` · ${s?.r2.bucket || ''} (${s?.r2.host || ''})`, 'r2')}
-          <p className="text-[11px] text-black/45 dark:text-white/45">이미지 · 영상 · 오디오 레퍼런스를 BytePlus · 알리바바 · Atlas Cloud 가 가져갈 수 있게 잠깐 올려 두는 곳이에요. 없으면 텍스트 → 영상만 돼요.</p>
+          <p className="text-[11px] text-black/45 dark:text-white/45">이미지 · 영상 · 오디오 레퍼런스를 각 생성 회사(BytePlus · 알리바바 · MiniMax · FLUX · Atlas Cloud 등)가 가져갈 수 있게 잠깐 올려 두는 곳이에요. 없으면 텍스트 → 영상만 돼요.</p>
           <input autoComplete="off" spellCheck={false} value={r2.endpoint} onChange={(e) => setR2({ ...r2, endpoint: e.target.value })} placeholder="엔드포인트 (https://〈계정 ID〉.r2.cloudflarestorage.com)" className={input} data-key-input="r2-endpoint" />
           <input autoComplete="off" spellCheck={false} value={r2.bucket} onChange={(e) => setR2({ ...r2, bucket: e.target.value })} placeholder="버킷 이름" className={input} data-key-input="r2-bucket" />
           <input autoComplete="off" spellCheck={false} value={r2.keyId} onChange={(e) => setR2({ ...r2, keyId: e.target.value })} placeholder="액세스 키 ID" className={input} data-key-input="r2-keyid" />
@@ -265,7 +268,7 @@ export function PersonalKeysDialog() {
           <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">MiniMax <span className="text-black/40 dark:text-white/40 font-normal">선택 · MiniMax H3 모델용</span></label>
           {savedLine(!!s?.minimax?.set, ` ••••${s?.minimax?.tail || ''}`, 'minimax')}
           <input type="password" autoComplete="off" spellCheck={false} value={mm} onChange={(e) => setMm(e.target.value)} placeholder={s?.minimax?.set ? '바꾸려면 새 키를 넣으세요' : 'MiniMax API Key'} className={input} data-key-input="minimax" />
-          <p className="text-[11px] text-black/45 dark:text-white/45">platform.minimax.io › API Keys 에서 만들어요(쓴 만큼 내는 키 · GroupId 는 필요 없어요). Atlas Cloud 길에는 MiniMax 가 없어요. 레퍼런스를 보내려면 위 R2 도 필요해요.</p>
+          <p className="text-[11px] text-black/45 dark:text-white/45">platform.minimax.io › API Keys 에서 만들어요(쓴 만큼 내는 키 · GroupId 는 필요 없어요). 레퍼런스를 보내려면 위 R2 도 필요해요.</p>
           <Result r={results.minimax} />
         </div>
 
@@ -275,6 +278,14 @@ export function PersonalKeysDialog() {
           <input type="password" autoComplete="off" spellCheck={false} value={kl} onChange={(e) => setKl(e.target.value)} placeholder={s?.kling?.set ? '바꾸려면 새 키를 넣으세요' : 'Kling API Key'} className={input} data-key-input="kling" />
           <p className="text-[11px] text-black/45 dark:text-white/45">Kling 개발자 콘솔(싱가포르) › API Key 에서 만든 새 키 하나예요 — 옛 Access Key · Secret Key 짝은 안 돼요. 리소스 팩이 있어야 생성돼요. Atlas Cloud 길에는 Kling 이 없어요. 레퍼런스를 보내려면 위 R2 도 필요해요.</p>
           <Result r={results.kling} />
+        </div>
+
+        <div className={card} data-bfl-card>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">FLUX (Black Forest Labs) <span className="text-black/40 dark:text-white/40 font-normal">선택 · FLUX 3.1 Video 모델용</span></label>
+          {savedLine(!!s?.bfl?.set, ` ••••${s?.bfl?.tail || ''}`, 'bfl')}
+          <input type="password" autoComplete="off" spellCheck={false} value={fl} onChange={(e) => setFl(e.target.value)} placeholder={s?.bfl?.set ? '바꾸려면 새 키를 넣으세요' : 'BFL API Key'} className={input} data-key-input="bfl" />
+          <p className="text-[11px] text-black/45 dark:text-white/45">dashboard.bfl.ai › API Keys 에서 만들어요. 미리 충전한 크레딧에서 빠져요. Atlas Cloud 길에는 FLUX 가 없어요. 레퍼런스를 보내려면 위 R2 도 필요해요.</p>
+          <Result r={results.bfl} />
         </div>
 
         <div className={card}>

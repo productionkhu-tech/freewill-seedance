@@ -1,7 +1,7 @@
 // 개인판 Atlas Cloud 길(26.12.9~) — 진짜 앱(개인판, 개발 실행) + 가짜 Atlas(원본 스키마를 어기면 400). 과금 없음.
 //   '내 키' 의 Atlas 키(틀림 · 관리 키 · 맞음) · 보내는 길 토글(화면 클릭) · 길마다 모델 목록 · 모드별로 실제로 나가는 요청(MAGI-2 · 시댄스 2.5 초안 →
 //   본편 · HappyWan 편집) · 응답 두 모양(data 감쌈 · 맨 위) · 실패(1039 · 402) · 취소 없음 · 길을 바꿔도 Atlas 카드는 Atlas 에서 끝남 · 썸네일.
-// 실행: node tests/harness/atlas/e2e.mjs   (HARNESS_SLOT 기본 9 — 포트 4180~4183 · CDP 9629)
+// 실행: node tests/harness/atlas/e2e.mjs   (HARNESS_SLOT 기본 9 — 포트 24180~24183 · CDP 24409)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -88,6 +88,8 @@ export const BRAND_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^minimax-/i, 'minimax'],
   // Kling(26.12.15~ 3.0 · 3.0 Omni — 4.0 계열은 12/16 뺐다). NCP 폴더 kling/ · 받은 파일 kling-날짜-id.mp4.
   [/^kling-/i, 'kling'],
+  // Black Forest Labs(26.12.25~ FLUX 3.1 Video · Fast). NCP 폴더 bfl/ · 받은 파일 bfl-날짜-id.mp4.
+  [/^flux-/i, 'bfl'],
   // 새 회사는 여기 한 줄.
 ];
 

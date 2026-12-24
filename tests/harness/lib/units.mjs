@@ -54,6 +54,14 @@ export async function klPayload() {
   const ok = m ? +m[1] : 0, fail = m ? +m[2] : 1;
   return { pass: code === 0 && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: (out.split(/\r?\n/).find((l) => /문서 규칙/.test(l)) || out.slice(-300)).trim() };
 }
+// FLUX(BFL, 26.12.25~) — 앱이 만드는 요청을 문서 규칙(fakes/flux-rules.mjs) · 공식 스키마(flux/openapi-31.json)에 대 보고, 응답 · 시트 값 · 과금 판정 · 오류 문구를 본다(앱을 띄우지 않음 · 몇 초).
+export async function flPayload() {
+  const t0 = Date.now();
+  const { code, out } = await run([path.join(REPO, 'node_modules', 'tsx', 'dist', 'cli.mjs'), path.join(HARNESS, 'flux', 'payload-check.ts')]);
+  const m = /통과 (\d+) 실패 (\d+)/.exec(out);
+  const ok = m ? +m[1] : 0, fail = m ? +m[2] : 1;
+  return { pass: code === 0 && ok > 0 && !fail, ok, fail, sec: Math.round((Date.now() - t0) / 1000), note: (out.split(/\r?\n/).find((l) => /문서 규칙/.test(l)) || out.slice(-300)).trim() };
+}
 // MiniMax 개인판 끝까지 — 개인판 앱(슬롯 10)을 가짜 MiniMax 에 붙여 내 키 · 보내기 · 받기 · 두 번 누름 · Atlas 길 막기를 본다(약 2분).
 export async function mmPersonal() {
   const t0 = Date.now();

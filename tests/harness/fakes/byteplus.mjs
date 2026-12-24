@@ -5,6 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { mmInvalid } from './minimax-rules.mjs';
 import { klingRoute } from './kling-fake.mjs';
+import { fluxRoute } from './flux-fake.mjs';
 const DIR = process.env.FAKE_CLIPS;   // 결과 영상(fixtures 가 만든다)
 const FAKE_PORT = Number(process.env.FAKE_PORT || 3946);   // 슬롯(병렬 시험, 11/24)
 const state = { delayMs: 3500, queue: [], tasks: {}, n: 0, seen: [] };
@@ -253,6 +254,8 @@ const server = http.createServer(async (req, res) => {
   //   /__mm — 받은 요청(seen) · 취소(cancels) · 결과 받기(hits: 403/200) 기록.
   // 가짜 Kling(26.12.15~) — fakes/kling-fake.mjs(새 API 모양 · 문서 규칙 fakes/kling-rules.mjs)
   if (klingRoute({ req, res, u, body, state, send, clips, serveFile, fs, path, DIR, FAKE_PORT })) return;
+  // 가짜 FLUX(BFL, 26.12.25~) — fakes/flux-fake.mjs(문서 규칙 fakes/flux-rules.mjs)
+  if (fluxRoute({ req, res, u, body, state, send, clips, serveFile, fs, path, crypto, DIR, FAKE_PORT })) return;
   if (u.pathname === '/__mm') return send(res, 200, { seen: state.mmSeen || [], cancels: state.mmCancels || [], hits: state.mmHits || [], queries: state.mmQueries || 0 });
   const mmErr = (code, http, msg) => send(res, http, { type: 'error', error: { type: http === 401 ? 'authentication_error' : 'invalid_request_error', message: `${msg} (${code})`, http_code: http }, request_id: 'fake' });
   if (u.pathname.startsWith('/v2/') || u.pathname.startsWith('/v1/files')) {
@@ -370,6 +373,8 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && u.pathname.endsWith('/contents/generations/tasks')) {
     const p = JSON.parse(body); state.seen.push(p);
     const mark = (what) => (state.marks ||= []).push({ at: Date.now(), what, text: String((p.content || []).find((c) => c.type === 'text')?.text || (p.content || [])[0]?.draft_task?.id || '').slice(0, 24) });
+    // state.createHoldMs: 만들기 답을 이만큼 늦춘다 — 답을 기다리는 사이에 취소하는 경우를 본다(12/25)
+    if (state.createHoldMs > 0) { mark('hold'); await new Promise((r) => setTimeout(r, state.createHoldMs)); }
     // state.cut: 남은 수만큼 — 몸통을 다 받고 답 없이 끊는다(BytePlus 가 받았는지 알 수 없는 경우)
     if (state.cut > 0) { state.cut--; mark('cut'); return req.socket.destroy(); }
     // state.refuse: 남은 수만큼 429(대기열이 꽉 참) — state.refuseCode 로 다른 429(쓰기 한도 등)

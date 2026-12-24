@@ -93,7 +93,7 @@ const ratioOptions = () => main.ev(`(async () => { const lab = [...document.quer
 const sameSet = (a, b) => a.length === b.length && [...a].sort().join() === [...b].sort().join();
 const PROMPT = (tag) => `${tag} [Image 1] 의 인물이 [Image 2] 의 거리에서 [Video 1] 처럼 걷는다`;
 
-await waitFor(() => S(`return S.getState().happywanOn && S.getState().minimaxOn;`), (v) => v === true, 45000);
+await waitFor(() => S(`return S.getState().happywanOn && S.getState().minimaxOn && S.getState().bflOn;`), (v) => v === true, 45000);
 await fakeSet({ delayMs: 3500, hwPendMs: 1500, hwRunMs: 2500, hwRefuse: 0, hw5xx: 0, mmPendMs: 1200, mmRunMs: 2000, mm400: 0, mm429: 0, mm5xx: 0, mmExpireFirst: false });
 const cA = await cacheOf(R('A.png'), 'dual_a.png'), cB = await cacheOf(R('B.png'), 'dual_b.png'), cV = await cacheOf(R('asset-video.mp4'), 'dual_v.mp4');
 const refs3 = async (pid) => { await panelClear(pid); await add(pid, 'image_url', 'reference_image', cA, 'dual_a.png'); await add(pid, 'image_url', 'reference_image', cB, 'dual_b.png'); await add(pid, 'video_url', 'reference_video', cV, 'dual_v.mp4'); };
@@ -109,7 +109,7 @@ await click('[data-dual-toggle]');
 const opts1 = await waitFor(() => dualOptions(), (o) => o.length > 0, 8000);
 const want1 = await S(`const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects };
   return JSON.stringify(M.PICKABLE_MODELS.filter(m => m.id !== ${J(S26)} && M.modelProvider(m.id) !== 'gemini' && M.modelOnRoute(m.id) && M.isModelAllowed(m.id, b)
-    && (m.provider !== 'alibaba' || st.happywanOn) && (m.provider !== 'minimax' || st.minimaxOn) && (m.provider !== 'kling' || (st.klingOn && st.klingOpen))).map(m => m.id));`).then(JSON.parse);
+    && (m.provider !== 'alibaba' || st.happywanOn) && (m.provider !== 'minimax' || st.minimaxOn) && (m.provider !== 'bfl' || st.bflOn) && (m.provider !== 'kling' || (st.klingOn && st.klingOpen))).map(m => m.id));`).then(JSON.parse);
 const badIds = await S(`return JSON.stringify(${J(opts1.map((o) => o.id))}.filter(id => id === ${J(S26)} || M.modelProvider(id) === 'gemini' || M.modelProvider(id) === 'kling'));`).then(JSON.parse);
 ok('1-0 후보 = 고를 수 있는 모델 − 첫 모델(2.6) − Omni − 출시 예정(Kling 잠금)', sameSet(opts1.map((o) => o.id), want1) && badIds.length === 0, { got: opts1.map((o) => o.id), want: want1, badIds });
 ok('1-0 막힌 후보는 회색 까닭 한 줄(data-dual-blocked) · HappyWan · MiniMax H3 는 안 막힘', opts1.filter((o) => o.blocked).every((o) => o.why.trim().length > 3) && opts1.some((o) => o.id === HW && !o.blocked) && opts1.some((o) => o.id === H3 && !o.blocked), opts1.filter((o) => o.blocked));

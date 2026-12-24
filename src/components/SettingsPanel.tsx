@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
-import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, modelRatios4k, ratioFitsAt, ratioLabelAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn } from '../store';
-import { fileBaseName, modelAudioAlways, modelNoAdaptive } from '../store';
+import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, modelRatios4k, ratioFitsAt, ratioLabelAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn, modelRefTotalFor, modelRefSumSec } from '../store';
+import { fileBaseName, modelAudioAlways, modelNoAdaptive, providerKeySig } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { settingsForModel, refFit, ensureAssetMeta, type GenerationSettings } from '../store';
 import { dualFit, dualCommon, applyTaskConstraints } from '../store';
@@ -510,14 +510,8 @@ export function SettingsPanel() {
   const [assetIdType, setAssetIdType] = useState<'image_url' | 'video_url' | 'audio_url'>('image_url');
   const [dragOverAssetId, setDragOverAssetId] = useState<string | null>(null);
   const [elementOpen, setElementOpen] = useState(false);
-  // HappyWan(알리바바) 팀 키가 있나(아래 selectableModels) — 훅이라 아래 '프로젝트 없으면 null' 보다 앞에 둔다.
-  const happywanOn = useAppStore(s => s.happywanOn);
-  // MiniMax 키(26.12.12~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 providerKeyOn 이 스토어에서 읽는다).
-  const minimaxOn = useAppStore(s => s.minimaxOn);
-  // 개인판 BytePlus 키(12/20) — 바뀌면 시댄스 줄이 다시 그려지게.
-  const byteplusOn = useAppStore(s => s.byteplusOn);
-  // Kling 키(26.12.15~)도 같다.
-  const klingOn = useAppStore(s => s.klingOn);
+  // 회사마다의 키 · 보내는 길 — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 providerKeyOn 이 스토어에서 읽는다). 훅이라 아래 '프로젝트 없으면 null' 보다 앞에 둔다.
+  useAppStore(providerKeySig);
   // 출시 예정 잠금(26.12.17~) — 바뀌면 목록을 다시 그린다.
   const klingOpen = useAppStore(s => s.klingOpen);
   // 개인판 보내는 길(26.12.9~) — 바뀌면 모델 목록이 다시 그려지게 구독한다(값은 modelOnRoute 가 스토어에서 읽는다).
@@ -617,7 +611,9 @@ export function SettingsPanel() {
   // Kling(26.12.15~)도 BytePlus 것을 감춘다. 소리 · 멀티샷은 아래 klOptions 한 덩어리(규칙은 src/lib/kling.ts 한 곳 — 보내기도 같은 함수로 거절한다).
   const isKl = modelProvider(settings.model) === 'kling';
   // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · MiniMax · Kling · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
-  const offBp = isHw || isMm || isKl || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
+  // FLUX(26.12.25~)도 BytePlus 것을 감춘다. 소리는 늘 들어가 끄는 칸이 없고(audioAlways), 편집 길이는 원본에 맞춘다(보낼 때 flEditSec).
+  const isFl = modelProvider(settings.model) === 'bfl';
+  const offBp = isHw || isMm || isKl || isFl || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
   // ── Kling 소리 · 멀티샷(26.12.15~) ──
   // 고를 수 있는 값이 모델 × 모드 × 넣은 영상(참고 · 편집)에 따라 달라진다 — 패널은 지금 넣은 것으로 계산해 보이고, 안 되는 칸은 잠가 실제로 나갈 값을 보인다
   // (화면에서 보내면 그 값으로 나간다 — klPayload 와 같은 함수). 저장값은 고치지 않는다(모드를 바꾸면 돌아온다 — 위 'DISPLAY flags' 규칙).
@@ -719,7 +715,8 @@ export function SettingsPanel() {
   const refAudSec = modelRefAudioSec(settings.model);            // 2.0: 15.2 · 2.5: 30.2
   // The cap to enforce for a given asset type — video and audio have separate per-model
   // limits, so passing one for both (what totalDurationError used to get) is wrong.
-  const refSecFor = (t: string) => (t === 'audio_url' ? refAudSec : refVidSec);
+  // 합계 상한은 대개 클립 하나의 상한과 같다 — 따로 적은 모델(FLUX, 26.12.25~)만 다르다(store modelRefSumSec).
+  const refSecFor = (t: 'video_url' | 'audio_url') => modelRefSumSec(settings.model, t);
   // 2.5 makes editing / extension / frame-driven generation inherit framing from the source,
   // so `adaptive` is the only ratio it accepts — and editing additionally pins duration to
   // -1 (output matches the source clip). Which modes those are is declared on the model,
@@ -781,12 +778,8 @@ export function SettingsPanel() {
   // gap instead; the send gate (client + server) is what actually enforces this.
   // HappyWan(알리바바)은 코드를 고르기 전에도 팀 키가 있어야 보인다 — isModelAllowed 가 그 확인을 하지만 코드가 없으면 위 까닭으로 건너뛰므로 따로.
   // 보내는 길(26.12.9~): Atlas 길이면 Atlas 에 있는 모델만(옴니 ✗ · MAGI-2 ✓), 원천 길이면 MAGI-2 ✗. HappyWan 키는 원천 길에서만 본다.
-  // MiniMax(26.12.12~)도 같다 — 키가 있어야 보인다(Atlas 길에는 없어 modelOnRoute 가 먼저 뺀다).
-  const selectableModels = PICKABLE_MODELS.filter(m => modelOnRoute(m.id)
-    && (personalRoute === 'atlas' || m.provider !== 'alibaba' || happywanOn)
-    && (personalRoute === 'atlas' || m.provider !== 'minimax' || minimaxOn)
-    && (personalRoute === 'atlas' || modelProvider(m.id) !== 'byteplus' || byteplusOn)
-    && (personalRoute === 'atlas' || m.provider !== 'kling' || (klingOn && klingOpen)) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
+  // 키로 받는 다른 회사(MiniMax · Kling · FLUX …)도 같다 — 원천 길이면 그 회사 키가 있어야 보인다(판정은 store providerKeyOn 한 곳).
+  const selectableModels = PICKABLE_MODELS.filter(m => modelOnRoute(m.id) && !keyOff(m.id) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
   // 출시 예정(26.12.17~): Kling 은 잠금이 닫혀 있으면 키 · 권한과 상관없이 목록에 흐리게만 보인다(누를 수 없음). 순서는 PICKABLE_MODELS 그대로.
   const soonIds = new Set(PICKABLE_MODELS.filter(m => !klingOpen && m.provider === 'kling' && modelOnRoute(m.id)).map(m => m.id));
   const modelOptions = PICKABLE_MODELS.filter(m => soonIds.has(m.id) || selectableModels.includes(m)).map(m => soonIds.has(m.id) ? { ...m, soon: true } : m);
@@ -1179,7 +1172,7 @@ export function SettingsPanel() {
           // Attach → media-cache only. R2 upload is deferred to send time so
           // every R2 object is created with a task to be tied to (no orphans).
           if (type === 'image_url') {
-            const sizeErr = validateImageFile(file);
+            const sizeErr = validateImageFile(file, modelMediaShape(settings.model));
             if (sizeErr) { rejected.push(`${file.name}: ${sizeErr}`); continue; }
             const dimErr = await validateImageDimensions(file, modelMediaShape(settings.model));
             if (dimErr) { rejected.push(`${file.name}: ${dimErr}`); continue; }
@@ -1268,7 +1261,7 @@ export function SettingsPanel() {
       const originalPath = getFilePath(file);
       if (originalPath) updates.originalPath = originalPath;
       if (existing.type === 'image_url') {
-        const sizeErr = validateImageFile(file);
+        const sizeErr = validateImageFile(file, modelMediaShape(settings.model));
         if (sizeErr) { alert(sizeErr); return; }
         const dimErr = await validateImageDimensions(file, modelMediaShape(settings.model));
         if (dimErr) { alert(dimErr); return; }
@@ -1334,7 +1327,12 @@ export function SettingsPanel() {
   const countOf = (t: 'image_url' | 'video_url' | 'audio_url') => assets.filter(a => a.type === t).length;
   // 이미지는 @어셋 멘션 이미지까지 한도에 든다(보낼 때 함께 센다 — send-request).
   const imageRow = (max: number) => ({ label: '이미지', n: countOf('image_url') + mentionedElementImages, max,
-    note: `개당 30MB · ${(modelMediaShape(settings.model)?.image ?? { minPx: 300, maxPx: 6000 }).minPx}~${(modelMediaShape(settings.model)?.image ?? { minPx: 300, maxPx: 6000 }).maxPx}px`, sub: mentionedElementImages > 0 ? `@어셋 ${mentionedElementImages}장 포함` : undefined });
+    note: `개당 ${modelMediaShape(settings.model)?.image.maxMB ?? 30}MB · ${(modelMediaShape(settings.model)?.image ?? { minPx: 300, maxPx: 6000 }).minPx}~${(modelMediaShape(settings.model)?.image ?? { minPx: 300, maxPx: 6000 }).maxPx}px`, sub: mentionedElementImages > 0 ? `@어셋 ${mentionedElementImages}장 포함` : undefined });
+  // 종류를 합친 상한이 종류별 상한만큼 작은 모델(FLUX 8 · 8 · 8 에 합계 8, 26.12.25~)만 한 줄 더 — 넘으면 빨갛게(보낼 때 막힌다, send-request).
+  const totalRow = () => {
+    const max = isFl ? modelRefTotalFor(settings.model, settings.mode) : undefined;
+    return max === undefined ? [] : [{ label: '합계', n: assets.length + mentionedElementImages, max, note: '이미지 · 비디오 · 오디오를 합쳐서' }];
+  };
   const audioRow = (max: number) => ({ label: '오디오', n: countOf('audio_url'), max, note: `개당 15MB · 2~${Math.floor(refAudSec)}초` });
 
   const renderUploadButton = (label: string, role: AssetRole, type: 'image_url' | 'video_url' | 'audio_url', accept: string, multiple: boolean = false, disabled: boolean = false) => {
@@ -1534,7 +1532,7 @@ export function SettingsPanel() {
               {!modelOnRoute(settings.model)
                 ? (personalRoute === 'atlas' ? `${modelLabel} 은(는) Atlas Cloud 에 없어요 — 설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꾸면 쓸 수 있어요.` : `${modelLabel} 은(는) Atlas Cloud 로만 보낼 수 있어요 — 설정 › 내 키 에서 보내는 길을 'Atlas Cloud' 로 바꿔 주세요.`)
                 : keyOff(settings.model)
-                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : isKl ? 'Kling' : isHw ? '알리바바' : 'BytePlus'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
+                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : isKl ? 'Kling' : isFl ? 'FLUX' : isHw ? '알리바바' : 'BytePlus'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
                 : !billingProjectKey
                 ? `프로젝트 코드를 고르면 ${modelLabel} 사용 가능 여부가 확인됩니다.`
                 : `이 프로젝트 코드는 ${modelLabel} 권한이 없습니다`}
@@ -1673,7 +1671,7 @@ export function SettingsPanel() {
           <div className="space-y-3 pt-2">
             {isKl ? klOptions : modelAudioAlways(settings.model) ? (
               <p className="text-[12px] text-gray-500 leading-snug" data-audio-always>{modelMeta?.audioAlways
-                ? <>소리는 늘 함께 만들어져요 · {(modelMeta.res || ['1080p']).join(' · ')} 고정</>
+                ? <>소리는 늘 함께 만들어져요{(modelMeta.res || ['1080p']).length > 1 ? '(끄는 칸이 없어요)' : <> · {(modelMeta.res || ['1080p']).join(' · ')} 고정</>}</>
                 : <>Atlas Cloud 로 보내면 소리가 늘 함께 만들어져요(끄는 칸이 없어요)</>}</p>
             ) : (
             <div>
@@ -1788,7 +1786,7 @@ export function SettingsPanel() {
                   asset={asset}
                   name={namedAssets[i]?.name ?? ''}
                   locked={framesFixed}
-                  bpOk={!isOmni && !isHw && !isMm && !isKl && !PERSONAL}
+                  bpOk={!isOmni && !isHw && !isMm && !isKl && !isFl && !PERSONAL}
                   onReplaceFile={handleReplaceFile}
                   onRemove={(id) => removeAsset(project.id, id)}
                   dragOverId={dragOverAssetId}
@@ -1920,8 +1918,9 @@ export function SettingsPanel() {
                 <div className="space-y-2">
                   {renderRefCounts([
                     imageRow(imgMax),
-                    { label: '비디오', n: countOf('video_url'), max: vidMax, note: `개당 200MB · 2~${Math.floor(refVidSec)}초` },
+                    { label: '비디오', n: countOf('video_url'), max: vidMax, note: `개당 ${isFl ? modelMediaShape(settings.model)?.video.maxMB ?? 200 : 200}MB · 2~${Math.floor(refVidSec)}초` },
                     audioRow(audMax),
+                    ...totalRow(),
                   ])}
                   {/* Counts are per-model (2.5 allows 10 videos / 10 audio, 2.0 allows 3).
                       These were hardcoded 3, which locked 2.5 out of its own allowance. */}
@@ -1941,6 +1940,7 @@ export function SettingsPanel() {
                     { label: '비디오', n: countOf('video_url'), max: editCaps.video,
                       note: editCaps.video > 1 ? `각 ${refVidMin}~${Math.floor(refVidSec)}초 · 합계 ${Math.floor(refVidSec)}초` : `${refVidMin}~${Math.floor(refVidSec)}초 · 넣으면 교체` },
                     audioRow(editCaps.audio),
+                    ...totalRow(),
                   ])}
                   {editCaps.video > 1 && (
                     <p className="text-[10px] text-gray-500 leading-snug break-keep">여러 개면 <b>고칠 영상을 프롬프트에서 {isHw ? 'Video 1 처럼' : '@Video로'} 지목</b>하세요 — 결과의 비율 · 길이는 그 영상을 따릅니다.</p>
@@ -1949,7 +1949,8 @@ export function SettingsPanel() {
                       the task is queued, so an edit prompt that doesn't read as an edit fails
                       asynchronously (InvalidParameter.TaskTypeMismatch). BytePlus doc 2607688
                       names the wording. */}
-                  {!isHw && <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>편집한다는 뜻</b>이 드러나야 합니다 — "@Video 1에 ~를 추가/삭제/교체", "바꿔줘". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>}
+                  {isFl && <p className="text-[10px] text-gray-500 leading-snug break-keep">프롬프트에 <b>무엇을 바꾸고 무엇을 그대로 둘지</b> 같이 적으세요. 결과 길이는 원본에 맞춘 5~20초(정수)예요.</p>}
+                  {!isHw && !isFl && <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>편집한다는 뜻</b>이 드러나야 합니다 — "@Video 1에 ~를 추가/삭제/교체", "바꿔줘". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>}
                   {renderUploadButton('이미지 추가', 'reference_image', 'image_url', 'image/*', true, assets.filter(a => a.type === 'image_url').length >= imgMax)}
                   {editCaps.video > 1
                     ? renderUploadButton('비디오 추가', 'reference_video', 'video_url', 'video/mp4,video/quicktime,.mp4,.mov,.m4v,.webm', true, assets.filter(a => a.type === 'video_url').length >= editCaps.video)

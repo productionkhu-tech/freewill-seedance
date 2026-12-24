@@ -18,7 +18,7 @@ await S(`S.getState().setBillingProjectKey('EVK'); return 1;`);
 const set = (o) => fetch(P.FAKE + '/__set', { method: 'POST', body: JSON.stringify(o) });
 const marks = async () => (await (await fetch(P.FAKE + '/__marks')).json());
 const of = async (tag) => (await marks()).filter((m) => m.text.includes(tag)).map((m) => m.what);
-const reset = () => set({ refuse: 0, refuseCode: '', refuseText: '', cut: 0, faceKeys: [], goneAssets: [], marks: [], dels: [] });
+const reset = () => set({ refuse: 0, refuseCode: '', refuseText: '', cut: 0, createHoldMs: 0, faceKeys: [], goneAssets: [], marks: [], dels: [] });
 const mk = (opt = {}) => S(`const b = new Set(S.getState().projects.map((x) => x.id)); S.getState().createProject(); const id = S.getState().projects.find((x) => !b.has(x.id)).id; S.getState().updateProjectSettings(id, ${JSON.stringify({ model: 'dreamina-seedance-2-0-260128', mode: 'text_to_video', ratio: '16:9', resolution: '480p', duration: 5, output_count: 1, draft: false, ...opt })}); S.getState().setCurrentProjectId(id); return id;`);
 const send = (pid, tag, assets = []) => S(`const pr = S.getState().projects.find((x) => x.id === '${pid}'); await R.sendRequest({ projectId: '${pid}', promptHtml: '${tag} 움직인다', settings: pr.settings, assets: ${JSON.stringify(assets)} }, { warn: () => {} }); return 1;`);
 const card = (pid, tag) => S(`const p = S.getState().projects.find((x) => x.id === '${pid}'); const m = p && p.messages.filter((m) => m.role === 'system' && (m.promptText || '').includes('${tag}')).pop(); return JSON.stringify(m ? { id: m.id, st: m.status, task: m.taskId || '', kind: m.bpFix?.kind || '', tries: m.bpFix?.tries || 0, err: (m.error || '').slice(0, 200) } : null);`).then(JSON.parse);
@@ -53,6 +53,24 @@ await main.ev(`[...document.querySelectorAll('[data-bp-fix="busy"]')].filter((x)
 const n3 = (await of('BL3')).length; await set({ refuse: 0 }); await sleep(6000);
 const c3 = await card(p3, 'BL3');
 ok('3 줄에서 취소하면 더 보내지 않음', c3.st === 'failed' && !c3.task && /취소/.test(c3.err) && (await of('BL3')).length === n3, { c3, n3, now: (await of('BL3')).length });
+
+// 3-2. 다시 묻는 요청이 나가 있는 순간의 취소(12/25) — 거절되면 줄로 되돌아가지 않고, 이미 받아졌으면 카드가 이어진다(과금된 영상을 잃지 않게)
+const clickCancel = () => main.ev(`(() => { const b = [...document.querySelectorAll('[data-bp-fix="busy"]')].filter((x) => x.getBoundingClientRect().width > 0).pop()?.querySelector('button'); if (b) b.click(); return !!b; })()`);
+const inFlight = async (tag, refuseNext) => {
+  await reset(); await set({ refuse: 1 }); const p = await mk(); await send(p, tag);
+  await until(() => card(p, tag), (c) => c?.kind === 'busy');
+  await set({ refuse: refuseNext, createHoldMs: 2500 });
+  await until(() => of(tag), (v) => v.includes('hold'), 20000);
+  const clicked = await clickCancel(); await sleep(300);
+  const mid = await S(`const m = S.getState().projects.find((x) => x.id === '${p}').messages.filter((m) => m.role === 'system').pop(); return JSON.stringify({ st: m.status, charged: m.charged || '', err: m.error || '' });`).then(JSON.parse);
+  await sleep(3500); await set({ refuse: 0, createHoldMs: 0 }); await sleep(5000);
+  const end = await S(`const m = S.getState().projects.find((x) => x.id === '${p}').messages.filter((m) => m.role === 'system').pop(); return JSON.stringify({ st: m.status, task: m.taskId || '', charged: m.charged || '', err: m.error || '', canceled: m.canceled || '' });`).then(JSON.parse);
+  return { clicked, mid, end, seq: await of(tag) };
+};
+const f1c = await inFlight('BL3R', 50);
+ok('3-2 다시 묻는 순간 취소 → 그때는 과금 모름 · 거절되면 과금 없음으로 고치고 줄로 되돌아가지 않음', f1c.clicked && f1c.mid.st === 'failed' && f1c.mid.charged === 'unknown' && f1c.end.st === 'failed' && !f1c.end.task && f1c.end.charged === 'none' && /보내지 않았어요/.test(f1c.end.err) && !f1c.seq.includes('in'), f1c);
+const f2c = await inFlight('BL3S', 0);
+ok('3-2 취소하는 사이 이미 받아졌으면 카드가 이어짐(요청은 한 번)', f2c.clicked && f2c.mid.st === 'failed' && !!f2c.end.task && f2c.end.st !== 'failed' && !f2c.end.charged && !f2c.end.canceled && f2c.seq.filter((x) => x === 'in').length === 1, f2c);
 
 // 4. 기다리는 사이 프로젝트 코드가 바뀌면 보내지 않고 이유
 await reset(); await set({ refuse: 50 }); const p4 = await mk(); await send(p4, 'BL4'); await until(() => card(p4, 'BL4'), (c) => c?.kind === 'busy');

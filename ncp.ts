@@ -486,7 +486,9 @@ export function drain(): Promise<void> {
     const attempted = new Set<string>();
     const worker = async () => {
       for (;;) {
-        const job = [...queue.values()].find(j => !running.has(j.taskId) && !attempted.has(j.taskId));
+        // FLUX 는 결과 주소가 1시간이면 죽는다(다른 회사는 하루 이상) — 큰 영상이 밀려 있어도 먼저 받는다.
+        const ready = [...queue.values()].filter(j => !running.has(j.taskId) && !attempted.has(j.taskId));
+        const job = ready.find(j => j.provider === 'bfl') || ready[0];
         if (!job) return;
         attempted.add(job.taskId);
         running.add(job.taskId);

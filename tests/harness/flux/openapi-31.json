@@ -1,0 +1,209 @@
+{
+ "source": "https://api.bfl.ai/openapi.json (2026-12-25)",
+ "schemas": {
+  "Flux31VideoInputs": {
+   "properties": {
+    "user": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 256,
+       "minLength": 1,
+       "pattern": "^[^\\x00]*$"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Opaque identifier for the end user supplied by the calling platform."
+    },
+    "prompt": {
+     "type": "string",
+     "description": "Free-form prompt describing the video."
+    },
+    "mode": {
+     "type": "string",
+     "enum": [
+      "fast",
+      "quality"
+     ],
+     "description": "Speed and quality trade-off.",
+     "default": "quality"
+    },
+    "start_frame": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Image to video: the first frame of the video, an http(s) URL or base64. Cannot be sent together with `references`."
+    },
+    "references": {
+     "anyOf": [
+      {
+       "items": {
+        "$ref": "#/components/schemas/Flux31VideoReference"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Reference to video: 1 to 8 references, each {type: image | video | audio, url (http(s)) or base64}; image and audio up to 20 MB, video up to 50 MB. Labelled IMAGE_n / VIDEO_n / AUDIO_n by their order within a type, for the prompt to refer to. Cannot be sent together with `start_frame`."
+    },
+    "aspect_ratio": {
+     "anyOf": [
+      {
+       "type": "string",
+       "enum": [
+        "21:9",
+        "2:1",
+        "16:9",
+        "4:3",
+        "1:1",
+        "3:4",
+        "9:16",
+        "9:21"
+       ]
+      },
+      {
+       "type": "string",
+       "const": "auto"
+      }
+     ],
+     "description": "Output aspect ratio. `auto` lets the harness choose from the prompt and any inputs.",
+     "default": "auto"
+    },
+    "duration": {
+     "anyOf": [
+      {
+       "type": "integer",
+       "maximum": 20,
+       "minimum": 5
+      },
+      {
+       "type": "string",
+       "const": "auto"
+      }
+     ],
+     "description": "Video duration in whole seconds, 5 to 20. `auto` lets the harness choose from the prompt and any inputs.",
+     "default": "auto"
+    },
+    "resolution": {
+     "type": "string",
+     "enum": [
+      "hd",
+      "fhd",
+      "qhd",
+      "uhd"
+     ],
+     "description": "Video resolution class: `hd`, or `fhd`/`qhd`/`uhd` for a higher-resolution result finished by the video upsampler.",
+     "default": "hd"
+    },
+    "version": {
+     "type": "string",
+     "const": "latest",
+     "description": "Endpoint version. `latest` serves the current release.",
+     "default": "latest"
+    },
+    "safety_tolerance": {
+     "type": "integer",
+     "maximum": 6,
+     "minimum": 0,
+     "description": "Harm moderation tolerance from 0 to 6, with 0 the strictest. Without an approved organization moderation policy the maximum is 4.",
+     "default": 2
+    },
+    "webhook_url": {
+     "anyOf": [
+      {
+       "type": "string",
+       "maxLength": 2083,
+       "minLength": 1,
+       "format": "uri"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "URL to receive webhook notifications"
+    },
+    "webhook_secret": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Sent back as the X-Webhook-Secret header of the webhook call."
+    }
+   },
+   "additionalProperties": false,
+   "type": "object",
+   "required": [
+    "prompt"
+   ],
+   "description": "One body for every task: text to video with no media, image to video\nwith `start_frame`, or reference to video with `references` (not both)."
+  },
+  "Flux31VideoReference": {
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "image",
+      "video",
+      "audio"
+     ],
+     "description": "image, video or audio."
+    },
+    "url": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Public http(s) URL; set this or base64."
+    },
+    "base64": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "Raw base64 or a data URI; set this or url. An audio data URI's mime type sets the file format (raw base64 audio is read as wav)."
+    }
+   },
+   "additionalProperties": false,
+   "type": "object",
+   "required": [
+    "type"
+   ],
+   "description": "One reference, labelled IMAGE_n / VIDEO_n / AUDIO_n by its order\namong the references of its type."
+  },
+  "StatusResponse": {
+   "type": "string",
+   "enum": [
+    "Task not found",
+    "Pending",
+    "Reasoning",
+    "Generating",
+    "Request Moderated",
+    "Content Moderated",
+    "No Card Generated",
+    "Ready",
+    "Error"
+   ]
+  }
+ }
+}

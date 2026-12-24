@@ -15,6 +15,7 @@ import { isLineFull, joinLine } from './busy-line';
 import { atlasPayload, atlasSpacedTags } from './atlas';
 import { mmPayload } from './minimax';
 import { klPayload, KL_SOON_TEXT } from './kling';
+import { flPayload } from './flux';
 import { certifyPhoto, certifyVideo, videoAssetUrl, videoKnown, forgetVideoAsset } from './bp-certify';
 import {
   useAppStore, Asset, AssetRole, ElementImage, GenerationSettings, applyAssetUpdate,
@@ -23,7 +24,7 @@ import {
   resolveOmniTask, modelResolutions, modelHasFirstLastFrame, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor,
   modeRefCaps, omniTaskRefCaps, OMNI_VIDEO_MAX_MB, OUTPUT_COUNT_MAX, projectBilling, billingOf, boundCollectionOf,
   taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
-  sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute, modelRefTotalMax,
+  sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute, modelRefTotalFor, modelRefSumSec,
 } from '../store';
 import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHdrAt, refFit } from '../store';
 import {
@@ -67,6 +68,7 @@ function recheckBeforePost(projectId: string, billingKey: string, model: string,
   if (route !== 'atlas' && modelProvider(model) === 'minimax' && !st.minimaxOn) return PERSONAL ? '보내는 사이 MiniMax 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 MiniMax 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (route !== 'atlas' && modelProvider(model) === 'kling' && st.klingOpen !== true) return KL_SOON_TEXT;
   if (route !== 'atlas' && modelProvider(model) === 'kling' && !st.klingOn) return PERSONAL ? '보내는 사이 Kling 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 Kling 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
+  if (route !== 'atlas' && modelProvider(model) === 'bfl' && !st.bflOn) return PERSONAL ? '보내는 사이 FLUX 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 FLUX 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (!isModelAllowed(model, bo)) {
     return `보내는 사이 프로젝트 코드 "${now.project}" 의 ${MODELS.find(m => m.id === model)?.name || '이 모델'} 권한이 풀려 보내지 않았습니다.`;
   }
@@ -75,6 +77,9 @@ function recheckBeforePost(projectId: string, billingKey: string, model: string,
   if (resolution === '4k' && !allowedResolutions(model, isFourKAllowed(bo)).includes('4k')) return `보내는 사이 4K 권한이 풀려 보내지 않았습니다.\n해상도를 낮춰 다시 보내 주세요.`;
   return '';
 }
+
+/** 대기열을 기다리다 취소한 카드의 글 — 취소 단추(ChatArea) · 줄(waitTurn)이 같은 글을 쓴다. */
+export const WAIT_CANCELED_TEXT = '대기열을 기다리다 취소했어요 — 보내지 않았어요(거절된 요청은 과금이 없어요).';
 
 export function getAssetNames(assets: Asset[]) {
   const counts = { image_url: 0, video_url: 0, audio_url: 0 };
@@ -331,7 +336,7 @@ export async function attachFilesTo(sink: AssetSink, allFiles: File[], src?: (f:
       let role: any = 'reference_image';
       if (mode === 'image_to_video_first') role = 'first_frame';
       else if (mode === 'image_to_video_first_last') role = assets.some(a => a.role === 'first_frame') ? 'last_frame' : 'first_frame';
-      const sizeErr = validateImageFile(file);
+      const sizeErr = validateImageFile(file, modelMediaShape(model));
       if (sizeErr) { rejected.push(`${file.name}: ${sizeErr}`); continue; }
       try {
         const dimErr = await validateImageDimensions(file, modelMediaShape(model));
@@ -369,7 +374,7 @@ export async function attachFilesTo(sink: AssetSink, allFiles: File[], src?: (f:
       // Combined cap: all reference videos in one request ≤ 15s total.
       // When replacing, the outgoing video's duration doesn't count.
       const vidOthers = shouldReplace ? assets.filter(a => a.id !== existingVideos[0].id) : assets;
-      const vidTotErr = totalDurationError(vidOthers, 'video_url', vidDuration, modelRefVideoSec(model));
+      const vidTotErr = totalDurationError(vidOthers, 'video_url', vidDuration, modelRefSumSec(model, 'video_url'));
       if (vidTotErr) { rejected.push(`${file.name}: ${vidTotErr}`); continue; }
       try {
         const thumbnailUrl = await createVideoThumbnail(file).catch(() => '');
@@ -401,7 +406,7 @@ export async function attachFilesTo(sink: AssetSink, allFiles: File[], src?: (f:
       const audDuration = await getMediaDurationSec(file, 'audio');
       // Combined cap: all reference audio in one request ≤ the model's limit
       // (2.0 15.2s / 2.5 30.2s). Was defaulting to 15 for every model.
-      const audTotErr = totalDurationError(assets, 'audio_url', audDuration, modelRefAudioSec(model));
+      const audTotErr = totalDurationError(assets, 'audio_url', audDuration, modelRefSumSec(model, 'audio_url'));
       if (audTotErr) { rejected.push(`${file.name}: ${audTotErr}`); continue; }
       try {
         const originalPath = pathOf(file);
@@ -492,7 +497,7 @@ type Project = ReturnType<typeof useAppStore.getState>['projects'][number];
 type PreparedSend = {
   kind: 'send';
   input: SendInput; project: Project; bill: Bill; route: SendRoute;
-  isAtlas: boolean; isHw: boolean; isMm: boolean; isKl: boolean; offBp: boolean;
+  isAtlas: boolean; isHw: boolean; isMm: boolean; isKl: boolean; isFl: boolean; offBp: boolean;
   settings: GenerationSettings;            // 받은 설정(개수는 여기서 읽는다 — 예전과 같이)
   currentSettings: GenerationSettings;     // 보내는 설정(작업 규칙 · 해상도 · 형식을 맞춘 사본)
   currentAssets: Asset[];                  // 보내는 레퍼런스(프레임은 Start → End 로 줄 세운 사본)
@@ -602,6 +607,11 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
       : '이 팀에는 Kling 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
     return;
   }
+  // FLUX(26.12.25~)도 같은 까닭으로 따로 말한다.
+  if (!isAtlas && modelProvider(settings.model) === 'bfl' && !useAppStore.getState().bflOn) {
+    warn((PERSONAL ? 'FLUX 키가 없어요 — 설정 › 내 키 에서 본인 FLUX(BFL) API 키를 넣어 주세요.' : '이 팀에는 FLUX 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.') + '\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
+    return;
+  }
   if (!isModelAllowed(settings.model, billingOf(useAppStore.getState(), project.id))) {
     const label = MODELS.find(m => m.id === settings.model)?.name || '이 모델';
     warn(`프로젝트 코드 "${bill.project}" 는 ${label} 권한이 없습니다.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)`);
@@ -621,7 +631,9 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
   const isMm = !isAtlas && modelProvider(settings.model) === 'minimax';
   // Kling(26.12.15~)도 같은 시댄스 길 — 요청 몸통만 klPayload(src/lib/kling.ts), 주소는 /api/kling/tasks(taskApiBase). BytePlus 전용은 건너뛴다(offBp).
   const isKl = !isAtlas && modelProvider(settings.model) === 'kling';
-  const offBp = isHw || isMm || isKl || isAtlas;
+  // FLUX(26.12.25~)도 같은 시댄스 길 — 요청 몸통만 flPayload(src/lib/flux.ts), 주소는 /api/bfl/tasks(taskApiBase). 동시 한도를 넘으면 429 로 거절하므로 줄 서기는 BytePlus 처럼 탄다(아래 post · waitTurn).
+  const isFl = !isAtlas && modelProvider(settings.model) === 'bfl';
+  const offBp = isHw || isMm || isKl || isFl || isAtlas;
   // Force mention labels to the CURRENT asset order before reading the prompt.
   // The [project.assets] sync effect (ChatArea) is async (passive), so if the user
   // reorders/replaces and sends in the same tick, the pills could still hold
@@ -677,9 +689,7 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
     // Each type has its OWN per-model cap. Passing the video one for both meant a 2.5
     // project summed its audio against the video limit — same number by luck on 2.5,
     // but wrong on 2.0 the moment the two ever differ.
-    const cap = refType === 'audio_url'
-      ? modelRefAudioSec(settings.model)
-      : modelRefVideoSec(settings.model);
+    const cap = modelRefSumSec(settings.model, refType);
     const totErr = totalDurationError(assets, refType, null, cap);
     if (totErr) { warn(totErr); return; }
   }
@@ -737,11 +747,12 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
     if (aCount > aCap) { warn(`오디오 ${aCount}개 — 최대 ${aCap}개까지만 보낼 수 있습니다.\n오디오를 줄이거나 모델을 바꿔주세요.`); return; }
   }
   // 레퍼런스 합계 상한(26.12.12~ MiniMax 12 — 종류별 9 · 3 · 3 을 다 채우면 15라 따로 본다). 적은 모델만 — 나머지는 지나간다.
-  if (mode === 'multimodal_reference' && modelRefTotalMax(settings.model) !== undefined) {
-    const cap = modelRefTotalMax(settings.model)!;
+  // 편집도 같은 상한을 쓰는 모델(FLUX, 26.12.25~)은 편집에서도 — modelRefTotalFor.
+  if (modelRefTotalFor(settings.model, mode) !== undefined) {
+    const cap = modelRefTotalFor(settings.model, mode)!;
     const total = assets.length + mentionedElements.reduce((n, e) => n + e.images.length, 0);
     if (total > cap) { warn(`레퍼런스 합계 ${total}개 — 이 모델은 이미지 · 영상 · 오디오를 합쳐 ${cap}개까지만 보낼 수 있습니다.\n레퍼런스를 줄여 주세요.`); return; }
-    if (isMm && total === 0) { warn('레퍼런스 모드인데 레퍼런스가 없어요 — 넣거나 Text to Video 로 바꿔 주세요.'); return; }
+    if ((isMm || isFl) && total === 0) { warn('레퍼런스 모드인데 레퍼런스가 없어요 — 넣거나 Text to Video 로 바꿔 주세요.'); return; }
   }
   // 레퍼런스가 이 모델 · 모드에 맞나 다시 본다(26.12.18~, store refFit — 패널이 칸을 거르는 것과 같은 규칙). 둘 같이 보내기는 같은 레퍼런스를
   // 두 모델에 보내므로 모델마다 여기서 걸러진다. 위 검사가 먼저다(같은 일은 예전 문구로). 비BytePlus 길의 에셋 ID(asset://)는 아래 막기가
@@ -853,13 +864,13 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
   // raw public URLs have no cacheId, so they're passed through unchanged.
   // HappyWan 은 BytePlus 에셋을 모른다 — 'URL / Asset ID 로 추가' 로 넣은 asset://(원본 없음)는 보낼 수 없다. 원본이 있는 칸은 아래에서 R2 로 올라간다.
   if (offBp && currentAssets.some(a => isAssetUri(a.url) && !a.cacheId && !a.originalPath)) {
-    warn(`${isAtlas ? 'Atlas Cloud' : isMm ? 'MiniMax' : isKl ? 'Kling' : 'HappyWan'} 에는 BytePlus 에셋 ID(asset://…)를 보낼 수 없어요.\n그 칸을 사진 · 영상 파일로 다시 넣거나 지운 뒤 보내 주세요.`);
+    warn(`${isAtlas ? 'Atlas Cloud' : isMm ? 'MiniMax' : isKl ? 'Kling' : isFl ? 'FLUX' : 'HappyWan'} 에는 BytePlus 에셋 ID(asset://…)를 보낼 수 없어요.\n그 칸을 사진 · 영상 파일로 다시 넣거나 지운 뒤 보내 주세요.`);
     return;
   }
   // 잠금은 예전 자리(검사 끝 바로 뒤, 회사판은 누른 그 실행 안에서 — 앞에 await 가 없다)에서 잡는다. 푸는 것은 executeSend. 둘 같이 보내기는 io 에 busy 가 없다.
   io.busy?.(true);
   return {
-    kind: 'send', input, project, bill, route, isAtlas, isHw, isMm, isKl, offBp,
+    kind: 'send', input, project, bill, route, isAtlas, isHw, isMm, isKl, isFl, offBp,
     settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml,
     ...(writeBack !== undefined ? { writeBack } : {}),
   };
@@ -888,11 +899,11 @@ function shareOn<T>(m: Map<string, Promise<unknown>>, key: string, make: () => P
 // shared 는 둘 같이 보내기만(그때 io 에는 busy 가 없다 — 잠금은 sendDual 이 처음 · 끝 한 번씩).
 // 요청 내용(글 + 레퍼런스) — 패널 레퍼런스 뒤에 @어셋 사진(elementContent). [Image N] 은 패널 사진 다음 번호부터(제공처마다 띄어쓰기만 다름).
 function contentOf(prep: PreparedSend, assets: Asset[], elementContent: any[]): { apiText: string; content: any[] } {
-  const { isAtlas, isHw, isMm, isKl, currentSettings, mentionedElements, promptHtml } = prep;
+  const { isAtlas, isHw, isMm, isKl, isFl, currentSettings, mentionedElements, promptHtml } = prep;
   let imgN = assets.filter(a => a.type === 'image_url').length;
   const elementTagMap = new Map<string, string>();
   for (const el of mentionedElements) {
-    elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw || isMm || isKl || (isAtlas && atlasSpacedTags(currentSettings.model)) ? ' ' : ''));
+    elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw || isMm || isKl || isFl || (isAtlas && atlasSpacedTags(currentSettings.model)) ? ' ' : ''));
   }
   const apiText = getPlainText(promptHtml, elementTagMap);
   const content: any[] = [{ type: 'text', text: apiText }];
@@ -904,10 +915,12 @@ function contentOf(prep: PreparedSend, assets: Asset[], elementContent: any[]): 
   content.push(...elementContent); // element-library mentions as extra reference images
   return { apiText, content };
 }
-// 제공처 몸통 규칙(Atlas · MiniMax · Kling 의 글자 수 · 개수 · 길이) — 못 보내면 그 까닭. 한 모델이면 카드를 붙인 뒤 그 이유로 닫지만(과금 없음),
+// 제공처 몸통 규칙(Atlas · MiniMax · Kling · FLUX 의 글자 수 · 개수 · 길이) — 못 보내면 그 까닭. 한 모델이면 카드를 붙인 뒤 그 이유로 닫지만(과금 없음),
 // 둘 같이 보내기는 다른 쪽이 이미 나갔을 수 있어 미리 대 본다. 설정은 복사해 넘긴다(Kling 이 고친 값은 여기서 버림).
+// 넣은 영상들의 길이(패널에서 잰 값, 모르면 0) — content 의 영상 순서와 같다(@이름 은 사진뿐).
+const videoSecsOf = (assets: Asset[]): number[] => assets.filter(a => a.type === 'video_url').map(a => Number(a.durationSec) || 0);
 function providerBodyProblem(prep: PreparedSend, content: any[]): string | undefined {
-  const { input, isAtlas, isMm, isKl, currentSettings, currentAssets } = prep;
+  const { input, isAtlas, isMm, isKl, isFl, currentSettings, currentAssets } = prep;
   const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format, currentSettings.resolution);
   if (isAtlas) {
     const ab = atlasPayload(currentSettings.model, currentSettings.mode, { ...currentSettings }, content,
@@ -923,6 +936,10 @@ function providerBodyProblem(prep: PreparedSend, content: any[]): string | undef
     const kb = klPayload({ ...currentSettings }, content, videoSecs, !!input.strictResolution);
     if (!kb.body || !kb.used) return kb.error || 'Kling 으로 보낼 수 없는 조합이에요.';
   }
+  if (isFl) {
+    const fb = flPayload({ ...currentSettings }, content, videoSecsOf(currentAssets));
+    if (!fb.body || !fb.used) return fb.error || 'FLUX 로 보낼 수 없는 조합이에요.';
+  }
   return undefined;
 }
 // 올리기 전 — 자리 주소(https)로 같은 몸통을 만들어 본다. 몸통 규칙은 주소의 모양(http 인지)만 보므로 자리 주소로 충분하다. asset:// 는 그대로.
@@ -936,7 +953,7 @@ function providerBodyProblemBeforeUpload(prep: PreparedSend): string | undefined
 
 async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared): Promise<string[] | undefined> {
   const { warn } = io;
-  const { input, project, bill, route, isAtlas, isHw, isMm, isKl, offBp, settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml } = prep;
+  const { input, project, bill, route, isAtlas, isHw, isMm, isKl, isFl, offBp, settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml } = prep;
   // R2 올리기 — 한 모델이면 예전 그대로(BytePlus 12시간 · 나머지 24시간), 둘 같이면 같은 파일을 한 번만 24시간으로.
   const hours = offBp ? 24 : undefined;
   const fromCache = (cacheId: string) => shared ? shareOn(shared.r2, `c:${cacheId}`, () => reuploadFromCache(cacheId, 24)) : reuploadFromCache(cacheId, hours);
@@ -1150,7 +1167,19 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
       delete (currentSettings as { hdr?: unknown }).hdr;   // 12/15 시험판(4.0 HDR)에서 저장된 값 — 나가지 않으니 카드 기록에도 안 남긴다
       if (kb.used.multi_shot !== undefined) currentSettings.multi_shot = kb.used.multi_shot; else delete currentSettings.multi_shot;
     }
-    const payload: any = isAtlas ? { ...atlasBody, project: bill.project, project_id: bill.id } : isMm ? { ...mmBody, project: bill.project, project_id: bill.id } : isKl ? { ...klBody, project: bill.project, project_id: bill.id } : isHw ? hwPayload(currentSettings, content, outFmt, bill) : {
+    // FLUX(26.12.25~): 같은 content · 같은 설정에서 FLUX 모양으로(src/lib/flux.ts). 못 보내는 조합이면 카드를 그 이유로 닫는다(나가지 않음 — 과금 없음).
+    // 편집 길이는 원본을 재서 정한 초다 — 실제로 나간 초를 카드 기록(usedSettings)에 남긴다. model · fl_in_sec 은 앱 칸이라 서버가 떼고 보낸다(BFL 은 모르는 칸을 거절한다).
+    let flBody: Record<string, unknown> | undefined;
+    if (isFl) {
+      const fb = flPayload(currentSettings, content, videoSecsOf(currentAssets));
+      if (!fb.body || !fb.used) {
+        for (const sid of systemMessageIds) useAppStore.getState().updateMessage(project.id, sid, { content: '영상 생성 실패', status: 'failed', error: fb.error || 'FLUX 로 보낼 수 없는 조합이에요.', endTime: Date.now(), charged: 'none' } as any);
+        return systemMessageIds;
+      }
+      flBody = { ...fb.body, model: currentSettings.model, fl_in_sec: fb.used.inSec };
+      currentSettings.duration = fb.used.duration;
+    }
+    const payload: any = isFl ? { ...flBody, project: bill.project, project_id: bill.id } : isAtlas ? { ...atlasBody, project: bill.project, project_id: bill.id } : isMm ? { ...mmBody, project: bill.project, project_id: bill.id } : isKl ? { ...klBody, project: bill.project, project_id: bill.id } : isHw ? hwPayload(currentSettings, content, outFmt, bill) : {
       model: currentSettings.model, content,
       generate_audio: currentSettings.return_last_frame ? false : currentSettings.generate_audio,
       ratio: currentSettings.ratio, duration: currentSettings.duration,
@@ -1163,7 +1192,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
     // 2.0 request byte-for-byte what it has always been.
     // User's pick when this model offers one, else the model's default. Models that
     // never declared a format still send nothing at all — unchanged requests.
-    if (!isHw && !isAtlas && !isMm && !isKl) {
+    if (!isHw && !isAtlas && !isMm && !isKl && !isFl) {
       if (outFmt) payload.output_format = outFmt;
       // The mode the user picked, stated outright. reference / edit / extend all travel as
       // the same reference_* role, so without this the API had to read the intent out of the
@@ -1193,14 +1222,15 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
         const charged = data.charged === 'none' || data.charged === 'unknown' ? data.charged : (res.ok || (res.status >= 400 && res.status < 500)) ? 'none' as const : undefined;
         // HappyWan 은 대기열 줄 서기를 타지 않는다 — 알리바바는 동시 한도를 넘으면 거절하지 않고 PENDING 으로 받는다. 429 는 초당 한도 · 할당량이라
         // 생성 전 거절(과금 없음)로 카드에 남기고, 사람이 잠시 뒤 다시 보낸다.
-        return { error: byteplusErrorText(data), busy: !offBp && isLineFull(res.status, data), ...(charged ? { charged } : {}) };
+        // FLUX(26.12.25~)는 동시 한도를 넘으면 429 로 거절한다(작업이 안 생김 · 과금 없음) — BytePlus 처럼 줄에 세운다(줄은 따로).
+        return { error: byteplusErrorText(data), busy: (!offBp || isFl) && isLineFull(res.status, data), ...(charged ? { charged } : {}) };
       }
       const taskId = data.id || data.data?.task_id;
       return taskId ? { taskId } : { error: 'Task ID를 받지 못했습니다.' };
     };
     const started = (sysMsgId: string, taskId: string) => {
       const refs = content.filter(c => isAssetUri(c?.[c?.type]?.url)).length;
-      const sentText = isAtlas ? String(payload?.prompt ?? '') : isMm ? String(payload?.content?.[0]?.text ?? apiText) : isKl ? String(payload?.prompt ?? payload?.contents?.[0]?.text ?? apiText) : isHw ? String(payload?.input?.prompt ?? apiText) : apiText;   // 카드에는 실제로 나간 글
+      const sentText = isAtlas || isFl ? String(payload?.prompt ?? '') : isMm ? String(payload?.content?.[0]?.text ?? apiText) : isKl ? String(payload?.prompt ?? payload?.contents?.[0]?.text ?? apiText) : isHw ? String(payload?.input?.prompt ?? apiText) : apiText;   // 카드에는 실제로 나간 글
       useAppStore.getState().updateMessage(project.id, sysMsgId, { content: `Task 생성 완료. ID: ${taskId}`, taskId, status: 'running', startTime: Date.now(), charged: undefined, canceled: undefined, usedSettings: currentSettings, usedAssets: thumbAssets, usedElementImages, promptText: plainText, promptHtml, ...(sentText !== plainText ? { apiPrompt: sentText } : {}), bpFix: undefined, ...(refs ? { bpAssetRefs: refs } : {}) } as any);
       // taskId 는 받자마자 디스크에(1.5초 미루지 않는다) — 그 사이 앱이 죽으면 과금된 작업이 id 없는 카드로 남아 '모름' 으로 닫힌다(26.12.08~, 시댄스도 같이).
       void flushPersist();
@@ -1252,7 +1282,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
       return { index, src, kind: (gone ? 'gone' : 'face') as 'gone' | 'face', goneId: gone?.[1], label: `[${t === 'video_url' ? 'Video' : 'Image'} ${n}] ${src.name}` };
     };
     // 실사 얼굴인데 자동 인증을 시작할 수 없는 칸 — 카드에 이유를 남긴다(없으면 카드는 '재생성하면 자동 인증' 이라고 말한다).
-    const whyNoFix = (err: string) => (!PERSONAL && !isHw && !isMm && !isKl && /PrivacyInformation|real person/i.test(err) && !err.includes('[자동 인증 못 함]')
+    const whyNoFix = (err: string) => (!PERSONAL && !isHw && !isMm && !isKl && !isFl && /PrivacyInformation|real person/i.test(err) && !err.includes('[자동 인증 못 함]')
       ? `${err}\n\n[자동 인증 못 함] 어느 사진 · 영상인지 알 수 없거나 이 PC 에 원본이 없는 칸이에요 — 그 칸을 파일로 다시 넣고 재생성(✦)해 주세요.` : err);
     const markGone = (id: string) => {
       const now = Date.now();
@@ -1318,8 +1348,9 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
     // 대기열이 꽉 참(429 — 생성 전 거절 · 과금 없음, 26.11.25~ lib/busy-line): 실패시키지 않고 줄에 세워 자리가 나면 같은 카드로 보낸다.
     // 보내기 직전 확인(프로젝트 · 코드 · 권한)은 물어볼 때마다. 취소하면(카드 '취소') 더 보내지 않는다.
     const waitTurn = (sysMsgId: string, error: string) => {
+      const who = isFl ? 'FLUX' : 'BytePlus';
       const mark = (tries: number) => useAppStore.getState().updateMessage(project.id, sysMsgId, {
-        status: 'queued', error: undefined, content: 'BytePlus 대기열이 꽉 참 — 자리가 나면 저절로 보냄',
+        status: 'queued', error: undefined, content: isFl ? 'FLUX 동시 작업이 꽉 참 — 자리가 나면 저절로 보냄' : 'BytePlus 대기열이 꽉 참 — 자리가 나면 저절로 보냄',
         bpFix: { kind: 'busy', label: '', at: Date.now(), tries },
       } as any);
       mark(1);
@@ -1330,18 +1361,28 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
         tell: (n) => mark(n + 1),
         giveUp: () => failed(sysMsgId, `${error}\n\n[대기열] 6시간 동안 자리가 나지 않아 그만 기다렸어요(거절된 요청은 과금이 없어요).`, 'none'),
         attempt: async () => {
+          // 보내는 동안 앱이 꺼지면 받아졌는지 모른다(같은 요청을 거르는 번호가 없다). 보내기 전에 디스크에 적어 두면 다시 켤 때 '과금 없음' 으로 잘못 말하지 않는다.
+          const waiting = () => { const m = cardOf(sysMsgId) as any; return !!m && m.status === 'queued' && m.bpFix?.kind === 'busy'; };
+          useAppStore.getState().updateMessage(project.id, sysMsgId, { bpFix: { ...(cardOf(sysMsgId) as any)?.bpFix, sending: true } } as any);
+          try { await flushPersist(); } catch { /* 저장이 안 돼도 보낸다 */ }
+          if (!waiting()) return 'end';
           const why = recheckBeforePost(project.id, bill.key, currentSettings.model, currentSettings.resolution);
-          if (why) { failed(sysMsgId, `${why}\n\n(BytePlus 대기열을 기다리던 중이었어요 — 거절된 요청은 과금이 없어요)`, 'none'); return 'end'; }
+          if (why) { failed(sysMsgId, `${why}\n\n(${who} 대기열을 기다리던 중이었어요 — 거절된 요청은 과금이 없어요)`, 'none'); return 'end'; }
           try {
             const r = await post();
             if (r.taskId) { started(sysMsgId, r.taskId); return 'sent'; }
+            // 답을 기다리는 사이 사람이 취소했다 — 줄 · 자동 인증으로 되돌리지 않는다(되돌리면 취소한 카드가 나중에 나가 과금된다, 12/25 검수).
+            if (!waiting()) {
+              if (r.charged !== 'unknown' && (cardOf(sysMsgId) as any)?.canceled === 'waiting') useAppStore.getState().updateMessage(project.id, sysMsgId, { charged: 'none', error: WAIT_CANCELED_TEXT } as any);
+              return 'end';
+            }
             if (r.busy) return 'busy';
             if (fixPlan(r.error!)) { void recover(sysMsgId, r.error!); return 'end'; }
             failed(sysMsgId, whyNoFix(r.error!), r.charged);
-          } catch (e: any) { failed(sysMsgId, e?.message || String(e)); }
+          } catch (e: any) { if (waiting()) failed(sysMsgId, e?.message || String(e)); }
           return 'end';
         },
-      });
+      }, isFl ? 'bfl' : 'byteplus');
     };
     const recover = async (sysMsgId: string, firstError: string) => {
       let err = firstError, left: 'sent' | 'end' | 'line' = 'end', ch: 'none' | 'unknown' | undefined = 'none';   // 처음 막힘은 생성 전 거절
@@ -1372,6 +1413,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
           if (why) { failed(sysMsgId, `${why}\n\n(자동 인증은 끝났어요 — 확인한 뒤 재생성(✦)하면 인증된 사진으로 나가요)`, ch); return; }
           const r = await post();
           if (r.taskId) { left = 'sent'; started(sysMsgId, r.taskId); return; }
+          if (cardOf(sysMsgId)?.status !== 'queued') return;   // 보내는 사이 취소했거나 카드를 지움 — 줄 · 인증으로 되돌리지 않는다
           if (r.busy) { left = 'line'; waitTurn(sysMsgId, r.error!); return; }
           err = r.error || '알 수 없는 오류'; ch = r.charged;
         }

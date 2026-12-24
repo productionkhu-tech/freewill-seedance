@@ -158,18 +158,19 @@ export const API_LIMITS = {
 
 // 모델마다 다른 레퍼런스 파일 모양(26.12.08~ HappyWan — 알리바바 문서: 이미지 변 240~8000px · 영상 변 240~4096px · 둘 다 긴 변 ÷ 짧은 변 8 이하,
 // 화소 합 한도 없음). 모델 표(store MODELS.mediaShape)에 적고 검사기에 넘긴다. 안 넘기면 위 API_LIMITS(BytePlus) 그대로 — 기존 모델은 그대로다.
-// video.maxMB(26.12.12~ MiniMax 50MB) — 적은 모델만 영상 용량 상한이 API_LIMITS(200MB) 대신 그 값이다.
+// video.maxMB(26.12.12~ MiniMax 50MB) — 적은 모델만 영상 용량 상한이 API_LIMITS(200MB) 대신 그 값이다. image.maxMB(26.12.25~ FLUX 20MB)도 같다(없으면 30MB).
 export type MediaShape = {
-  image: { minPx: number; maxPx: number; maxRatio: number };
+  image: { minPx: number; maxPx: number; maxRatio: number; maxMB?: number };
   video: { minPx: number; maxPx: number; maxRatio: number; maxMB?: number };
 };
 const longOverShort = (w: number, h: number) => Math.max(w, h) / Math.max(1, Math.min(w, h));
 
 // Validate image file before reading
-export function validateImageFile(file: File): string | null {
+export function validateImageFile(file: File, shape?: MediaShape): string | null {
   const sizeMB = file.size / (1024 * 1024);
-  if (sizeMB > API_LIMITS.image.maxSizeMB) {
-    return `이미지 크기 초과: ${sizeMB.toFixed(1)}MB (최대 ${API_LIMITS.image.maxSizeMB}MB)`;
+  const capMB = shape?.image.maxMB ?? API_LIMITS.image.maxSizeMB;
+  if (sizeMB > capMB) {
+    return `이미지 크기 초과: ${sizeMB.toFixed(1)}MB (최대 ${capMB}MB)`;
   }
   const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'image/gif', 'image/tiff'];
   if (!validTypes.includes(file.type)) {

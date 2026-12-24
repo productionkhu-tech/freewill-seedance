@@ -11,6 +11,7 @@ import { dropTree, makeTree, mutate } from './lib/tree.mjs';
 import { friction } from './lib/friction.mjs';
 
 const S = 'src/lib/send-request.ts', C = 'src/lib/bp-certify.ts', P = 'src/lib/same-pixels.ts';
+// [이름, 시험, 파일, 찾을 글, 바꿀 글, 같이 망가뜨릴 곳?[[파일, 찾을 글, 바꿀 글], …]]
 const BREAKS = [
   ['자동 인증이 같은 그림을 못 알아봄', 'same-picture', S, 'pick = (im) => isPhotoOf(im, plan.src.cacheId);', "pick = (im) => (im.libId || '').slice(0, 12) === (plan.src.cacheId || '').slice(0, 12);"],
   ['점 하나 다른 사진을 같다고 함', 'same-picture', P, "const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', all));", "const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(32)));"],
@@ -23,13 +24,15 @@ const BREAKS = [
   ['저작권 막힘도 자동 인증하려 함', 'auto-certify', S, 'const face = /PrivacyInformation|real person/i.test(err);', 'const face = /PrivacyInformation|real person|PolicyViolation/i.test(err);'],
   ['막힌 칸을 6번까지만 고침(옛 버그)', 'modes', S, 'const MAX_FIX = Math.min(16,', 'const MAX_FIX = Math.min(6,'],
   ['정리 확인을 10분마다', 'evict-watch', C, 'setInterval(run, 60 * 60_000)', 'setInterval(run, 10 * 60_000)'],
-  ['대기열이 꽉 차면 카드를 실패시킴(옛 동작)', 'busy-line', S, 'busy: !offBp && isLineFull(res.status, data),', 'busy: false,'],
-  ['줄에서 취소해도 보냄', 'busy-line', 'src/lib/busy-line.ts', 'for (let i = line.length - 1; i >= 0; i--) if (!line[i].w.wanted()) line.splice(i, 1)[0].w.left?.(false);', ''],
+  ['대기열이 꽉 차면 카드를 실패시킴(옛 동작)', 'busy-line', S, 'busy: (!offBp || isFl) && isLineFull(res.status, data),', 'busy: false,'],
+  ['줄에서 취소해도 보냄', 'busy-line', 'src/lib/busy-line.ts', 'for (let i = line.length - 1; i >= 0; i--) if (!line[i].w.wanted()) line.splice(i, 1)[0].w.left?.(false);', '',
+    [[S, "          if (!waiting()) return 'end';", '']]],   // 막는 곳이 둘(줄 정리 · 보내기 직전, 12/25~) — 한 곳만 망가뜨리면 다른 곳이 막아 준다
+  ['보내는 순간 취소한 카드를 줄로 되돌림(나중에 나가 과금)', 'busy-line', S, "            if (!waiting()) {\n              if (r.charged", "            if (false as boolean) {\n              if (r.charged"],
   ['쓰기 한도(안 풀리는 429)도 줄에 세움', 'busy-line', 'src/lib/busy-line.ts', '  return !/SetLimit|Overdue', '  return true || !/SetLimit|Overdue'],
-  ['기다린 카드가 저마다 물어봄', 'busy-line', 'src/lib/busy-line.ts', '  if (pumping) return;', ''],
+  ['기다린 카드가 저마다 물어봄', 'busy-line', 'src/lib/busy-line.ts', '  if (l.pumping) return;', ''],
   ['보내던 중 끊긴 것도 다시 보냄(두 번 과금)', 'busy-line', 'server.ts', 'if (!neverSent(e)) throw e;', ''],
   ['줄에 선 카드의 파일을 붙잡지 않음', 'busy-line', 'server.ts', 'for (const k of keys) r2KeyRefCount.set(k, (r2KeyRefCount.get(k) || 0) + 1);', ''],
-  ['줄에서 기다린 카드도 코드를 다시 안 봄', 'busy-line', S, '          if (why) { failed(sysMsgId, `${why}\\n\\n(BytePlus 대기열', '          if (false as boolean) { failed(sysMsgId, `${why}\\n\\n(BytePlus 대기열'],
+  ['줄에서 기다린 카드도 코드를 다시 안 봄', 'busy-line', S, '          if (why) { failed(sysMsgId, `${why}\\n\\n(${who} 대기열', '          if (false as boolean) { failed(sysMsgId, `${why}\\n\\n(${who} 대기열'],
   ['오류 글이 상자 밖으로 나감(옛 모양)', 'error-card', 'src/components/ChatArea.tsx', 'min-w-0 flex-1 [overflow-wrap:anywhere]', ''],
   ['2.5 영상 화소를 2.0 값으로 막음', 'error-card', 'src/store.ts', '  refVideoMaxPx: 4096 * 2160,', ''],
   ['설정 패널만 화소 한도를 안 넘김', 'error-card', 'src/components/SettingsPanel.tsx', 'refVidMin, modelRefVideoMaxPx(settings.model), modelMediaShape(settings.model))', 'refVidMin, undefined, modelMediaShape(settings.model))'],
@@ -51,19 +54,25 @@ const BREAKS = [
   ['MiniMax 생성 중 · 끝난 작업에도 DELETE 를 부름(끝난 기록이 지워짐)', 'minimax', 'server.ts', '      const st = q.data?.status;\n      if (st === \'running\') return res.status(409).json(running);', "      const st = 'queued' as string;\n      if (st === 'running') return res.status(409).json(running);"],
   ['MiniMax 죽은 결과 주소를 새로 받지 않음(보관 실패)', 'minimax', 'ncp.ts', '        if (r.status === 403 || r.status === 410) {', '        if (false as boolean) {'],
   ['MiniMax 5xx 를 과금 없음으로 판정(두 번 과금 길)', 'minimax', 'src/lib/minimax.ts', "  if (code && MM_RETRY_CODES.has(code)) return 'unknown';", "  if (code && MM_RETRY_CODES.has(code)) return 'none';"],
+  // FLUX(26.12.25~)
+  ['FLUX 앞단의 일시 오류를 작업 실패로 닫음(과금된 영상을 잃음)', 'flux', 'src/lib/flux.ts', "!['error', 'failed'].includes(rawStatus(j)) ||", 'true ||'],
+  ['FLUX 주소 없이 끝난 작업을 먼저 시트에 적음(서버가 더 안 물어 영상을 잃음)', 'flux', 'server.ts', "(data?.no_url && data?.hw && data?.status === 'expired')", '(data?.no_url && data?.hw)'],
+  ['FLUX 카드를 BytePlus 줄에 같이 세움', 'flux', S, "}, isFl ? 'bfl' : 'byteplus');", "}, 'byteplus');"],
+  ['FLUX 편집 동시 생성을 길이로 막음', 'flux', 'src/store.ts', 'const srcLen = !nextOmni && !!nm?.noAutoDuration && durationLockedFor(model, next.mode);', 'const srcLen = false;'],
 ];
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1] || true; };
 const list = BREAKS.filter(([name, c]) => !arg('only', '') || String(arg('only')).split(',').some((x) => name.includes(x) || c === x));
 // 자리가 아직 있는지 먼저 다 본다(앱을 띄우기 전에)
 const probe = makeTree('break-probe');
 let stale = 0;
-for (const [name, , file, find, rep] of list) { const raw = fs.readFileSync(path.join(probe, file), 'utf8'); try { mutate(probe, file, find, rep); } catch (e) { stale++; console.log(`STALE ${name} → ${e.message}`); } fs.writeFileSync(path.join(probe, file), raw); }
+const editsOf = ([, , file, find, rep, also = []]) => [[file, find, rep], ...also];
+for (const x of list) for (const [file, find, rep] of editsOf(x)) { const raw = fs.readFileSync(path.join(probe, file), 'utf8'); try { mutate(probe, file, find, rep); } catch (e) { stale++; console.log(`STALE ${x[0]} → ${e.message}`); } fs.writeFileSync(path.join(probe, file), raw); }
 if (arg('plan', false) || stale) { console.log(`${list.length}가지 · 자리 없음 ${stale}`); process.exit(stale ? 1 : 0); }
 
 makeFixtures();
 const queue = [];
 if (!arg('no-control', false)) for (const c of [...new Set(list.map((x) => x[1]))]) queue.push({ name: `(안 망가뜨림) ${c}`, c, want: 'pass' });
-for (const [name, c, file, find, rep] of list) queue.push({ name, c, file, find, rep, want: 'fail' });
+for (const x of list) queue.push({ name: x[0], c: x[1], edits: editsOf(x), want: 'fail' });
 const runCase = (slot, c) => new Promise((r) => {
   let text = '';
   const p = spawn(process.execPath, [path.join(HARNESS, 'cases', `${c}.mjs`)], { cwd: HARNESS, env: { ...process.env, HARNESS_SLOT: String(slot), HARNESS_EVIDENCE: '' }, windowsHide: true });
@@ -80,7 +89,7 @@ async function worker(n) {
   if (!slot) return;
   for (let q; (q = queue.shift());) {
     const dir = makeTree(`break-${slot}-${Date.now()}`);
-    if (q.find) mutate(dir, q.file, q.find, q.rep);
+    for (const [file, find, rep] of q.edits || []) mutate(dir, file, find, rep);
     try { await startSlot(slot, { repo: dir }); } catch (e) { dropTree(dir); bad++; console.log(`--   ${q.name} → 시작 못 함 ${e.message}`); continue; }
     const t0 = Date.now(), r = await runCase(slot, q.c);
     await stopSlot(slot);

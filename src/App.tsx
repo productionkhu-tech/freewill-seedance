@@ -106,12 +106,14 @@ export default function App() {
   useEffect(() => {
     if (PERSONAL && personalKeys && !personalKeys.pending) {
       useAppStore.getState().setHappywanOn(!!personalKeys.happywan?.set);
-      // MiniMax(26.12.12~)도 내 키 상태로 보인다(원천 길에서만 — Atlas 길이면 modelOnRoute 가 숨긴다).
+      // MiniMax(26.12.12~)도 내 키 상태로 보인다(원천 길에서만 본다 — Atlas 길은 Atlas 키 하나로 보낸다).
       useAppStore.getState().setMinimaxOn(!!personalKeys.minimax?.set);
       // 시댄스(BytePlus)도 내 키가 있어야 보인다(12/20 — store providerKeyOn).
       useAppStore.getState().setByteplusOn(!!personalKeys.byteplus?.set);
       // Kling(26.12.15~)도 같은 규칙.
       useAppStore.getState().setKlingOn(!!personalKeys.kling?.set);
+      // FLUX(26.12.25~)도 같은 규칙.
+      useAppStore.getState().setBflOn(!!personalKeys.bfl?.set);
       // 출시 예정 잠금(26.12.17~) — 개인판은 앱 판으로만 연다(게이트웨이가 없다).
       useAppStore.getState().setKlingOpen(KL_PERSONAL_OPEN);
       // 보내는 길 · Atlas 키(26.12.9~) — 서버 '내 키' 파일이 원본이다. 옛 서버(키 없음)는 원천 길.
@@ -135,6 +137,8 @@ export default function App() {
         if (j) useAppStore.getState().setKlingOn(j.kling === true);
         // 출시 예정 잠금(26.12.17~) — 게이트웨이 값 SEEDANCE_KLING_OPEN=1 이 오면 풀린다. 옛 서버(칸 없음)는 닫힘.
         if (j) useAppStore.getState().setKlingOpen(j.klingOpen === true);
+        // FLUX(26.12.25~) — 같은 규칙.
+        if (j) useAppStore.getState().setBflOn(j.bfl === true);
       })
       .catch(() => { /* 확인 실패는 경고하지 않는다 */ });
     void check();

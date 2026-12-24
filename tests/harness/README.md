@@ -46,7 +46,13 @@
   `e2e-personal.mjs` 개인판 앱(슬롯 10)을 가짜 MiniMax 에 붙여 끝까지(units `mm-personal`) · `real-smoke.mjs` 진짜 MiniMax 한 편(**돈이 나간다** — `MINIMAX_API_KEY` 가 있을 때만, verify 는 안 부른다).
   회사판은 `cases/minimax.mjs`. 가짜 MiniMax 는 `fakes/byteplus.mjs` 안(`/v2/*` · 결과 `/mmv/` — 주소에 만료 시각, 지나면 403).
 
+- `flux/`(FLUX 3.1 Video, 26.12.25~ 회사판만) — `payload-check.ts` 앱이 만드는 요청을 문서 규칙(`fakes/flux-rules.mjs` — 앱 코드를 안 보고 적음)과 공식 스키마(`openapi-31.json`)에 대 봄 · 응답 · 오류 · 과금 판정(units `fl-payload`) ·
+  `cases/flux.mjs` 앱을 띄워 끝까지. 가짜 BFL 은 `fakes/flux-fake.mjs`(결과 `/flv/` — 주소에 만료 시각, 지나면 403). 진짜 BFL 시험은 없다.
+
 ## 알아낸 것
+
+- **포트는 24000 번대**(12/25). 이 PC 의 윈도우 동적 포트가 1024~15000 이라 Hyper-V 가 그 안의 포트를 100개씩 예약한다 — 4000 번대가 통째로 막혀 `listen EACCES` 로 시험 앱이 하나도 안 떴다
+  (겉으로는 '빈 슬롯이 없음' · 'fetch failed'). 보기: `netsh interface ipv4 show excludedportrange protocol=tcp`.
 
 - 시험용 `npx.cmd` 에 **한글 경로를 적지 말 것** — cmd 가 .cmd 를 OEM 코드 페이지로 읽어 경로가 깨지고 서버가 안 뜬다(12/9). 환경변수(`%REPO%`)로 넘긴다.
 

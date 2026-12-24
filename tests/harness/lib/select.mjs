@@ -7,9 +7,9 @@ import { execFileSync } from 'node:child_process';
 import { REPO, HARNESS } from './app.mjs';
 
 // 걸리는 시간(초) — 긴 것부터 나눠 맡기려고. 실제 시간은 마찰 기록에서 다시 읽는다.
-export const CASES = { modes: 390, 'auto-certify': 250, evict: 150, cancel: 140, 'same-picture': 125, 'video-record': 100, 'panel-badge': 95, 'evict-watch': 95, 'panel-edits': 55, frames: 30, 'video-badge': 25, 'busy-line': 105, 'error-card': 40, 'agent-wait': 60, happywan: 260, minimax: 200, kling: 200, seedance26: 200, 'model-switch': 60, dual: 200, 'big-video': 200, layout: 150, 'cache-stats': 60 };
+export const CASES = { modes: 390, 'auto-certify': 250, evict: 150, cancel: 140, 'same-picture': 125, 'video-record': 100, 'panel-badge': 95, 'evict-watch': 95, 'panel-edits': 55, frames: 30, 'video-badge': 25, 'busy-line': 105, 'error-card': 40, 'agent-wait': 60, happywan: 260, minimax: 200, kling: 200, flux: 200, seedance26: 200, 'model-switch': 60, dual: 200, 'big-video': 200, layout: 150, 'cache-stats': 60 };
 const ALL = Object.keys(CASES);
-const SEND = ['modes', 'auto-certify', 'frames', 'cancel', 'same-picture', 'video-record', 'busy-line', 'agent-wait', 'happywan', 'minimax', 'kling', 'seedance26', 'dual'];
+const SEND = ['modes', 'auto-certify', 'frames', 'cancel', 'same-picture', 'video-record', 'busy-line', 'agent-wait', 'happywan', 'minimax', 'kling', 'flux', 'seedance26', 'dual'];
 const PANEL = ['panel-badge', 'panel-edits', 'video-badge', 'same-picture'];
 const RULES = [
   [/^(HANDOFF|README|.*)\.md$|^\.archify\/|^\.gitignore$/, 'low', []],
@@ -17,19 +17,21 @@ const RULES = [
   // 화면 배치(12/20 — gstack design-lint 측정을 가져옴, vendor/gstack/README.md)
   [/^tests\/harness\/(lib\/layout-lint\.mjs|vendor\/)/, 'low', ['layout']],
   [/^tests\/harness\//, 'low', ['video-badge']],
-  [/^src\/lib\/busy-line\.ts$/, 'medium', ['busy-line', 'cancel']],
+  [/^src\/lib\/busy-line\.ts$/, 'medium', ['busy-line', 'cancel', 'flux']],
   [/^src\/lib\/utils\.ts$/, 'high', ALL],
   [/^src\/lib\/same-pixels\.ts$/, 'medium', ['same-picture', 'auto-certify', 'panel-edits', 'frames']],
-  [/^src\/lib\/translate-error\.ts$/, 'medium', ['auto-certify', 'error-card', 'happywan', 'minimax', 'kling']],
+  [/^src\/lib\/translate-error\.ts$/, 'medium', ['auto-certify', 'error-card', 'happywan', 'minimax', 'kling', 'flux']],
   // MiniMax(26.12.12~) — 요청 몸통 · 응답 바꾸기. 앱을 안 띄우는 mm-payload · 개인판 mm-personal 은 units(늘 돈다).
   [/^src\/lib\/minimax\.ts$/, 'medium', ['minimax']],
   // Kling(26.12.15~) — 같은 짜임. 앱을 안 띄우는 kl-payload 는 units(늘 돈다).
   [/^src\/lib\/kling\.ts$/, 'medium', ['kling']],
-  [/^src\/components\/SettingsPanel\.tsx$/, 'medium', [...PANEL, 'minimax', 'kling', 'seedance26', 'model-switch', 'dual', 'layout']],
+  // FLUX(BFL, 26.12.25~) — 같은 짜임. 앱을 안 띄우는 fl-payload 는 units(늘 돈다).
+  [/^src\/lib\/flux\.ts$/, 'medium', ['flux', 'dual']],
+  [/^src\/components\/SettingsPanel\.tsx$/, 'medium', [...PANEL, 'minimax', 'kling', 'flux', 'seedance26', 'model-switch', 'dual', 'layout']],
   [/^src\/components\/ElementLibrary\.tsx$/, 'medium', ['panel-badge', 'evict']],
   [/^src\/components\/Sidebar\.tsx$/, 'medium', ['video-record', 'layout', 'cache-stats']],
-  [/^src\/components\/ChatArea\.tsx$/, 'medium', ['auto-certify', 'cancel', 'panel-edits', 'same-picture', 'busy-line', 'error-card', 'agent-wait', 'happywan', 'minimax', 'kling', 'seedance26', 'model-switch', 'dual', 'big-video', 'layout']],
-  [/^src\/App\.tsx$/, 'medium', ['evict-watch', 'video-record', 'happywan', 'minimax', 'kling']],
+  [/^src\/components\/ChatArea\.tsx$/, 'medium', ['auto-certify', 'cancel', 'panel-edits', 'same-picture', 'busy-line', 'error-card', 'agent-wait', 'happywan', 'minimax', 'kling', 'flux', 'seedance26', 'model-switch', 'dual', 'big-video', 'layout']],
+  [/^src\/App\.tsx$/, 'medium', ['evict-watch', 'video-record', 'happywan', 'minimax', 'kling', 'flux']],
   [/^src\/index\.css$|^src\/components\//, 'medium', ['panel-badge', 'video-badge', 'layout']],
   [/^src\/lib\/(bp-certify|bp-assets)\.ts$/, 'high', ALL],
   [/^src\/lib\/send-request\.ts$|^src\/store\.ts$/, 'high', ALL],

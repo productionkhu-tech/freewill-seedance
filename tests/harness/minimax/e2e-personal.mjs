@@ -2,7 +2,7 @@
 //   '내 키' 의 MiniMax 키(틀림 · 맞음) · 키 없으면 두 줄이 숨음 · 원천 길로 보내기 → 끝 → 받기(죽은 주소도 새로 받아서) · 같은 순간 Enter 두 번 = 1건 ·
 //   Atlas 길이면 MiniMax 직통으로는 안 나감 — 서버가 만들기를 409 route_mismatch 로 막음(조회는 됨) · 쉬는 키 · 키를 지우면 숨음.
 //   (26.12.1402~ Atlas 길에서도 두 줄이 보이고 Atlas 키로 나간다 — 그쪽은 tests/harness/atlas/e2e.mjs 3-25. 여기는 Atlas 키가 없어 이유만 말하고 멈춘다.)
-// 실행: node tests/harness/minimax/e2e-personal.mjs   (HARNESS_SLOT 기본 10 — 포트 4200~4203 · CDP 9630). verify.mjs 의 units(mm-personal)가 부른다.
+// 실행: node tests/harness/minimax/e2e-personal.mjs   (HARNESS_SLOT 기본 10 — 포트 24200~24203 · CDP 24410). verify.mjs 의 units(mm-personal)가 부른다.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,6 +57,9 @@ try {
   const st0 = await waitFor(() => j('/api/personal/status').then((r) => r.j), (s) => s && !s.pending, 150000, 1000);
   ok('0 개인판 서버가 뜸 · MiniMax 키 없음 · 길은 원천', st0 && st0.minimax && st0.minimax.set === false && st0.route === 'direct', st0 && { minimax: st0.minimax, route: st0.route });
   ok('0 /api/team minimax false(회사 키는 켤 때 지움)', (await j('/api/team')).j?.minimax === false);
+  // FLUX(26.12.25~) — 환경에 회사 키가 있어도(app-personal.cjs) 개인판이 지운다. 본인 키를 넣기 전에는 만들기도 안 나간다.
+  const flT = (await j('/api/team')).j?.bfl, flP = await post('/api/bfl/tasks', { model: 'flux-3.1-video', prompt: 'x', resolution: 'hd', aspect_ratio: '16:9', duration: 5 });
+  ok('0 FLUX 키 없음 — 회사 키를 지움(/api/team bfl false) · 만들기 409 no_bfl_key(내 키 안내) · BFL 에 0건', flT === false && flP.st === 409 && flP.j?.error?.code === 'no_bfl_key' && /내 키/.test(flP.j.error.message) && flP.j?.charged === 'none' && (await (await fetch(FAKE + '/__fl')).json()).seen.length === 0, { flT, flP });
 
   let main;
   for (let i = 0; i < 120 && !main; i++) { try { main = await connect(P.cdp, (t) => t.url.includes(`:${P.app}/`) && !t.url.includes('mini')); } catch { await sleep(1000); } }
@@ -151,6 +154,50 @@ try {
   const cards7 = await cards('MMP-NOBP');
   const bp7 = ((await (await fetch(FAKE + '/__seen')).json().catch(() => [])) || []).filter((x) => JSON.stringify(x).includes('MMP-NOBP')).length;
   ok('7 시댄스 + H3 같이 보내기 → "BytePlus 키가 없어요" · MiniMax · BytePlus 어디에도 안 나감 · 카드 없음', w7.some((m) => /BytePlus 키가 없어요/.test(m)) && (await reqs('MMP-NOBP')).length === 0 && cards7.length === 0 && bp7 === 0, { w7, cards7, bp7 });
+
+  // ── 8. FLUX(BFL, 26.12.25~) — 내 키로: 틀린 키 거절 · 맞는 키 저장 → 두 줄 보임 → 보내기 → 이 PC 에 한 벌(결과 주소는 1시간이면 죽고 개인판은 보관함이 없다) ·
+  //    Atlas 길이면 숨고 쉬는 키 · 서버도 막음 · 키를 지우면 숨음
+  const FQ = 'flux-3.1-video', flx = async () => (await (await fetch(FAKE + '/__fl')).json()), refresh = () => S(`await (await import('/src/lib/personal-keys.ts')).refreshPersonalKeyStatus(); return 1;`);
+  const flAllowed = () => S(`const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects }; return [M.isModelAllowed('flux-3.1-video', b), M.isModelAllowed('flux-3.1-video-fast', b)].join();`);
+  ok('8 키 없음 → FLUX 두 줄 숨음 · 목록 후보에는 있음', (await flAllowed()) === 'false,false' && await S(`return M.PICKABLE_MODELS.some((m) => m.id === '${FQ}');`) === true);
+  const f1 = await post('/api/personal/keys', { bfl: 'not-a-bfl-key-0000' }), f2 = await post('/api/personal/keys', { bfl: 'fl-wrong-key-000000' });
+  ok('8 틀린 키(모양 틀림 422 · 없는 키 403) → 저장 안 함', [f1, f2].every((x) => x.j?.results?.bfl?.saved === false && /받지 않아요/.test(x.j.results.bfl.message)) && (await j('/api/team')).j?.bfl === false, [f1.j?.results, f2.j?.results]);
+  const f3 = await post('/api/personal/keys', { bfl: 'fl-test-personal-0002' }), st8 = (await j('/api/personal/status')).j;
+  ok('8 맞는 키 → 크레딧 조회로 확인 · 저장 · 끝 네 글자만 · 만들기 0건', f3.j?.results?.bfl?.saved === true && /확인했어요/.test(f3.j.results.bfl.message) && st8?.bfl?.set === true && st8.bfl.tail === '0002' && !JSON.stringify(st8).includes('fl-test') && (await flx()).seen.length === 0, { r: f3.j?.results?.bfl, st: st8?.bfl });
+  await refresh();
+  ok('8 화면 bflOn · 두 줄 보임', await waitFor(() => S(`return S.getState().bflOn;`), (v) => v === true, 15000) === true && (await flAllowed()) === 'true,true');
+  await fakeSet({ flPendMs: 500, flRunMs: 1200, flUrlTtlMs: 6000 });
+  await setS({ model: FQ, resolution: '720p' });
+  const w8 = await send('MMP-FLX 개인판 FLUX'), c8 = (await settle('MMP-FLX'))[0], q8 = (await flx()).seen.at(-1);
+  ok('8 원천 길: 가짜 BFL 에 만들기 1건 · 카드 성공', c8?.st === 'succeeded' && (await flx()).seen.length === 1 && q8?.body?.mode === 'quality', { c8, w8, q8: q8?.body });
+  const file8 = path.join(ROOT, 'cache', `${c8?.task}.mp4`);
+  ok('8 성공을 본 순간 이 PC 에 한 벌 받아 둠(.part 안 남음)', await waitFor(async () => fs.existsSync(file8) && !fs.existsSync(file8 + '.part'), (v) => v === true, 20000) === true);
+  await sleep(7000); await fakeSet({ flExpireAll: true });
+  const hits8 = (await flx()).hits.length, dead8 = (await fetch(c8.video)).status, md8 = await fetch(`${API}/api/media/${c8.task}?provider=bfl&ext=.mp4`), len8 = md8.ok ? (await md8.arrayBuffer()).byteLength : 0;
+  ok('8 결과 주소가 죽어도(403) 받기 · 재생이 됨 — 받아 둔 것으로', dead8 === 403 && md8.status === 200 && len8 === fs.statSync(file8).size && len8 > 1000 && (await flx()).hits.length === hits8 + 1, { dead8, st: md8.status, len8 });
+  await S(`S.getState().setCurrentProjectId(${JSON.stringify(pid)}); return 1;`);
+  // 영상은 받은 바이트로 붙는다(blob:) — 주소 글자가 아니라 그 카드의 <video> 가 풀리는지로 본다. 썸네일이 떠 있으면 마우스를 올린 것처럼 해서 영상으로 바꾼다. 결과 주소는 죽어 있으므로 나오면 받아 둔 것이다.
+  const vid8 = await waitFor(() => main.ev(`(() => { const c = document.getElementById('msg-${c8.id}'); if (!c) return ''; c.scrollIntoView({ block: 'center' }); const v = c.querySelector('video'); if (!v) c.querySelector('.aspect-video')?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: 6, movementY: 2 })); return JSON.stringify({ v: !!v, w: v ? v.videoWidth : 0, err: v && v.error ? v.error.code : 0, why: c.querySelector('[data-fail-reason]')?.getAttribute('data-fail-reason') || '' }); })()`), (v) => v && JSON.parse(v).w > 0, 25000, 700);
+  ok('8 결과 주소가 죽은 뒤에도 카드에서 재생됨', !!vid8 && JSON.parse(vid8).w > 0 && !JSON.parse(vid8).err, vid8);
+  await fakeSet({ flExpireAll: false, flExpireFirst: true });
+  await send('MMP-FLY 첫 주소가 이미 죽음'); const c8b = (await settle('MMP-FLY'))[0]; await fakeSet({ flExpireFirst: false });
+  ok('8 첫 주소가 죽어 있으면 새 주소로 다시 받아 둠', await waitFor(async () => fs.existsSync(path.join(ROOT, 'cache', `${c8b?.task}.mp4`)), (v) => v === true, 30000) === true, c8b);
+  await main.ev(`(async () => { (await import('/src/lib/personal-keys.ts')).openPersonalKeys(); return 1; })()`);
+  const card8 = await waitFor(() => main.ev(`(() => { const c = document.querySelector('[data-personal-keys-dialog] [data-bfl-card]'); return c ? c.textContent + (c.querySelector('[data-key-input="bfl"]') ? ' [칸]' : '') : ''; })()`), (v) => /0002/.test(v), 10000);
+  ok('8 키 창(원천 길): FLUX 칸 · 저장된 끝 네 글자', /FLUX \(Black Forest Labs\)/.test(card8) && /••••0002/.test(card8) && /\[칸\]/.test(card8), card8);
+  await main.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1`);
+  await post('/api/personal/keys', { route: 'atlas' }); await refresh(); await waitFor(() => S(`return S.getState().personalRoute;`), (v) => v === 'atlas', 15000);
+  const n8 = (await flx()).seen.length, g8 = await post('/api/bfl/tasks', { model: FQ, prompt: 'x', resolution: 'hd', aspect_ratio: '16:9', duration: 5 });
+  const why8 = await S(`return M.modelOnRoute('${FQ}') + '|' + M.routeBlockReason('${FQ}');`);
+  ok('8 Atlas 길 → FLUX 숨음(Atlas 에 없음) · 서버도 409 route_mismatch · 안 나감 · 이미 낸 카드 조회는 됨', why8.startsWith('false|') && g8.st === 409 && g8.j?.error?.code === 'route_mismatch' && g8.j?.charged === 'none' && (await flx()).seen.length === n8 && (await j(`/api/bfl/tasks/${c8.task}?model=${FQ}`)).j?.status === 'succeeded', { why8, g8 });
+  await main.ev(`(async () => { (await import('/src/lib/personal-keys.ts')).openPersonalKeys(); return 1; })()`);
+  const rest8 = await waitFor(() => main.ev(`document.querySelector('[data-personal-keys-dialog] [data-resting-keys]')?.textContent || ''`), (v) => /FLUX/.test(v), 10000);
+  ok('8 키 창(Atlas 길): FLUX 키는 "쉬는 키"', /FLUX ••••0002/.test(rest8), rest8);
+  await main.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1`);
+  await post('/api/personal/keys', { route: 'direct' }); await post('/api/personal/keys', { clear: ['bfl'] }); await refresh();
+  await waitFor(() => S(`return S.getState().personalRoute === 'direct' && S.getState().bflOn === false;`), (v) => v === true, 15000);
+  const w8b = await send('MMP-FLZ 키 없음');
+  ok('8 키를 지움 → 숨음 · 보내면 "내 키 에서 …" · 안 나감', (await flAllowed()) === 'false,false' && w8b.some((m) => /FLUX 키가 없어요/.test(m) && /내 키/.test(m)) && (await flx()).seen.length === n8, w8b);
 
   const errs = await main.ev(`JSON.stringify(window.__errs || [])`);
   ok('화면 오류 없음', errs === '[]', errs);

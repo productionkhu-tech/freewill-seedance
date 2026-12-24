@@ -15,7 +15,7 @@ import {
   modeRefCaps, omniTaskRefCaps, settingsDefaultsFor, defaultSettings, GenerationMode, GenerationSettings,
   modelModes, modelRefTotalMax, modelHasAutoDuration, ratioFitsAt, RATIO_4K_WHY,
 } from '../store';
-import { PICKABLE_MODELS, useAppStore, modelHdrAt, modelOutputFormatsAt } from '../store';
+import { PICKABLE_MODELS, useAppStore, modelHdrAt, modelOutputFormatsAt, modelOnRoute, sendRoute, providerKeyOn } from '../store';
 import { kindOf, isPowerShellObject, POWERSHELL_HINT, AGENT_LIMITS } from './agent-input';
 import { resolveModelId } from './model-access';
 import { API_LIMITS, videoPxLabel } from './utils';
@@ -90,7 +90,9 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
     const d = Number(req.duration);
     const [lo, hi] = modelDurationRange(next.model);
     // 자동(-1)이 없는 모델(MAGI-2 · MiniMax)은 -1 을 받지 않는다 — 안 적은 모델은 예전 그대로.
-    const auto = !omni && modelHasAutoDuration(next.model);
+    const auto = !omni && (modelHasAutoDuration(next.model) || durationLockedFor(next.model, next.mode));
+    // FLUX 편집은 원본 길이로 나가고 그만큼 청구된다 — 적은 값과 다르게 조용히 내지 않는다.
+    if (d !== -1 && modelProvider(next.model) === 'bfl' && durationLockedFor(next.model, next.mode)) return { error: `${next.model} 의 ${next.mode} 는 길이를 정할 수 없습니다 — 원본 영상 길이를 따릅니다. duration 을 빼거나 -1 로 적어 주세요.` };
     if (!(d === -1 && auto) && !(Number.isInteger(d) && d >= lo && d <= hi)) return { error: `길이는 ${lo}~${hi}초${auto ? ' 또는 -1(자동)' : ''}입니다: ${req.duration}` };
     next.duration = d;
   }
@@ -101,6 +103,7 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
   }
   if (has('generate_audio')) {
     if (typeof req.generate_audio !== 'boolean') return { error: 'generate_audio 는 true/false 입니다' };
+    if (!req.generate_audio && modelProvider(next.model) === 'bfl') return { error: `${next.model} 은 소리가 늘 들어갑니다 — generate_audio 를 빼거나 true 로 적어 주세요.` };
     next.generate_audio = req.generate_audio;
   }
   // Kling(26.12.15~) — 소리(audio_mode) · 멀티샷. Kling 모델에만 받는다(다른 모델에 적으면 거절 — 조용히 버리지 않는다).
@@ -235,6 +238,11 @@ const KL_RULE = 'Kling(kling-3.0 · kling-3.0-omni)은 Kling 키가 있을 때�
   + '프롬프트의 [Image N] · [Video N] · [Start Frame] · [End Frame] 은 앱이 Kling 표기로 바꿔 보낸다 — 똑같이 쓰면 된다. 오디오 레퍼런스 · BytePlus 에셋(asset://) · 초안 · 마지막 프레임 반환은 없다. '
   + '만든 작업은 취소할 수 없다(Kling 에 취소 API 가 없음 — card.cancel 은 거절되고 끝나면 청구된다). 결과는 Kling 에 30일 남는다.';
 
+// FLUX(26.12.25~) — 키가 있을 때만 설명서에 싣는다(모델 목록과 같은 기준).
+const FL_RULE = 'FLUX(flux-3.1-video · flux-3.1-video-fast, Black Forest Labs)는 FLUX 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 모드는 text_to_video · image_to_video_first · multimodal_reference · edit_video 뿐(끝 프레임 · 연장 · 초안 · 마지막 프레임 반환 없음). 길이 5~20초(-1 자동 없음), 소리는 늘 들어간다. '
+  + '레퍼런스는 이미지 · 영상 · 오디오를 합쳐 8개(편집은 원본 영상 하나까지 합쳐 8개), 사진 20MB · 영상 50MB · 영상 · 오디오는 하나에 20초까지. 편집 길이 · 비율은 원본을 따른다(길이는 5~20초 정수로 맞춤). '
+  + '프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 FLUX 표기(image N)로 바꿔 보낸다 — 똑같이 쓰면 된다. BytePlus 에셋(asset://)은 없다. 만든 작업은 취소할 수 없다(취소 API 가 없음). FLUX 의 동시 작업 한도가 차도 카드는 queued · waiting "queue_full" 로 기다렸다가 저절로 나간다(BytePlus 와 다른 줄) — 다시 보내지 말 것. 만 18세 미만 인물의 사진 · 영상은 넣지 않는다.';
+
 type Caps = { image: number; video: number; audio: number };
 const capsText = (c: Caps) => [c.image ? `이미지 ${c.image}` : '', c.video ? `영상 ${c.video}` : '', c.audio ? `오디오 ${c.audio}` : '']
   .filter(Boolean).join(' · ') || '없음';
@@ -249,14 +257,11 @@ function fingerprint(s: string): string {
 export type AgentManual = { version: string; manual: Record<string, unknown>; text: string };
 
 export function buildAgentManual(appVersion: string): AgentManual {
-  // HappyWan 은 팀 키가 있을 때만 싣는다(store isModelAllowed 와 같은 기준) — 못 쓰는 모델을 설명서에 올리지 않는다.
-  const hwOn = (useAppStore.getState() as any).happywanOn === true;
-  // MiniMax(26.12.12~)도 키가 있을 때만(ChatArea 의 설명서 캐시가 minimaxOn 도 본다).
-  const mmOn = (useAppStore.getState() as any).minimaxOn === true;
-  // Kling(26.12.15~)도 같다(ChatArea 의 설명서 캐시가 klingOn 도 본다).
-  // 출시 예정 잠금(26.12.17~)이 닫혀 있으면 키가 있어도 싣지 않는다.
-  const klOn = (useAppStore.getState() as any).klingOn === true && (useAppStore.getState() as any).klingOpen === true;
-  const models = PICKABLE_MODELS.filter(m => (modelProvider(m.id) !== 'alibaba' || hwOn) && (modelProvider(m.id) !== 'minimax' || mmOn) && (modelProvider(m.id) !== 'kling' || klOn)).map(m => {
+  // 못 쓰는 모델을 설명서에 올리지 않는다 — 지금 보내는 길에 있고(개인판), 원천 길이면 그 회사 키가 있는 것만(패널 목록과 같은 기준 · Kling 은 출시 예정 잠금까지). ChatArea 의 설명서 캐시가 같은 값(providerKeySig)을 본다.
+  const onList = PICKABLE_MODELS.filter(m => modelOnRoute(m.id) && (sendRoute() === 'atlas' || providerKeyOn(m.id)));
+  const has = (provider: string) => onList.some(m => modelProvider(m.id) === provider);
+  const mmOn = has('minimax'), klOn = has('kling'), flOn = has('bfl');
+  const models = onList.map(m => {
     const id = m.id;
     const omni = modelProvider(id) === 'gemini';
     const [dMin, dMax] = modelDurationRange(id);
@@ -303,7 +308,7 @@ export function buildAgentManual(appVersion: string): AgentManual {
       audio: { maxMB: au.maxSizeMB, minSec: au.minDuration, types: 'WAV·MP3' },
     },
     features: AGENT_FEATURES,
-    rules: [...RULES, ...(mmOn ? [MM_RULE] : []), ...(klOn ? [KL_RULE] : [])],
+    rules: [...RULES, ...(mmOn ? [MM_RULE] : []), ...(klOn ? [KL_RULE] : []), ...(flOn ? [FL_RULE] : [])],
     commands: AGENT_COMMANDS,
     models,
   };

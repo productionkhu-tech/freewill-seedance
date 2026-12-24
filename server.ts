@@ -21,6 +21,7 @@ import { PERSONAL_BILLING } from './src/lib/edition';
 import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
 import { MM_MODEL_RE, MM_TASK_RE, MM_KEEP_MS, mmNormalize, mmErrorOf, mmNotFound, mmCreateCharged, mmResultHostOk, type MmUsage } from './src/lib/minimax';
 import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, KL_SOON_TEXT, klOpenFrom, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
+import { FL_MODEL_RE, FL_TASK_RE, FL_BASE_DEFAULT, FL_PATH, FL_KEEP_MS, FL_URL_MS, flHostOk, flPollUrlOk, flSendBody, flNormalize, flHasStatus, flNotFound, flFailTrusted, flErrorMessage, flKeyBad, flCreateCharged, type FlReq } from './src/lib/flux';
 import { stripSettingsBoxes } from './src/lib/settings-box-strip';
 import { assetImageProblem, ASSET_SPEC_HEAD_BYTES } from './src/lib/asset-image-spec';
 import { normalizeAssetRef } from './src/lib/byteplus-asset';
@@ -49,7 +50,7 @@ if (PERSONAL) {
   for (const k of ['SEEDANCE_API_KEY', 'R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'NANOBANANA_STUDIO_KEY', 'SEEDANCE_GEMINI_KEY',
     'SEEDANCE_TRACKER_URL', 'SEEDANCE_TRACKER_SECRET', 'SEEDANCE_TEAM', 'SEEDANCE_TEAM_LABEL',
     'SEEDANCE_NCP_ACCESS_KEY_ID', 'SEEDANCE_NCP_SECRET_ACCESS_KEY', 'SEEDANCE_NCP_ENDPOINT', 'SEEDANCE_NCP_BUCKET',
-    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY', 'SEEDANCE_MINIMAX_KEY', 'SEEDANCE_KLING_KEY']) delete process.env[k];
+    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY', 'SEEDANCE_MINIMAX_KEY', 'SEEDANCE_KLING_KEY', 'SEEDANCE_BFL_KEY']) delete process.env[k];
 }
 
 // 키 · 주소는 쓸 때마다 process.env 에서 읽는다(26.10.802~). 설치본은 앱을 켤 때 게이트웨이(electron/gateway.cjs)에서
@@ -94,6 +95,15 @@ const klBase = () => {
   return /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : KL_BASE_DEFAULT;
 };
 const klReady = () => !!klKey();
+// FLUX(BFL, 26.12.25~, src/lib/flux.ts) — MiniMax 와 같은 규칙: 회사판은 게이트웨이 묶음(PC_SEEDANCE_BFL_KEY · PC_SEEDANCE_BFL_KEY__<팀>) · 개인판은 '내 키'(applyPersonalKeys).
+// SEEDANCE_BFL_BASE 는 격리 시험의 가짜 서버(127.0.0.1)만 받는다.
+const flKey = () => process.env.SEEDANCE_BFL_KEY || '';
+const flBase = () => {
+  const b = (process.env.SEEDANCE_BFL_BASE || '').trim().replace(/\/+$/, '');
+  return /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : FL_BASE_DEFAULT;
+};
+const flTestBase = () => { const b = flBase(); return b === FL_BASE_DEFAULT ? '' : b; };
+const flReady = () => !!flKey();
 // Atlas Cloud(개인판 · 26.12.9~, src/lib/atlas.ts) — 본인 키는 '내 키' 파일에서만 올린다(applyPersonalKeys). 주소는 하나뿐이다.
 // SEEDANCE_ATLAS_BASE 는 격리 시험의 가짜 서버(이 PC 127.0.0.1)만 받는다 — 키가 다른 곳으로 나가지 않게.
 const atlasKey = () => process.env.SEEDANCE_ATLAS_KEY || '';
@@ -196,10 +206,12 @@ const reportedTasks = new Set<string>();
 type PersonalKeys = { byteplus?: string; gemini?: string; r2?: { endpoint: string; bucket: string; keyId: string; secret: string }; happywan?: { key: string; base: string };
   /** Atlas Cloud API 키(26.12.9~) · 보내는 길 — 앱을 껐다 켜도 · 업데이트해도 그대로(키와 같은 암호 파일). */
   atlas?: string; route?: 'direct' | 'atlas';
-  /** MiniMax API 키(26.12.12~) — 원천 길에서만 쓴다(Atlas 길에는 MiniMax 가 없다). */
+  /** MiniMax API 키(26.12.12~) — 원천 길에서만 쓴다(Atlas 길의 MiniMax 는 Atlas 키로 나간다). */
   minimax?: string;
   /** Kling API 키(26.12.15~) — 원천 길에서만(Atlas 에 Kling 이 없다). */
-  kling?: string };
+  kling?: string;
+  /** FLUX(BFL) API 키(26.12.25~) — 원천 길에서만(Atlas 에 FLUX 가 없다). */
+  bfl?: string };
 const personalKeysFile = () => process.env.SEEDANCE_PERSONAL_KEYS_FILE
   || path.join(path.dirname(process.env.MEDIA_CACHE_DIR || path.join(process.cwd(), 'media-cache')), 'personal-keys.bin');
 function personalSafeStorage(): any {
@@ -263,7 +275,7 @@ function personalRouteRefusal(want: 'direct' | 'atlas'): { status: number; code:
   if (personalRoute === want) return null;
   return { status: 409, code: 'route_mismatch', message: want === 'atlas'
     ? '지금 보내는 길이 원천 API 라서 Atlas Cloud 로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 Atlas Cloud 로 바꾼 뒤 다시 보내 주세요.'
-    : '지금 보내는 길이 Atlas Cloud 라서 원천 API(BytePlus · 알리바바 · MiniMax · Google)로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 원천 API 로 바꾼 뒤 다시 보내 주세요.' };
+    : '지금 보내는 길이 Atlas Cloud 라서 원천 API(BytePlus · 알리바바 · MiniMax · Kling · FLUX · Google)로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 원천 API 로 바꾼 뒤 다시 보내 주세요.' };
 }
 function writePersonalKeys(k: PersonalKeys) {
   const kind = personalStorageKind();
@@ -294,6 +306,8 @@ function applyPersonalKeys(k: PersonalKeys) {
   put('SEEDANCE_MINIMAX_KEY', k.minimax);
   // Kling(26.12.15~) — 본인 API 키 하나(옛 AK/SK 는 새 API 가 받지 않는다).
   put('SEEDANCE_KLING_KEY', k.kling);
+  // FLUX(26.12.25~) — 본인 BFL API 키 하나.
+  put('SEEDANCE_BFL_KEY', k.bfl);
   personalRoute = k.route === 'atlas' ? 'atlas' : 'direct';
 }
 let personalRefused: string | undefined;   // 켤 때 저장된 키를 지운 이유(화면 띠에 한 번)
@@ -310,6 +324,7 @@ function personalStatus() {
     atlas: { set: !!atlasKey(), tail: tail4(atlasKey()) },
     minimax: { set: mmReady(), tail: tail4(mmKey()) },
     kling: { set: klReady(), tail: tail4(klKey()) },
+    bfl: { set: flReady(), tail: tail4(flKey()) },
     route: personalRoute,
     ...(personalRefused ? { refused: personalRefused } : {}),
     ...(personalLoaded ? {} : { pending: true }),   // 저장된 키를 아직 여는 중 — 화면은 '키 넣기' 띠를 띄우지 않는다
@@ -412,6 +427,16 @@ async function verifyKling(key: string): Promise<string> {
     return r.status < 500 && r.status !== 403 ? 'ok' : `HTTP ${r.status}`;
   } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
 }
+// FLUX(26.12.25~) — 남은 크레딧을 물어본다(GET /v1/credits, 만들지 않으니 과금 0). 키 오류(401 · 403 · 422 'Invalid API key format')만 '틀림' 으로 본다.
+async function verifyFlux(key: string): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 15000);
+  try {
+    const r = await fetch(`${flBase()}/v1/credits`, { headers: { 'x-key': key, accept: 'application/json' }, redirect: 'manual', signal: ac.signal });
+    if (r.ok) return 'ok';
+    return flKeyBad(r.status, flErrorMessage(await r.json().catch(() => null))) ? 'invalid' : `HTTP ${r.status}`;
+  } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
+}
 // R2 — 작은 파일을 올리고, 서명 주소로 받아 보고(BytePlus 가 가져가는 길), 지운다. 셋 다 돼야 쓸 수 있다.
 async function verifyR2(c: { endpoint: string; bucket: string; keyId: string; secret: string }): Promise<{ ok: boolean; message: string }> {
   const client = new S3Client({ region: 'auto', endpoint: c.endpoint, credentials: { accessKeyId: c.keyId, secretAccessKey: c.secret }, forcePathStyle: true });
@@ -507,9 +532,11 @@ function signedTrackerUrl(base: string): string {
 // provider: 'minimax'(26.12.12~)도 같은 모양 — hw 에 MiniMax 사용량(나온 초 · 해상도 · 넣은 사진 수 images)을 남겨 같은 시트 탭(usage_sec)으로 보낸다.
 // provider: 'kling'(26.12.15~)도 같은 모양 — hw 에 소리(sound)를 더 남겨 시트 탭 usage_kl 로 보낸다. kl = 보낼 때 고른 값(길이 · 소리 — 조회 답에 없다).
 // dr(26.12.18~): HappyWan 의 dynamic_range('sdr' · 'hdr') — 시트 usage_sec 에 싣는다. 조회 답에 없으면 보낼 때 고른 값(hdr)으로.
-type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number; sound?: string; dr?: string };
+// provider: 'bfl'(26.12.25~ FLUX)도 같은 모양 — hw 에 레퍼런스 개수(refs — 단가가 갈린다)와 BFL 이 돌려준 정산 크레딧(credits)을 더 남긴다. fl = 보낼 때 고른 값 +
+//   조회 주소(poll — 만들기 답의 polling_url. 준 주소로 물어야 한다, 문서). 조회 답에는 해상도 · 길이가 없다.
+type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number; sound?: string; dr?: string; refs?: number; credits?: number };
 // pair(26.12.18~): 같은 요청을 두 모델로 나란히 보낸 짝 표시(x-seedance-pair) — 시트 보고에 pair_id 로 싣는다. hdr: HappyWan 을 dynamic_range 'hdr' 로 보냄.
-type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax' | 'kling'; model?: string; hw?: HwUsage; kl?: KlReq; pair?: string; hdr?: boolean };
+type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax' | 'kling' | 'bfl'; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; pair?: string; hdr?: boolean };
 const taskToProject = new Map<string, TaskProject>();
 // 짝 표시(x-seedance-pair) — 화면이 만든 값이라 모양만 믿는다. 맞지 않으면 없는 것으로(보내기는 막지 않는다).
 const PAIR_RE = /^pair-[a-z0-9-]{4,40}$/;
@@ -527,24 +554,29 @@ function loadTaskProjects() {
   try {
     // 옛 모양({ project, at })도 읽는다 — 업데이트 순간 진행 중이던 작업의 보고가 프로젝트를
     // 잃지 않게. 그때는 projectId 가 '' 이고, 트래커는 이름으로 찾는다.
-    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; pair?: string; hdr?: boolean }>;
+    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; pair?: string; hdr?: boolean }>;
     const now = Date.now();
     let kept = 0;
     for (const [id, v] of Object.entries(raw || {})) {
       // 보고한 표시는 프로젝트가 비어 있어도 남긴다 — 다시 보고하지 않는 것이 그 줄의 일이다.
-      if ((!v?.project && !v?.projectId && !v?.reported && !v?.pair && v?.provider !== 'atlas' && v?.provider !== 'minimax' && v?.provider !== 'kling') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
+      if ((!v?.project && !v?.projectId && !v?.reported && !v?.pair && v?.provider !== 'atlas' && v?.provider !== 'minimax' && v?.provider !== 'kling' && v?.provider !== 'bfl') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
       const hw = v.hw && typeof v.hw === 'object' && Number.isFinite(Number(v.hw.outSec)) ? {
         model: String(v.hw.model || ''), resolution: String(v.hw.resolution || ''), ratio: String(v.hw.ratio || ''),
         inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0,
         ...(Number.isFinite(Number(v.hw.images)) && v.hw.images !== undefined ? { images: Number(v.hw.images) } : {}),
         ...(typeof v.hw.sound === 'string' && v.hw.sound ? { sound: v.hw.sound } : {}),
-        ...(typeof v.hw.dr === 'string' && v.hw.dr ? { dr: v.hw.dr } : {}) } : undefined;
+        ...(typeof v.hw.dr === 'string' && v.hw.dr ? { dr: v.hw.dr } : {}),
+        ...(Number.isFinite(Number(v.hw.refs)) && v.hw.refs !== undefined ? { refs: Number(v.hw.refs) } : {}),
+        ...(Number.isFinite(Number(v.hw.credits)) && v.hw.credits !== undefined ? { credits: Number(v.hw.credits) } : {}) } : undefined;
       const kl = v.kl && typeof v.kl === 'object' ? { res: String(v.kl.res || ''), dur: Number(v.kl.dur) || 0, audio: String(v.kl.audio || ''),
         inSec: Number(v.kl.inSec) || 0, ...(typeof v.kl.ratio === 'string' && v.kl.ratio ? { ratio: v.kl.ratio } : {}) } : undefined;
+      // 조회 주소는 키가 나가는 곳이라 디스크에서 읽을 때도 다시 본다(flPollUrlOk) — 아니면 버리고 기본 조회 주소로.
+      const fl = v.fl && typeof v.fl === 'object' ? { res: String(v.fl.res || ''), dur: Number(v.fl.dur) || 0, ratio: String(v.fl.ratio || ''), refs: Number(v.fl.refs) || 0,
+        inSec: Number(v.fl.inSec) || 0, ...(flPollUrlOk(v.fl.poll, flTestBase()) ? { poll: String(v.fl.poll) } : {}) } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
         ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}),
-        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : v.provider === 'kling' ? { provider: 'kling' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}), ...(kl ? { kl } : {}),
+        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : v.provider === 'kling' ? { provider: 'kling' as const } : v.provider === 'bfl' ? { provider: 'bfl' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}), ...(kl ? { kl } : {}), ...(fl ? { fl } : {}),
         ...(typeof v.pair === 'string' && PAIR_RE.test(v.pair) ? { pair: v.pair } : {}), ...(v.hdr === true ? { hdr: true } : {}) });
       taskProjectAt.set(id, v.at);
       if (v.reported) reportedTasks.add(id);
@@ -559,10 +591,10 @@ function loadTaskProjects() {
 // a task created seconds before the app quits is precisely the one that needs the write.
 function saveTaskProjects() {
   try {
-    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; pair?: string; hdr?: boolean }> = {};
+    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; pair?: string; hdr?: boolean }> = {};
     for (const [id, t] of taskToProject) out[id] = { project: t.project, projectId: t.projectId, at: taskProjectAt.get(id) || Date.now(),
       ...(t.reported ? { reported: true } : {}), ...(t.done ? { done: true } : {}), ...(t.sweep ? { sweep: true } : {}),
-      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}), ...(t.kl ? { kl: t.kl } : {}),
+      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}), ...(t.kl ? { kl: t.kl } : {}), ...(t.fl ? { fl: t.fl } : {}),
       ...(t.pair ? { pair: t.pair } : {}), ...(t.hdr ? { hdr: true } : {}) };
     if (!fs.existsSync(TASK_PROJECT_DIR)) fs.mkdirSync(TASK_PROJECT_DIR, { recursive: true });
     fs.writeFileSync(TASK_PROJECT_FILE, JSON.stringify(out));
@@ -686,8 +718,81 @@ async function klFreshUrl(taskId: string, force = false): Promise<string> {
   if (url) klFresh.set(taskId, { at: Date.now(), url });
   return url;
 }
-// 보관(ncp.ts)이 원본 주소가 죽었다고 하면 — MiniMax · Kling 작업만 새 주소를 준다(보관 폴더 이름 = brandOf).
-setSourceRefresher(async (taskId, provider) => (provider === 'minimax' ? mmFreshUrl(taskId, true) : provider === 'kling' ? klFreshUrl(taskId, true) : ''));
+// ── FLUX 조회 · 새 결과 주소 (26.12.25~, src/lib/flux.ts) — MiniMax 와 같은 짜임. 결과 주소는 1시간 뒤 만료(문서) — 처음 성공을 본 순간 NCP 로 옮기므로(handleTaskStatus)
+// 평소엔 상관없고, 앱을 꺼 둔 사이 끝나 1시간이 지난 것만 다시 묻는다(새 주소를 주는지는 미확인).
+// 조회는 만들기가 준 polling_url 로(문서 — 지역 서버가 갈린다). 없거나 못 쓰는 주소면 /v1/get_result?id= 로.
+let flRefreshAt = 0;
+const flUrlTask = new Map<string, string>();   // 결과 주소(쿼리 뺌) → 작업 번호(이 실행 안) — 자동 다운로드가 죽은 주소를 받을 때
+const flEndLogged = new Set<string>();
+const flOddAt = new Map<string, number>();     // 이 작업의 답이 아닌 'error' 를 처음 본 때(이 실행 안)
+const flSeenAt = new Map<string, number>();    // 성공을 처음 본 때(이 실행 안) — BFL 은 끝난 시각을 안 준다
+const isFlTask = (id: string, hint?: unknown) => FL_TASK_RE.test(id) && (taskToProject.get(id)?.provider === 'bfl' || hint === 'bfl');
+async function flQuery(taskId: string, timeoutMs: number, modelHint = ''): Promise<MmQ> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const tp = taskToProject.get(taskId);
+    const poll = tp?.fl?.poll && flPollUrlOk(tp.fl.poll, flTestBase()) ? tp.fl.poll : `${flBase()}/v1/get_result?id=${encodeURIComponent(taskId)}`;
+    // 다른 곳으로 넘기는 답(3xx)은 따라가지 않는다 — 키가 딴 곳으로 나가지 않게.
+    const r = await fetch(poll, { headers: { 'x-key': flKey(), accept: 'application/json' }, redirect: 'manual', signal: ac.signal });
+    const j: any = await r.json().catch(() => null);
+    const model = tp?.model || (FL_MODEL_RE.test(modelHint) ? modelHint : '');
+    // ★ HTTP 보다 몸통의 status 가 먼저다 — 실패한 작업이 503 으로 온다(문서). 없는 작업은 404 + 'Task not found'(실측 12/25).
+    if (!flHasStatus(j)) {
+      const message = flErrorMessage(j);
+      if (r.ok && j && typeof j === 'object' && j.status) return { ok: true, data: flNormalize(j, model, tp?.fl) };   // 모르는 상태 — 진행 중으로
+      if (flKeyBad(r.status, message) && Date.now() - flRefreshAt > 10 * 60_000) { flRefreshAt = Date.now(); refreshKeys(`FLUX ${r.status}`).catch(() => {}); }
+      return { ok: false, status: r.status >= 400 ? r.status : 502, error: { code: `fl_${r.status}`, message } };
+    }
+    // 'error' 라는데 이 작업의 답이 아니다(앞단의 일시 오류 몸통) — 닫지 않고 다시 묻는다. 만든 지 하루가 지났고 30분 넘게 계속 그러면 믿는다(끝없이 묻지 않게) —
+    // 나이만 보면 주말에 꺼 뒀다 켠 첫 조회에서 잠깐의 503 하나로 과금된 영상을 버린다(12/25 검수).
+    if (flFailTrusted(j, taskId)) flOddAt.delete(taskId);
+    else if (!flOddAt.has(taskId)) flOddAt.set(taskId, Date.now());
+    if (flOddAt.has(taskId) && (Date.now() - (taskProjectAt.get(taskId) || Date.now()) < FL_KEEP_MS || Date.now() - flOddAt.get(taskId)! < 30 * 60_000)) {
+      return { ok: false, status: r.status >= 400 ? r.status : 502, error: { code: `fl_${r.status}`, message: flErrorMessage(j) || 'FLUX 가 잠시 답하지 못했어요' } };
+    }
+    if (flNotFound(j)) {
+      // 막 만든 작업이 아직 안 보이거나 키가 바뀐 것일 수 있다 — 하루가 안 됐으면 진행 중으로 두고 계속 묻는다(닫으면 과금된 영상 · 보고를 잃는다).
+      const madeAt = taskProjectAt.get(taskId) || 0;
+      if (madeAt && Date.now() - madeAt < FL_KEEP_MS) return { ok: true, data: { id: taskId, model, status: 'running', provider: 'bfl', raw_status: 'not_found_young' } };
+      // 만들어졌는지 · 값이 나갔는지 이제 알 수 없다 — 사람이 BFL 사용 내역과 맞춰 볼 수 있게 보낸 값을 남긴다.
+      if (!flEndLogged.has(taskId)) { flEndLogged.add(taskId); console.warn(`[FLUX] 없는 작업 ${taskId} · ${model} · ${tp?.fl ? `${tp.fl.res} · ${tp.fl.dur}초 · 레퍼런스 ${tp.fl.refs}` : '보낸 값 모름'} · 만든 때 ${madeAt ? new Date(madeAt).toISOString() : '모름'} — 시트에 못 적음`); }
+      return { ok: true, data: { id: taskId, model, status: 'expired', provider: 'bfl', raw_status: 'not_found',
+        error: { code: 'TaskNotFound', message: 'FLUX(BFL)에서 이 작업을 더는 찾을 수 없어요(작업 기록이 지워졌거나 다른 계정 키).' } } };
+    }
+    const data = flNormalize(j, model, tp?.fl);
+    if (!data.id) data.id = taskId;
+    const madeAt = taskProjectAt.get(taskId) || 0;
+    if (data.status === 'succeeded' || data.no_url) {
+      if (!flSeenAt.has(taskId)) flSeenAt.set(taskId, Date.now());
+      // 끝난 시각 칸이 없다 — 처음 본 때로 적는다. 앱을 꺼 뒀다 늦게 본 것(만든 지 1시간 넘음)은 만든 때로: 지금으로 적으면 다른 날 · 다른 주로 들어간다.
+      const seen = flSeenAt.get(taskId)!;
+      if (data.hw) data.hw.endAt = madeAt && seen - madeAt > FL_URL_MS ? madeAt : seen;
+      if (!flEndLogged.has(taskId)) {
+        flEndLogged.add(taskId);
+        let host = ''; try { host = new URL(String(data.content?.video_url || '')).host; } catch { /* 주소 없음 */ }
+        console.log(`[FLUX] 끝 ${taskId} · ${model} · ${tp?.fl ? `${tp.fl.res} · ${tp.fl.dur}초 · 레퍼런스 ${tp.fl.refs}` : '보낸 값 모름'} · 정산 크레딧 ${j?.cost ?? '없음'} · 주소 ${host || '없음'}`);
+      }
+    }
+    if (data.no_url && (!madeAt || Date.now() - madeAt > FL_KEEP_MS)) { data.status = 'expired'; data.error = { code: 'MediaExpired', message: 'FLUX 가 성공이라고 했지만 결과 주소를 주지 않아요.' }; }
+    if (data.content?.video_url) flUrlTask.set(urlKeyOf(String(data.content.video_url)), taskId);
+    return { ok: true, data };
+  } catch (e: any) {
+    return { ok: false, status: 502, error: { code: 'network', message: e?.name === 'AbortError' ? 'FLUX 가 제때 답하지 않았어요' : String(e?.message || e) } };
+  } finally { clearTimeout(timer); }
+}
+const flFresh = new Map<string, { at: number; url: string }>();
+async function flFreshUrl(taskId: string, force = false): Promise<string> {
+  if (!flReady() || !FL_TASK_RE.test(taskId)) return '';
+  const c = flFresh.get(taskId);
+  if (c && !force && Date.now() - c.at < 60_000) return c.url;
+  const q = await flQuery(taskId, 10_000);
+  const url = q.ok && q.data?.status === 'succeeded' ? String(q.data?.content?.video_url || '') : '';
+  if (url) flFresh.set(taskId, { at: Date.now(), url });
+  return url;
+}
+// 보관(ncp.ts)이 원본 주소가 죽었다고 하면 — MiniMax · Kling · FLUX 작업만 새 주소를 준다(보관 폴더 이름 = brandOf).
+setSourceRefresher(async (taskId, provider) => (provider === 'minimax' ? mmFreshUrl(taskId, true) : provider === 'kling' ? klFreshUrl(taskId, true) : provider === 'bfl' ? flFreshUrl(taskId, true) : ''));
 
 // Map: BytePlus task id → R2 object keys uploaded for this task.
 // extend_video can carry up to 3 videos, so this is string[] not string.
@@ -902,6 +1007,8 @@ async function startServer() {
   const downloadHostOk = (h: string) => ALLOWED_DOWNLOAD_HOSTS.some(d => h === d || h.endsWith('.' + d)) || ALIBABA_RESULT_HOST.test(h)
     || mmResultHostOk(h) || (!!mmTestHost() && h === mmTestHost())
     || klResultHostOk(h) || (!!klTestHost() && h === klTestHost())
+    // FLUX(26.12.25~) 결과 — delivery.<지역>.bfl.ai(문서: 지역 이름이 바뀔 수 있음). bfl.ai 아래만(점 경계) · 격리 시험은 가짜 서버.
+    || flHostOk(h) || (!!flTestBase() && h === new URL(flTestBase()).hostname)
     || (PERSONAL && (h === ATLAS_RESULT_DOMAIN || h.endsWith('.' + ATLAS_RESULT_DOMAIN) || atlasResultHosts.has(h)));
 
   // ── 원격 응답을 손님에게 흘려 주기(26.12.18~ /api/download · /api/media · /preview 가 같이 쓴다) ──
@@ -984,8 +1091,8 @@ async function startServer() {
       let response = await fetch(url, { signal: up.signal });
       // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 그 작업을 다시 물어 새 주소로 한 번 더(26.12.12~). 이 실행에서 조회로 본 주소만(mmUrlTask).
       if (response.status === 403 || response.status === 410) {
-        const tid = mmUrlTask.get(urlKeyOf(url)), ktid = tid ? '' : klUrlTask.get(urlKeyOf(url));
-        const fresh = tid ? await mmFreshUrl(tid, true) : ktid ? await klFreshUrl(ktid, true) : '';
+        const tid = mmUrlTask.get(urlKeyOf(url)), ktid = tid ? '' : klUrlTask.get(urlKeyOf(url)), ftid = tid || ktid ? '' : flUrlTask.get(urlKeyOf(url));
+        const fresh = tid ? await mmFreshUrl(tid, true) : ktid ? await klFreshUrl(ktid, true) : ftid ? await flFreshUrl(ftid, true) : '';
         if (fresh && fresh !== url) {
           try { if (downloadHostOk(new URL(fresh).hostname)) { try { await response.body?.cancel(); } catch { /* 버림 */ } response = await fetch(fresh, { signal: up.signal }); } } catch { /* 주소가 아니면 처음 답 그대로 */ }
         }
@@ -2043,7 +2150,7 @@ async function startServer() {
   // process.exit(1) 이다. 그래서 known:false 는 '키는 있는데 모르는 키' 하나뿐이다.
   // happywan — 이 팀에 HappyWan 키 · 주소가 왔나(26.12.08~). 없으면 화면이 모델 목록에서 HappyWan 을 숨긴다(팀별 키라 없는 팀이 있다).
   // minimax — 이 팀(개인판은 내 키)에 MiniMax 키가 있나(26.12.12~). 없으면 화면이 MiniMax 두 줄을 숨긴다.
-  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady(), kling: klReady(), klingOpen: klOpen() }) : res.json({
+  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady(), kling: klReady(), klingOpen: klOpen(), bfl: flReady() }) : res.json({
     team: teamName(),
     known: teamName() !== 'UNKNOWN',
     happywan: hwReady(),
@@ -2051,6 +2158,8 @@ async function startServer() {
     kling: klReady(),
     // klingOpen(26.12.17~) — 출시 예정 잠금이 풀렸나. 거짓이면 화면이 Kling 을 '출시 예정'으로만 보인다.
     klingOpen: klOpen(),
+    // bfl(26.12.25~) — 이 팀에 FLUX 키가 있나. 없으면 화면이 FLUX 두 줄을 숨긴다.
+    bfl: flReady(),
   }));
 
   // ── 개인판 내 키(26.10.2005~) ── 회사판에서는 없다. 값은 받기만 하고 돌려주지 않는다(끝 네 글자만).
@@ -2080,7 +2189,7 @@ async function startServer() {
       let changed = false;
       const looksLikeKey = (v: string) => /^[\x21-\x7e]{8,512}$/.test(v);
       for (const w of Array.isArray(b.clear) ? b.clear : []) {
-        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas' && w !== 'minimax' && w !== 'kling') continue;
+        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas' && w !== 'minimax' && w !== 'kling' && w !== 'bfl') continue;
         if ((cur as any)[w]) { delete (cur as any)[w]; changed = true; }
         results[w] = { saved: true, ok: true, message: '지웠어요.' };
       }
@@ -2156,10 +2265,20 @@ async function startServer() {
           else { cur.kling = k; changed = true; results.kling = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 Kling 이 다시 확인해요.` }; }
         }
       }
+      // FLUX(26.12.25~) — 남은 크레딧을 물어 확인(돈 안 듦). 틀린 키만 거절하고, 확인을 못 하면 저장한다(다른 키와 같다).
+      if (typeof b.bfl === 'string' && b.bfl.trim()) {
+        const k = b.bfl.trim();
+        if (!looksLikeKey(k)) results.bfl = { saved: false, ok: false, message: '키 모양이 아니에요 — 공백 · 한글이 섞이지 않았는지 확인해 주세요.' };
+        else {
+          const v = await verifyFlux(k);
+          if (v === 'invalid') results.bfl = { saved: false, ok: false, message: 'BFL 이 이 키를 받지 않아요. 키를 다시 복사해 주세요(dashboard.bfl.ai › API Keys).' };
+          else { cur.bfl = k; changed = true; results.bfl = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 BFL 이 다시 확인해요.` }; }
+        }
+      }
       // 보내는 길 — 키 없이도 바꿀 수 있다(먼저 고르고 키를 넣어도 된다). 같은 값이면 쓰지 않는다.
       if (b.route === 'direct' || b.route === 'atlas') {
         if ((cur.route || 'direct') !== b.route) { cur.route = b.route; changed = true; }
-        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · MiniMax · Kling · Google 키)로 보내요.' };
+        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · MiniMax · Kling · FLUX · Google 키)로 보내요.' };
       }
       if (b.r2 && typeof b.r2 === 'object') {
         const raw = b.r2 as Record<string, unknown>;
@@ -2815,10 +2934,13 @@ async function startServer() {
     const mm = isMmTask(rawId, req.query.provider);
     // Kling(26.12.15~)도 같은 길 — 결과 보관 30일 안이면 다시 물어 새 주소로.
     const kl = !mm && isKlTask(rawId, req.query.provider);
-    const freshOf = (force = false) => mm ? mmFreshUrl(rawId, force) : kl ? klFreshUrl(rawId, force) : Promise.resolve('');
+    // FLUX(26.12.25~)도 — 다시 물어 새 주소로(만료 1시간 뒤에도 주는지는 미확인. 못 받으면 아래 이유 글).
+    const flx = !mm && !kl && isFlTask(rawId, req.query.provider);
+    const freshOf = (force = false) => mm ? mmFreshUrl(rawId, force) : kl ? klFreshUrl(rawId, force) : flx ? flFreshUrl(rawId, force) : Promise.resolve('');
     // MiniMax 주소가 죽었고 새 주소도 못 받음 — 404(화면은 404 를 '남아 있지 않음' 으로 읽는다)에 이유 글을 싣는다(받기 버튼이 토스트로 보인다).
     const mmGone = { error: 'MiniMax 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 작업 기록(7일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'mm_url_expired' };
     const klGone = { error: 'Kling 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 결과 보관(30일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'kl_url_expired' };
+    const flGone = { error: 'FLUX 결과 주소가 만료됐고(완성 뒤 1시간) 새 주소도 받지 못했어요. 남은 것은 첫 장면 이미지예요.', code: 'fl_url_expired' };
     // 보관본이 없다. 이번 실행에서 보관을 포기한 것(원본을 끝내 못 받음)은 '보관 기간이 지남'(404)이 아니다 — 409 archive_gave_up 으로
     // 가른다(26.12.18~). 카드는 '아직 보관하지 못했어요 — 다시 시도' 를 띄우고, 다시 시도는 /rearchive 로 다시 줄 세운다.
     // 보관본은 색인에 있는데 서명을 못 했다(NCP 를 지금 못 씀 — 게이트웨이 쉬는 중 · 오프라인 · 꾸러미 못 읽음) — 만료가 아니다: 503(26.12.18 검수).
@@ -2829,8 +2951,10 @@ async function startServer() {
       if (st === 'gave_up' && !PERSONAL) return res.status(409).set('Cache-Control', 'no-store').json({ error: '아직 보관하지 못했어요 — 원본을 끝내 받지 못했습니다. 다시 시도해 주세요.', code: 'archive_gave_up' });
       return res.status(404).json({ error: 'not archived', code: 'not_archived', archive: st });
     };
-    if (!url && (mm || kl)) url = await freshOf();
-    if (!url) return mm ? res.status(404).json(mmGone) : kl ? res.status(404).json(klGone) : notArchived();
+    if (!url && (mm || kl || flx)) url = await freshOf();
+    // FLUX 는 1시간이면 새 주소를 못 받을 수 있다 — 우리 보관함에 있는 것인데 보관함이 잠시 안 될 뿐이면 '만료' 가 아니라 '잠시 뒤 다시'(503)로 말한다.
+    const flLost = () => (!PERSONAL && [archiveState(indexId), archiveState(taskId)].includes('archived') ? notArchived() : res.status(404).json(flGone));
+    if (!url) return mm ? res.status(404).json(mmGone) : kl ? res.status(404).json(klGone) : flx ? flLost() : notArchived();
 
     // 원격에서 흘려 준다(pumpBody — 손 펌프 · 손님이 끊으면 원격도 · 원격이 끊기면 응답을 부숨 · 30초 멈춤).
     const up = upstreamFor(res, 30_000);
@@ -2839,10 +2963,10 @@ async function startServer() {
       const get = (u: string) => fetch(u, { headers: range ? { Range: range } : {}, signal: up.signal });
       let upstream = await get(url);
       // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 다시 물어 새 주소로 한 번 더.
-      if ((mm || kl) && (upstream.status === 403 || upstream.status === 410)) {
+      if ((mm || kl || flx) && (upstream.status === 403 || upstream.status === 410)) {
         const fresh = await freshOf(true);
         if (fresh && fresh !== url) { try { await upstream.body?.cancel(); } catch { /* 버림 */ } upstream = await get(fresh); }
-        if (upstream.status === 403 || upstream.status === 410) { up.stop(); try { await upstream.body?.cancel(); } catch { /* 버림 */ } return res.status(404).json(mm ? mmGone : klGone); }
+        if (upstream.status === 403 || upstream.status === 410) { up.stop(); try { await upstream.body?.cancel(); } catch { /* 버림 */ } return flx ? flLost() : res.status(404).json(mm ? mmGone : klGone); }
       }
       if (!upstream.ok && upstream.status !== 206) {
         up.stop();
@@ -3810,7 +3934,8 @@ async function startServer() {
       task_id: taskId,
       // MiniMax(26.12.12~)도 같은 탭 · 같은 칸 — provider 로 가른다. 넣은 사진 수(input_image_count)는 MiniMax 만(5장 넘으면 장당 값이 붙는다).
       // Kling(26.12.15~)은 시트 탭 usage_kl — 소리(sound) 칸이 더 있다(트래커_보고_규격.md 3-2-1). HDR(dynamic_range)은 26.12.18~ HappyWan Prime 4K 로 다시 보낸다(아래).
-      provider: t.provider === 'minimax' ? 'minimax' : t.provider === 'kling' ? 'kling' : 'alibaba',
+      // FLUX(26.12.25~)는 시트 탭 usage_bfl(제안 — 트래커가 받을 준비가 된 뒤 배포) — 레퍼런스 개수(ref_count, 단가가 갈린다)와 정산 크레딧(credits — BFL 이 준 값 그대로) 칸이 더 있다.
+      provider: t.provider === 'minimax' ? 'minimax' : t.provider === 'kling' ? 'kling' : t.provider === 'bfl' ? 'bfl' : 'alibaba',
       model: t.hw.model,
       resolution: t.hw.resolution,
       ratio: t.hw.ratio,
@@ -3818,6 +3943,7 @@ async function startServer() {
       output_video_sec: t.hw.outSec,
       ...(t.provider === 'minimax' && t.hw.images !== undefined ? { input_image_count: t.hw.images } : {}),
       ...(t.provider === 'kling' ? { sound: t.hw.sound || 'off' } : {}),
+      ...(t.provider === 'bfl' ? { ref_count: t.hw.refs || 0, ...(t.hw.credits !== undefined ? { credits: t.hw.credits } : {}) } : {}),
       // 26.12.18~ (덧붙임만 — 있던 칸은 그대로) HappyWan 은 dynamic_range(sdr · hdr — 조회 답에 없으면 보낸 값), 짝으로 보낸 것은 pair_id.
       ...(t.provider === 'happywan' ? { dynamic_range: t.hw.dr || (t.hdr ? 'hdr' : 'sdr') } : {}),
       ...(t.pair ? { pair_id: t.pair } : {}),
@@ -3829,8 +3955,10 @@ async function startServer() {
 
   function handleTaskStatus(taskId: string, data: any, via: 'client' | 'sweep' = 'client') {
     // HappyWan · MiniMax(26.12.12~) — 처음 성공을 본 순간 사용량(초)을 디스크에 남기고 보고(위 reportHappyWan — usage_sec). 아래 토큰 보고는 시댄스만.
-    const isHw = taskToProject.get(taskId)?.provider === 'happywan' || taskToProject.get(taskId)?.provider === 'minimax' || taskToProject.get(taskId)?.provider === 'kling';
-    if (!PERSONAL && isHw && data?.status === 'succeeded' && !reportedTasks.has(taskId)) {
+    const isHw = taskToProject.get(taskId)?.provider === 'happywan' || taskToProject.get(taskId)?.provider === 'minimax' || taskToProject.get(taskId)?.provider === 'kling' || taskToProject.get(taskId)?.provider === 'bfl';
+    // FLUX — 끝났는데 결과 주소가 비어 온 것(no_url)도 값은 청구됐다. 하루를 기다려도 주소가 안 와 닫을 때(expired) 적는다 — 먼저 적으면 서버 확인이
+    // '보고 끝' 으로 보고 더 묻지 않아, 화면이 꺼진 사이 주소가 나와도 보관하지 못한다(12/25 검수).
+    if (!PERSONAL && isHw && (data?.status === 'succeeded' || (data?.no_url && data?.hw && data?.status === 'expired')) && !reportedTasks.has(taskId)) {
       if (!taskToProject.get(taskId)?.hw && data?.hw) markTask(taskId, { hw: data.hw });
       reportHappyWan(taskId);
     }
@@ -3897,7 +4025,9 @@ async function startServer() {
     // 매핑은 지우지 않는다 — 보고 · 끝 표시를 남기고 14일 TTL 이 치운다(TaskProject 주석). 성공인데 usage 가 아직 없으면
     // 아무 표시도 하지 않는다 — 다음 조회(화면 또는 서버 확인)가 보고한다.
     const st = typeof data?.status === 'string' ? data.status : '';
-    if (st && st !== 'succeeded' && st !== 'queued' && st !== 'running' && !taskToProject.get(taskId)?.done) markTask(taskId, { done: true });
+    // 보고할 값(hw)이 있는데 트래커가 아직 못 받은 것은 닫지 않는다 — 닫으면 서버 확인이 다시 보내지 않아 시트 줄을 잃는다(FLUX no_url 만료).
+    const tp = taskToProject.get(taskId);
+    if (st && st !== 'succeeded' && st !== 'queued' && st !== 'running' && !tp?.done && !(tp?.hw && !tp.reported)) markTask(taskId, { done: true });
 
   }
   // 화면이 마지막으로 그 작업을 물은 때 — 묻고 있는 작업은 서버가 따로 확인하지 않는다(BytePlus 호출을 두 배로 늘리지 않게).
@@ -3959,6 +4089,26 @@ async function startServer() {
               continue;
             }
             if (q.data.status === 'succeeded' && !t.reported) console.log(`[Tracker] 화면이 묻지 않던 Kling 작업 ${taskId} 를 서버가 확인해 보고`);
+            handleTaskStatus(taskId, q.data, 'sweep');
+          } catch { /* 다음 확인에 */ }
+          continue;
+        }
+        // FLUX(26.12.25~) — MiniMax 와 같은 규칙. 없는 작업은 flQuery 가 하루 뒤 만료로 닫는다.
+        if (t.provider === 'bfl') {
+          if (t.hw) {
+            if (hwResendLeft > 0 && ((t.reportTries || 0) < 20 || sweepRound % 10 === 0)) { hwResendLeft--; reportHappyWan(taskId); }
+            continue;
+          }
+          if (!flReady()) continue;
+          try {
+            const q = await flQuery(taskId, 8_000);
+            if (!q.ok) {
+              const s = q.status || 0;
+              // 키 · 잔액 · 한도 · 시간 초과는 작업이 없다는 뜻이 아니다 — 고쳐지면 다시 묻는다.
+              if (s >= 400 && s < 500 && ![402, 408, 429].includes(s) && !flKeyBad(s, String((q.error as any)?.message || '')) && now - (taskProjectAt.get(taskId) || 0) > FL_KEEP_MS) markTask(taskId, { done: true });
+              continue;
+            }
+            if (q.data.status === 'succeeded' && !t.reported) console.log(`[Tracker] 화면이 묻지 않던 FLUX 작업 ${taskId} 를 서버가 확인해 보고`);
             handleTaskStatus(taskId, q.data, 'sweep');
           } catch { /* 다음 확인에 */ }
           continue;
@@ -4377,6 +4527,128 @@ async function startServer() {
     const id = String(req.params.id || '');
     if (!KL_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
     res.status(409).json({ error: { code: 'KlingNoCancel', message: 'Kling 은 만든 작업을 취소할 수 없어요(취소 API 가 없음) — 끝날 때까지 진행되고 값이 청구돼요. 카드는 계속 확인해요.' } });
+  });
+
+  // ── FLUX 길 (26.12.25~ — src/lib/flux.ts) ─────────────────────────────────────────────────────────────
+  // MiniMax 와 같은 짜임: 화면은 시댄스 보내기 길 그대로(요청 몸통만 flPayload) · 서버는 문서에 있는 칸만 골라(flSendBody) 키를 붙여 넘기고 응답을 BytePlus 모양으로(flNormalize).
+  // 만들기 POST /v1/flux-3.1-video → { id, polling_url, cost }. fetchUnlessSent 로 한 번만 — 보내던 중 끊기면 다시 보내지 않는다(같은 요청을 거르는 번호가 없어 두 번 과금된다).
+  // 429 는 동시 한도(작업이 안 생김) — 그대로 돌려주면 화면이 줄에 세워 다시 보낸다(send-request busy). 취소 API 는 없다(아래 DELETE 가 409 로 답한다).
+  const flSeen = new Map<string, { at: number; data: any }>();
+  // 개인판에는 보관함(NCP)이 없다 — 결과 주소가 1시간이면 죽으므로 처음 성공을 본 순간 이 PC 캐시에 한 벌 받아 둔다. 재생 · 받기(/api/media)가 맨 먼저 찾는 자리다(다른 캐시처럼 30일 뒤 정리).
+  const keepingLocal = new Set<string>();
+  async function keepLocalCopy(taskId: string, url: string): Promise<void> {
+    const out = path.join(CACHE_DIR, `${taskId}.mp4`), part = `${out}.part`;
+    if (!url || keepingLocal.has(taskId) || fs.existsSync(out)) return;
+    keepingLocal.add(taskId);
+    try {
+      for (let i = 0; i < 3; i++) {
+        if (i) await new Promise((r) => setTimeout(r, 3000 * i));
+        try {
+          const r = await fetch(i ? (await flFreshUrl(taskId, true)) || url : url, { signal: AbortSignal.timeout(10 * 60_000) });
+          if (!r.ok || !r.body) { try { await r.body?.cancel(); } catch { /* 버림 */ } throw new Error(`HTTP ${r.status}`); }
+          const want = Number(r.headers.get('content-length')) || 0;
+          let got = 0;
+          const fh = await fs.promises.open(part, 'w');
+          const rd = (r.body as any).getReader();
+          try { for (;;) { const { done, value } = await rd.read(); if (done) break; await fh.write(value); got += value.length; } } finally { await fh.close(); }
+          if (!got || (want && got !== want)) throw new Error(`${got}/${want}B`);
+          await fs.promises.rename(part, out);
+          console.log(`[FLUX] 이 PC 에 받아 둠 ${taskId} (${(got / 1048576).toFixed(1)}MB)`);
+          return;
+        } catch (e: any) { console.warn(`[FLUX] 받아 두기 실패 ${taskId}: ${String(e?.message || e).replace(/https?:\/\/\S+/g, '(주소)').slice(0, 160)}`); }
+      }
+    } finally { keepingLocal.delete(taskId); fs.promises.unlink(part).catch(() => { /* 없음 */ }); }
+  }
+  app.post('/api/bfl/tasks', async (req, res) => {
+    const psIn = findPowerShellObject(req.body);
+    if (psIn) return res.status(400).json({ error: { message: `${psIn} 칸이 PowerShell 객체입니다 — 글자로 보내 주세요. ${POWERSHELL_HINT}`, code: 'powershell_object' }, charged: 'none' });
+    const { project: billingProject, project_id: rawProjectId, fl_in_sec: rawInSec, ...body } = (req.body && typeof req.body === 'object') ? req.body : {} as any;
+    const billingProjectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
+    const model = String(body?.model || '');
+    if (!FL_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `FLUX 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
+    { const rr = personalRouteRefusal('direct'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
+    if (!flReady()) return res.status(409).json({ error: { code: 'no_bfl_key', message: PERSONAL ? '설정 › 내 키 에서 본인 FLUX(BFL) API 키를 넣어 주세요.' : '이 팀에는 FLUX 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
+    const made = flSendBody(model, body, Number(rawInSec));
+    if (!made.send || !made.req) return res.status(400).json({ error: { code: 'bad_request', message: made.error || 'FLUX 로 보낼 수 없는 요청이에요.' }, charged: 'none' });
+    const send = made.send, fl: FlReq = made.req;
+    const gate = await billingGate(billingProject, billingProjectId, model, fl.res);
+    if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
+    const text = JSON.stringify(send);
+    if (Buffer.byteLength(text) > 64 * 1024 * 1024) return res.status(413).json({ error: { code: 'too_large', message: '요청이 64MB 를 넘어요.' }, charged: 'none' });
+    try {
+      const create = () => fetchUnlessSent(() => fetch(`${flBase()}${FL_PATH}`, {
+        method: 'POST', redirect: 'manual',
+        headers: { 'Content-Type': 'application/json', accept: 'application/json', 'x-key': flKey() },
+        body: text,
+      }));
+      let response = await create();
+      let raw = await response.text();
+      let j: any = null; try { j = JSON.parse(raw); } catch { /* 아래 */ }
+      // 키가 틀렸다(401 · 403 · 422 'Invalid API key format') — 게이트웨이에서 바꿨을 수 있다. 작업이 안 생기므로 새 키로 다시 보내도 두 번 만들어지지 않는다.
+      if (!response.ok && flKeyBad(response.status, flErrorMessage(j)) && await refreshKeys(`FLUX ${response.status}`) && flReady()) {
+        response = await create();
+        raw = await response.text();
+        j = null; try { j = JSON.parse(raw); } catch { /* 아래 */ }
+      }
+      const taskId = typeof j?.id === 'string' ? j.id : '';
+      if (!response.ok || !FL_TASK_RE.test(taskId)) {
+        const said = flErrorMessage(j);
+        const charged = flCreateCharged(response.ok || response.status < 400 ? 200 : response.status);
+        console.warn(`[FLUX] 만들기 실패 HTTP ${response.status} ${(said || raw).slice(0, 200)}`);
+        const plain = j ? '' : raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+        return res.status(response.status >= 400 ? response.status : 502).json({
+          error: { code: `fl_${response.status}`, message: said || (response.ok ? '작업 번호를 읽지 못했어요 — 만들어졌는지 몰라요. 다시 만들기 전에 확인해 주세요.' : plain || `HTTP ${response.status}`) },
+          charged,
+        });
+      }
+      const poll = flPollUrlOk(j?.polling_url, flTestBase()) ? String(j.polling_url) : '';
+      if (!poll) console.warn(`[FLUX] 조회 주소를 못 씀(${(() => { try { return new URL(String(j?.polling_url || '')).host; } catch { return '없음'; } })()}) — 기본 조회 주소로 물음`);
+      const urls = [send.start_frame, ...(Array.isArray(send.references) ? (send.references as any[]).map(r => r?.url) : [])];
+      const keys = urls.filter((u: any): u is string => typeof u === 'string' && isR2Url(u)).map((u) => extractR2Key(u)).filter((k: any): k is string => !!k);
+      if (keys.length) {
+        taskToR2Keys.set(taskId, keys);
+        for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
+      }
+      // 보낸 값 · 조회 주소를 답하기 전에 디스크로 — 조회 답에는 해상도 · 길이가 없어 이것이 없으면 시트에 적을 수 없다.
+      { const pair = pairOf(req);
+        taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'bfl', model, fl: { ...fl, ...(poll ? { poll } : {}) }, ...(pair ? { pair } : {}) }); }
+      taskProjectAt.set(taskId, Date.now());
+      saveTaskProjects();
+      console.log(`[FLUX] 만듦 ${taskId} (${model} · ${fl.res} · ${fl.dur}초 · 레퍼런스 ${fl.refs} · 접수 크레딧 ${j?.cost ?? '-'} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
+      res.json({ id: taskId, status: 'queued', provider: 'bfl' });
+    } catch (error: any) {
+      console.error('[FLUX] 만들기 오류:', error?.message || error);
+      const net = error?.message === 'fetch failed' || error?.name === 'TypeError';
+      const msg = neverSent(error) ? `FLUX 에 연결하지 못했어요(${error?.cause?.code || '연결 실패'}) — 요청이 나가지 않아 과금이 없어요. 인터넷을 확인하고 재생성(✦)하세요.`
+        : net ? `FLUX 에 보내는 중 연결이 끊겨 답을 받지 못했어요(${error?.cause?.code || '끊김'}) — 요청이 들어갔다면 과금됐을 수 있어요. 다시 만들기 전에 필요한지 확인해 주세요.`
+        : String(error?.message || error);
+      res.status(500).json({ error: msg, ...(neverSent(error) ? { charged: 'none' } : { charged: 'unknown' }) });
+    }
+  });
+
+  app.get('/api/bfl/tasks/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!FL_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    // 이 PC 가 다른 회사로 보낸 작업이면 손대지 않는다.
+    if (taskToProject.has(id) && taskToProject.get(id)?.provider !== 'bfl') return res.status(409).json({ error: { code: 'wrong_provider', message: 'FLUX 작업이 아니에요.' } });
+    if (!flReady()) return res.status(503).json({ error: { code: 'no_bfl_key', message: 'FLUX 키가 없어 확인하지 못했어요(다음 확인에 다시).' } });
+    lastClientPoll.set(id, Date.now());
+    const seen = flSeen.get(id);
+    if (seen && Date.now() - seen.at < 15_000) return res.json(seen.data);
+    const q = await flQuery(id, 7000, typeof req.query.model === 'string' ? req.query.model : '');
+    if (!q.ok) return res.status(q.status && q.status >= 400 ? q.status : 502).json({ error: q.error });
+    handleTaskStatus(id, q.data);
+    const { hw: _hw, no_url: _nu, ...forClient } = q.data;
+    if (PERSONAL && forClient.status === 'succeeded') void keepLocalCopy(id, String(forClient.content?.video_url || ''));
+    if (forClient.status === 'queued' || forClient.status === 'running') flSeen.set(id, { at: Date.now(), data: forClient }); else flSeen.delete(id);
+    res.json(forClient);
+  });
+
+  // 취소 — BFL 에는 취소 API 가 없다(OpenAPI 전체 경로 확인). 카드는 계속 묻고, 끝나면 값이 청구된다 — 화면(store cancelTask)이 이 글을 토스트로 보인다.
+  app.delete('/api/bfl/tasks/:id', (req, res) => {
+    const id = String(req.params.id || '');
+    if (!FL_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    res.status(409).json({ error: { code: 'FluxNoCancel', message: 'FLUX 는 만든 작업을 취소할 수 없어요(취소 API 가 없음) — 끝날 때까지 진행되고 값이 청구돼요. 카드는 계속 확인해요.' } });
   });
 
   // ── MiniMax 길 (26.12.12~ — src/lib/minimax.ts) ─────────────────────────────────────────────────────────────

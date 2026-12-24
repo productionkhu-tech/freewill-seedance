@@ -4,6 +4,7 @@ import { PERSONAL } from './edition';
 import { brandOf } from './model-access';
 import { MM_REFUSED_CODES } from './minimax';
 import { KL_REFUSED_CODES } from './kling';
+import { flKeyBad } from './flux';
 
 const ASSET_GONE_RE = /asset\s+asset-[A-Za-z0-9._-]+\s+is\s+not\s+found/i;
 
@@ -55,6 +56,7 @@ export function translateError(error: string, ctx?: { hasAsset?: boolean; model?
   if (ctx?.model && brandOf(ctx.model) === 'alibaba') return hwErrorText(error);
   if (ctx?.model && brandOf(ctx.model) === 'minimax') return mmErrorText(error);
   if (ctx?.model && brandOf(ctx.model) === 'kling') return klErrorText(error);
+  if (ctx?.model && brandOf(ctx.model) === 'bfl') return flErrorText(error);
   // 에셋을 썼는데 '못 받음 · 잘못된 값' 류로 거절되면 흔한 원인을 덧붙인다(정확한 문구는 아직 본 적 없음 — 단정하지 않는다).
   // 좁게: 에셋 · 레퍼런스 주소(…_url) · 리소스를 말하는 오류만 — 비율 · 길이 · 4K 같은 다른 거절에는 붙이지 않는다.
   const assetHint = ctx?.hasAsset && !ASSET_GONE_RE.test(error) && /asset|_url|resource|not found|NotFound|permission|Forbidden|access denied/i.test(error)
@@ -282,6 +284,43 @@ export function klErrorText(error: string, personal: boolean = PERSONAL): string
   }
   if (/Failed to fetch|NetworkError/.test(e)) return '네트워크 오류: 이 PC 의 앱 서버에 닿지 않았어요 — 앱 · 인터넷을 확인해 주세요. 다시 보내기 전에 카드 · 차감 내역을 확인해 주세요.';
   if (/^[A-Za-z][\w.]*(: |$)/.test(e)) return `Kling 오류(모르는 모양) — ${KL_BILL_ASK}.\n(원문: ${e.slice(0, 300)})`;
+  return e;
+}
+
+// ── FLUX(26.12.25~) 오류 — MiniMax · Kling 과 같은 짜임. BFL 은 오류 코드가 없어 HTTP 번호와 원문 글로 가른다 ──
+//   fl_<HTTP>: 글        만들기 · 조회 거절(detail) — 만들기 4xx(408 빼고)면 작업이 안 생겼다.
+//   fltask_input_moderated · output_moderated · failed: 글   작업은 생겼고 끝이 실패 — 실패 · 검수에 걸린 작업은 청구하지 않는다(bfl.ai/pricing).
+//   앱 코드: no_bfl_key · TaskNotFound · MediaExpired · fl_url_expired · FluxNoCancel · bad_model · bad_request …(서버가 한국어 글을 같이 싣는다).
+const FL_BILL_NONE = '만들기 전에 거절 — 과금 없음';
+const FL_BILL_ASK = '과금 여부는 BFL 사용 내역으로 확인';
+export function flErrorText(error: string, personal: boolean = PERSONAL): string {
+  const e = String(error || '').trim();
+  if (!e) return `FLUX 오류(내용 없음) — ${FL_BILL_ASK}해 주세요.`;
+  if (/no_bfl_key/.test(e)) return personal ? 'FLUX 키가 없어요 — 설정 › 내 키 에서 본인 FLUX(BFL) 키를 넣어 주세요(보내지 않아 과금 없음).' : '이 팀에는 FLUX 키가 아직 없어요 — 관리자에게 알려 주세요(보내지 않아 과금 없음).';
+  if (/^TaskNotFound\b/.test(e)) return `FLUX 에서 이 작업을 더는 찾을 수 없어요 — 작업 기록이 지워졌거나 키가 다른 계정으로 바뀌었어요. 그 안에 끝났다면 과금됐을 수 있어요(${FL_BILL_ASK}).`;
+  if (/^MediaExpired\b/.test(e)) return `${e.replace(/^\w+: /, '')} — 성공한 작업이라 과금됐을 수 있어요(${FL_BILL_ASK}).`;
+  if (/^fl_url_expired\b/.test(e)) return e.replace(/^fl_url_expired: ?/, '') || 'FLUX 결과 주소가 만료됐고 새 주소를 받지 못했어요.';
+  const app = /^(route_mismatch|keys_pending|bad_model|bad_request|powershell_object|too_large|wrong_provider|bad_id|Flux\w*): ([\s\S]+)$/.exec(e);
+  if (app) return app[2];
+  const t = /^fltask_(\w+): ?([\s\S]*)$/.exec(e);
+  if (t) {
+    const raw = t[2].trim(), rawLine = raw ? `\n(FLUX: ${raw})` : '';
+    if (t[1] === 'input_moderated') return `넣은 내용(프롬프트 · 레퍼런스)이 FLUX 검수에 걸렸어요 — 과금 없음.\n프롬프트나 레퍼런스를 바꿔 다시 보내 주세요. 실존 인물 · 미성년자 사진은 막힐 수 있어요.${rawLine}`;
+    if (t[1] === 'output_moderated') return `만들어진 영상이 FLUX 검수에 걸렸어요 — 과금 없음.\n프롬프트나 레퍼런스를 바꿔 다시 만들어 주세요 — 다시 만들면 달라질 수 있어요.${rawLine}`;
+    return `FLUX 가 생성에 실패했어요 — 실패한 작업은 과금하지 않아요.\n다시 만들어 주세요. 되풀이되면 레퍼런스 영상 · 오디오 수나 길이를 줄여 주세요(한 번에 다룰 수 있는 양을 넘으면 실패해요).${rawLine}`;
+  }
+  const h = /^fl_(\d{3}): ?([\s\S]*)$/.exec(e);
+  if (h) {
+    const s = Number(h[1]), raw = h[2].trim(), rawLine = `\n(FLUX HTTP ${s}${raw ? `: ${raw.slice(0, 300)}` : ''})`;
+    if (s === 402) return `FLUX 크레딧이 모자라요 — ${FL_BILL_NONE}.\n${personal ? 'BFL 콘솔에서 크레딧을 충전한 뒤 다시 보내 주세요.' : '관리자에게 알려 주세요(BFL 크레딧 충전).'}${rawLine}`;
+    if (flKeyBad(s, raw)) return `FLUX 가 이 키를 받지 않아요 — ${FL_BILL_NONE}.\n${personal ? '설정 › 내 키 에서 FLUX 키를 다시 넣어 주세요.' : '앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.'}${rawLine}`;
+    if (s === 429) return `FLUX 동시 작업이 꽉 찼어요 — ${FL_BILL_NONE}.\n돌던 작업이 끝난 뒤 다시 보내 주세요.${rawLine}`;
+    if (s === 400 || s === 422) return `FLUX 가 값이 맞지 않는다고 거절했어요 — ${FL_BILL_NONE}.\n해상도 · 길이 · 비율 · 레퍼런스를 확인해 주세요(아래 원문이 어느 값인지 말해요).${rawLine}`;
+    if (s >= 400 && s < 500 && s !== 408) return `FLUX 가 요청을 받지 않았어요 — ${FL_BILL_NONE}.${rawLine}`;
+    return `${s === 200 ? 'FLUX 가 작업 번호 없이 답했어요' : 'FLUX 서버가 답을 못 했어요'} — 작업이 생겼는지 몰라요(${FL_BILL_ASK} · 바로 다시 보내지 말 것).${rawLine}`;
+  }
+  if (/Failed to fetch|NetworkError/.test(e)) return '네트워크 오류: 이 PC 의 앱 서버에 닿지 않았어요 — 앱 · 인터넷을 확인해 주세요. 다시 보내기 전에 카드를 확인해 주세요.';
+  if (/^[A-Za-z][\w.]*(: |$)/.test(e)) return `FLUX 오류(모르는 모양) — ${FL_BILL_ASK}.\n(원문: ${e.slice(0, 300)})`;
   return e;
 }
 

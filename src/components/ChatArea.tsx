@@ -11,16 +11,17 @@ import { RevealSourceButton, REVEAL_ON_THUMB } from './RevealSource';
 import { findSourcePath, sourcePathOf } from '../lib/source-path';
 import { Send, Loader2, AlertCircle, Play, UploadCloud, Video, Music, Image as ImageIcon, Download, RefreshCw, X, Trash2, Search, LayoutGrid, ArrowUp, ArrowDown, Eye, ChevronDown, ChevronUp, Copy, Check, FolderOpen, Sparkles, Star, ArrowLeftRight, ClipboardCopy, ImageDown, ShieldCheck, Hourglass } from 'lucide-react';
 import { PICKABLE_MODELS, modelExtendAddRange, modelMediaShape } from '../store';
-import { dualFit, dualPickable, modelHdrAt, dualPickFromSent, durationLockedFor } from '../store';
+import { dualFit, dualPickable, modelHdrAt, dualPickFromSent, durationLockedFor, providerKeyOn, providerKeySig } from '../store';
 import type { DualPick } from '../store';
 import { getAssetNames, getPlainText, OMNI_TASK_LABELS, sendRequest, attachFilesTo, projectAssetSink, memoryAssetSink, attachAssetRefTo } from '../lib/send-request';
-import { sendDual } from '../lib/send-request';
+import { sendDual, WAIT_CANCELED_TEXT } from '../lib/send-request';
 import { agentSettings, buildAgentManual, AGENT_COMMANDS, AGENT_FEATURES } from '../lib/agent-inbox';
 import { visibleProjectIds } from '../lib/split';
 import { PERSONAL } from '../lib/edition';
 import { isAtlasTaskId, atlasDraftCompletePayload, ATLAS_MEDIA_KEEP_MS } from '../lib/atlas';
 import { MM_KEEP_MS } from '../lib/minimax';
 import { KL_KEEP_MS } from '../lib/kling';
+import { FL_URL_MS } from '../lib/flux';
 import { refreshPersonalKeyStatus } from '../lib/personal-keys';
 import { isAssetUri, imgSrcOk, assetLabel } from '../lib/byteplus-asset';
 import { translateError, byteplusErrorText, faceBlock } from '../lib/translate-error';
@@ -1023,9 +1024,11 @@ const flagsOf = (m: any) => ({ ...(m?.canceled ? { canceled: m.canceled } : {}),
 const waitingOf = (m: any) => (m?.status === 'queued' && !m.taskId && m.bpFix
   ? (m.bpFix.kind === 'busy' ? { waiting: 'queue_full', tries: m.bpFix.tries || 1 } : { waiting: 'certifying' }) : {});
 // 기다리는 카드 취소 — 카드의 '취소' 단추와 에이전트 card.cancel 이 같이 쓴다. 기다리던 쪽(자동 인증 · 대기열 줄)은 카드가 failed 인 것을 보고 더 보내지 않는다.
+// 줄에서 막 다시 묻는 중(bpFix.sending)이면 이미 받아졌을 수 있다 — '과금 없음' 이라고 하지 않는다. 답이 오면 send-request waitTurn 이 고쳐 적는다(받아졌으면 카드가 이어진다).
 const cancelWaitingCard = (projectId: string, m: any) => useAppStore.getState().updateMessage(projectId, m.id, {
-  status: 'failed', content: '취소함', bpFix: undefined, endTime: Date.now(), canceled: 'waiting', charged: 'none',
-  error: m.bpFix?.kind === 'busy' ? '대기열을 기다리다 취소했어요 — 보내지 않았어요(거절된 요청은 과금이 없어요).' : '자동 인증 중에 취소했어요 — 다시 보내지 않았어요.',
+  status: 'failed', content: '취소함', bpFix: undefined, endTime: Date.now(), canceled: 'waiting', charged: m.bpFix?.sending ? 'unknown' : 'none',
+  error: m.bpFix?.sending ? '대기열에서 다시 보내는 순간에 취소했어요 — 이미 받아졌으면 카드가 저절로 이어지고 과금돼요. 아니면 더 보내지 않아요.'
+    : m.bpFix?.kind === 'busy' ? WAIT_CANCELED_TEXT : '자동 인증 중에 취소했어요 — 다시 보내지 않았어요.',
 } as any);
 const agentCards = (projectId: string, ids: string[]) => {
   const msgs = useAppStore.getState().projects.find(p => p.id === projectId)?.messages || [];
@@ -1091,14 +1094,11 @@ const agentResolveProject = (projectId: unknown, name: unknown, what = '보낼 �
 let agentWaitingPrev: Record<string, number> = {};
 
 // 에이전트 설명서(src/lib/agent-inbox.ts) — 모듈 상수에서 만들므로 한 번만 만든다(바뀌려면 앱을 다시 켜야 한다).
-// 예외: 팀의 HappyWan 키 여부(happywanOn — 켠 뒤 /api/team 이 늦게 알려 준다)가 바뀌면 다시 만든다. 설명서 버전이 바뀌어 에이전트가 다시 읽는다.
-// MiniMax 키 여부(minimaxOn, 26.12.12~)도 같다.
-// Kling 키 여부(klingOn, 26.12.15~)도 같다.
-let agentManualCache: { hw: boolean; mm: boolean; kl: boolean; m: ReturnType<typeof buildAgentManual> } | null = null;
+// 예외: 회사마다의 키 여부(켠 뒤 /api/team 이 늦게 알려 준다) · 보내는 길이 바뀌면 다시 만든다(store providerKeySig). 설명서 버전이 바뀌어 에이전트가 다시 읽는다.
+let agentManualCache: { sig: string; m: ReturnType<typeof buildAgentManual> } | null = null;
 const agentManual = () => {
-  // kl 은 키와 출시 예정 잠금(26.12.17~ klingOpen)을 같이 본다 — 잠금이 풀리면 설명서를 다시 만든다.
-  const hw = useAppStore.getState().happywanOn, mm = useAppStore.getState().minimaxOn, kl = useAppStore.getState().klingOn && useAppStore.getState().klingOpen;
-  if (!agentManualCache || agentManualCache.hw !== hw || agentManualCache.mm !== mm || agentManualCache.kl !== kl) agentManualCache = { hw, mm, kl, m: buildAgentManual(__APP_VERSION__) };
+  const sig = providerKeySig(useAppStore.getState());
+  if (agentManualCache?.sig !== sig) agentManualCache = { sig, m: buildAgentManual(__APP_VERSION__) };
   return agentManualCache.m;
 };
 
@@ -1222,8 +1222,10 @@ async function capturePoster(video: HTMLVideoElement, m: { taskId?: string; used
  * 카드마다 1초씩 헛돈다. 확실히 만료된 것은 시도조차 하지 않고 안내를 띄운다.
  * 여유를 두고 20시간으로 잡는다: 경계 근처의 것은 한 번 시도해 보는 편이 낫다.
  */
-export function originMaybeAlive(m: { endTime?: number; timestamp?: number; taskId?: string }): boolean {
+export function originMaybeAlive(m: { endTime?: number; timestamp?: number; taskId?: string; usedSettings?: { model?: string } }): boolean {
   const at = m.endTime || m.timestamp || 0;
+  // FLUX(26.12.25~) 결과 주소는 1시간뿐이다 — 그 뒤에는 서버(/api/media)가 보관본이나 새 주소로.
+  if (modelProvider(m.usedSettings?.model || '') === 'bfl') return at > 0 && Date.now() - at < FL_URL_MS - 5 * 60_000;
   // Atlas Cloud 결과(작업 번호 atlas-…, 개인판 26.12.9~)는 만든 때부터 14일 남는다(Atlas 문서 data-retention) — 하루 여유를 둔 13일.
   return at > 0 && Date.now() - at < (isAtlasTaskId(m.taskId) ? ATLAS_MEDIA_KEEP_MS : 20 * 60 * 60 * 1000);
 }
@@ -1520,18 +1522,20 @@ export async function downloadClip(msgId: string, videoUrl: string, taskId: stri
     const mmCard = modelProvider(msgModel) === 'minimax';
     // Kling(26.12.15~)도 같은 길 — 결과 보관 30일 안이면 서버가 다시 물어 새 주소로.
     const klCard = modelProvider(msgModel) === 'kling';
-    const src = PERSONAL ? (mmCard ? (msg && mmMaybeAlive(msg) ? masterSrc : '') : klCard ? (msg && klMaybeAlive(msg) ? masterSrc : '') : videoUrl.startsWith('/') || (msg && originMaybeAlive(msg)) ? videoUrl : '') : (masterSrc || videoUrl);
+    // FLUX(26.12.25~)도 — 결과 주소가 1시간이라 늘 서버를 거친다(회사판은 보관본 · 개인판은 이 PC 에 받아 둔 사본). 없으면 서버가 까닭을 말한다.
+    const flCard = modelProvider(msgModel) === 'bfl';
+    const src = PERSONAL ? (mmCard ? (msg && mmMaybeAlive(msg) ? masterSrc : '') : klCard ? (msg && klMaybeAlive(msg) ? masterSrc : '') : flCard ? masterSrc : videoUrl.startsWith('/') || (msg && originMaybeAlive(msg)) ? videoUrl : '') : (masterSrc || videoUrl);
     if (!src) {
       window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `이 영상은 ${isAtlasTaskId(msg?.taskId) ? 'Atlas 보관 기간(14일)' : mmCard ? 'MiniMax 작업 기록 기간(7일)' : klCard ? 'Kling 결과 보관 기간(30일)' : '24시간 링크'}이 지나 받을 수 없어요 — 남은 것은 첫 장면 이미지예요.`, ok: false } }));
       pendingReveal.delete(filename);
       return;
     }
     // MiniMax 카드(26.12.12~): 받기 전에 1바이트만 물어본다 — 주소가 죽었고 새 주소도 못 받으면(서버 404 + 이유 글) Electron 받기는 '중단됨' 만 남기므로 그 이유를 토스트로.
-    if ((mmCard || klCard) && src.startsWith('/')) {
+    if ((mmCard || klCard || flCard) && src.startsWith('/')) {
       const probe = await fetch(src, { headers: { Range: 'bytes=0-0' } }).catch(() => null);
       if (!probe || (!probe.ok && probe.status !== 206)) {
         const why = probe ? String((await probe.json().catch(() => null))?.error || `HTTP ${probe.status}`) : '앱 서버에 닿지 않았어요.';
-        window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `${klCard ? 'Kling' : 'MiniMax'} 영상을 받지 못했어요 — ${why}`, ok: false } }));
+        window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `${klCard ? 'Kling' : flCard ? 'FLUX' : 'MiniMax'} 영상을 받지 못했어요 — ${why}`, ok: false } }));
         pendingReveal.delete(filename);
         return;
       }
@@ -2031,7 +2035,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
               {/* 막혀서 자동으로 고치는 중(26.11.24~, send-request recover) — 끝나면 이 카드로 다시 보낸다. 취소하면 다시 보내지 않는다. */}
               {(msg as any).bpFix && (() => {
                 const fx = (msg as any).bpFix as { kind: 'face' | 'gone' | 'busy'; label: string; tries?: number };
-                const busy = fx.kind === 'busy';   // BytePlus 대기열이 꽉 참(26.11.25~ lib/busy-line)
+                const busy = fx.kind === 'busy';   // BytePlus 대기열이 꽉 참(26.11.25~ lib/busy-line) · FLUX 동시 작업이 꽉 참(26.12.25~)
                 return (
                   // 정렬(26.11.25~): 아이콘 · 제목 첫 줄 · 취소가 한 줄, 둘째 글은 제목과 같은 왼쪽. 창이 아니라 배너 자신의 폭(@container)으로 바뀐다 — 나누면 74px 까지 좁아진다.
                   // 좁으면(20rem 미만) 취소가 글 아래로 내려오고, 아주 좁으면(9rem 미만) 설명은 접는다. 테두리는 안쪽(ring-inset) — border 면 아래 줄과 1px 어긋난다.
@@ -2039,7 +2043,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
                     <div className="grid grid-cols-[16px_minmax(0,1fr)] @xs:grid-cols-[16px_minmax(0,1fr)_auto] gap-x-2 items-start @max-[9rem]:block">
                       <span className="h-5 flex items-center @max-[9rem]:hidden">{busy ? <Hourglass size={16} className="shrink-0" /> : <ShieldCheck size={16} className="shrink-0" />}</span>
                       <p title={fx.label} className="font-medium leading-5 break-keep [overflow-wrap:anywhere]">
-                        {busy ? 'BytePlus 대기열이 꽉 차서 자리가 나길 기다려요' : fx.kind === 'face' ? '실사 얼굴이 걸려 ' : null}{/* 좁으면 파일 이름만 한 줄로 줄인다(전체는 title) — 긴 이름이 수십 줄을 먹지 않게 */}
+                        {busy ? (modelProvider(msg.usedSettings?.model || '') === 'bfl' ? 'FLUX 동시 작업이 꽉 차서 자리가 나길 기다려요' : 'BytePlus 대기열이 꽉 차서 자리가 나길 기다려요') : fx.kind === 'face' ? '실사 얼굴이 걸려 ' : null}{/* 좁으면 파일 이름만 한 줄로 줄인다(전체는 title) — 긴 이름이 수십 줄을 먹지 않게 */}
                         <span className="@max-xs:inline-block @max-xs:max-w-full @max-xs:truncate @max-xs:align-bottom">{fx.label}</span>
                         {busy ? null : fx.kind === 'face' ? ` ${fx.label.startsWith('[Video') ? '영상' : '사진'}을 BytePlus 에 인증하는 중이에요` : ' 의 에셋이 BytePlus 에서 지워져 다시 등록하는 중이에요'}
                       </p>
@@ -2080,7 +2084,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
                 <p className="font-medium">생성 실패</p>
                 {(() => {
                   // 얼굴 자동 인증 · 에셋 안내는 BytePlus 직통 것 — HappyWan · Atlas 카드(개인판 26.12.9~)에는 띄우지 않는다(그 길엔 'URL / Asset ID' 칸도 없다).
-                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' || modelProvider(msg.usedSettings?.model || '') === 'minimax' || modelProvider(msg.usedSettings?.model || '') === 'kling' || isAtlasTaskId(msg.taskId) || (msg as any).via === 'atlas' ? null : faceBlock(msg.error || '');
+                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' || modelProvider(msg.usedSettings?.model || '') === 'minimax' || modelProvider(msg.usedSettings?.model || '') === 'kling' || modelProvider(msg.usedSettings?.model || '') === 'bfl' || isAtlasTaskId(msg.taskId) || (msg as any).via === 'atlas' ? null : faceBlock(msg.error || '');
                   if (face) return <>
                     <p className="text-red-500 mt-0.5 text-[13px] break-keep">{face.head}</p>
                     <p className="text-red-600 mt-1 text-[13px] font-medium break-keep">{face.next}</p>
@@ -2200,7 +2204,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
   const billingProjectsNow = useAppStore(s => s.billingProjects);
   const mentionedImagesNow = useAppStore(s => s.mentionedElementImages);
   // 패널의 빨간 줄과 같은 판정 — 둘째 모델을 지금 고를 수 있나(권한 · 보내는 길 · 키 · 출시 예정, store dualPickable)까지. 키 · 길이 바뀌면 다시 본다.
-  const dualPickKey = useAppStore(s => `${s.happywanOn}|${s.minimaxOn}|${s.klingOn}|${s.klingOpen}|${s.personalRoute}`);
+  const dualPickKey = useAppStore(providerKeySig);
   // 같이 나갈 수 있으면 B 가 Draft 로 나가는지도(전송 단추의 Draft 표시는 모델마다), 아니면 null.
   const dualSend = useMemo(() => {
     if (!project?.dualModel || isOmni) return null;
@@ -3211,7 +3215,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const bill = projectBilling(st, pid);
     if (model && !modelOnRoute(model)) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 지금 보내는 길(${sendRoute() === 'atlas' ? 'Atlas Cloud' : '원천 API'})로는 못 보냄(설정 › 내 키)`); return; }
     if (model && sendRoute() === 'direct' && modelProvider(model) === 'kling' && !st.klingOpen) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 출시 예정(아직 보낼 수 없음)`); return; }
-    if (model && sendRoute() === 'direct' && ((modelProvider(model) === 'alibaba' && !st.happywanOn) || (modelProvider(model) === 'minimax' && !st.minimaxOn) || (modelProvider(model) === 'kling' && !st.klingOn))) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
+    if (model && sendRoute() === 'direct' && !providerKeyOn(model)) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
     if (model && bill && !isModelAllowed(model, { billingProjectKey: bill.key, billingProjects: st.billingProjects })) {
       sink.missing.push(`프로젝트 코드 '${bill.project}' 에 ${MODELS.find(m => m.id === model)?.name || model} 권한 없음`);
     }
@@ -3736,7 +3740,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     for (const raw of imageFiles) {
       const { file, src } = clipboardImage(raw);
 
-      const sizeErr = validateImageFile(file);
+      const sizeErr = validateImageFile(file, modelMediaShape(project.settings.model));
       if (sizeErr) { warn(sizeErr); continue; }
       const dimErr = await validateImageDimensions(file, modelMediaShape(project.settings.model));
       if (dimErr) { warn(dimErr); continue; }
@@ -3798,7 +3802,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
 
   const processFrameFile = async (file: File, role: AssetRole) => {
     if (!file.type.startsWith('image/')) { warn('이미지 파일만 업로드할 수 있습니다.'); return; }
-    const sizeErr = validateImageFile(file);
+    const sizeErr = validateImageFile(file, modelMediaShape(project.settings.model));
     if (sizeErr) { warn(sizeErr); return; }
     try {
       const dimErr = await validateImageDimensions(file, modelMediaShape(project.settings.model));
@@ -4838,8 +4842,12 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
       if ((await postFinal()) === 'busy') {
         const mark = (tries: number) => updateMessage(owner.id, id, { status: 'queued', error: undefined, content: 'BytePlus 대기열이 꽉 참 — 자리가 나면 저절로 보냄', bpFix: { kind: 'busy', label: '', at: Date.now(), tries } } as any);
         mark(1);
+        const cardNow = () => useAppStore.getState().projects.find(p => p.id === owner.id)?.messages.find(x => x.id === id) as any;
+        const wanted = () => { const m = cardNow(); return !!m && m.status === 'queued' && m.bpFix?.kind === 'busy'; };
+        // 답을 기다리는 사이 취소했다 — 줄로 되돌리지 않는다(send-request waitTurn 과 같다). 거절됐으면 과금 없음으로 고쳐 적는다.
+        const stopped = (): 'end' => { if (refused && cardNow()?.canceled === 'waiting') updateMessage(owner.id, id, { charged: 'none', error: WAIT_CANCELED_TEXT } as any); return 'end'; };
         joinLine({
-          wanted: () => { const m = useAppStore.getState().projects.find(p => p.id === owner.id)?.messages.find(x => x.id === id) as any; return !!m && m.status === 'queued' && m.bpFix?.kind === 'busy'; },
+          wanted,
           tell: (n) => mark(n + 1),
           giveUp: () => failFinal(`${busyError}\n\n[대기열] 6시간 동안 자리가 나지 않아 그만 기다렸어요(거절된 요청은 과금이 없어요).`, 'none'),
           attempt: async () => {
@@ -4853,7 +4861,11 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
               : !isModelAllowed(model, scope) ? '보내는 사이 이 모델 권한이 풀려 보내지 않았습니다.'
               : target === '4k' && !allowedResolutions(model, isFourKAllowed(scope)).includes('4k') ? '보내는 사이 4K 권한이 풀려 보내지 않았습니다.' : '';
             if (why) { failFinal(`${why}\n\n(BytePlus 대기열을 기다리던 중이었어요 — 거절된 요청은 과금이 없어요)`, 'none'); return 'end'; }
-            try { return await postFinal(); } catch (e: any) { failFinal(e?.message || String(e)); return 'end'; }
+            updateMessage(owner.id, id, { bpFix: { ...cardNow()?.bpFix, sending: true } } as any);   // 보내는 동안 꺼지면 받아졌는지 모른다 — 보내기 전에 디스크에
+            try { await flushPersist(); } catch { /* 저장이 안 돼도 보낸다 */ }
+            if (!wanted()) return 'end';
+            refused = false;
+            try { const r = await postFinal(); return r === 'busy' && !wanted() ? stopped() : r; } catch (e: any) { if (!wanted()) return stopped(); failFinal(e?.message || String(e)); return 'end'; }
           },
         });
       }
