@@ -46,10 +46,15 @@
   `e2e-personal.mjs` 개인판 앱(슬롯 10)을 가짜 MiniMax 에 붙여 끝까지(units `mm-personal`) · `real-smoke.mjs` 진짜 MiniMax 한 편(**돈이 나간다** — `MINIMAX_API_KEY` 가 있을 때만, verify 는 안 부른다).
   회사판은 `cases/minimax.mjs`. 가짜 MiniMax 는 `fakes/byteplus.mjs` 안(`/v2/*` · 결과 `/mmv/` — 주소에 만료 시각, 지나면 403).
 
-- `flux/`(FLUX 3.1 Video, 26.12.25~ 회사판만) — `payload-check.ts` 앱이 만드는 요청을 문서 규칙(`fakes/flux-rules.mjs` — 앱 코드를 안 보고 적음)과 공식 스키마(`openapi-31.json`)에 대 봄 · 응답 · 오류 · 과금 판정(units `fl-payload`) ·
-  `cases/flux.mjs` 앱을 띄워 끝까지. 가짜 BFL 은 `fakes/flux-fake.mjs`(결과 `/flv/` — 주소에 만료 시각, 지나면 403). 진짜 BFL 시험은 없다.
+- `flux/`(FLUX 3.1 Video, 26.12.25~) — `payload-check.ts` 앱이 만드는 요청을 문서 규칙(`fakes/flux-rules.mjs` — 앱 코드를 안 보고 적음)과 공식 스키마(`openapi-31.json`)에 대 봄 · 응답 · 오류 · 과금 판정(units `fl-payload`) ·
+  `cases/flux.mjs` 앱을 띄워 끝까지. 가짜 BFL 은 `fakes/flux-fake.mjs`(결과 `/flv/` — 주소에 만료 시각, 지나면 403). 진짜 BFL 시험은 없다. 개인판은 `minimax/e2e-personal.mjs` 8 절.
+
+- `meta/`(Muse Video 2, 26.12.25~) — `payload-check.ts` 앱이 만드는 요청을 문서 규칙(`fakes/muse-rules.mjs` — 앱 코드를 안 보고 적음)에 대 봄 · 응답 · 오류 · 과금 판정 · 영상 맞춤(ffmpeg 를 정말 돌림, units `mt-payload`) ·
+  `cases/meta.mjs` 앱을 띄워 끝까지. 가짜 메타는 `fakes/muse-fake.mjs` — 넣은 영상을 주소로 받아 `ffprobe` 로 재고 규격이 아니면 거절한다 · 결과(`/v1/videos/<번호>/content`)도 키가 있어야 준다. 진짜 메타 시험은 없다. 개인판은 `minimax/e2e-personal.mjs` 9 절.
 
 ## 알아낸 것
+
+- **시험 창은 화면에 보인다 — 도는 동안 누르지 말 것.** 사람이 누르거나 치면 시험 상태가 바뀌어 엉뚱한 FAIL 이 난다. 12/25~ 틀린 시험은 끝에 `사람 입력 N건`(때 · 누른 자리, 글자는 안 적음)을 찍는다(`lib/cdp.mjs hands`) — 찍혔으면 먼저 다시 돌려 본다.
 
 - **포트는 24000 번대**(12/25). 이 PC 의 윈도우 동적 포트가 1024~15000 이라 Hyper-V 가 그 안의 포트를 100개씩 예약한다 — 4000 번대가 통째로 막혀 `listen EACCES` 로 시험 앱이 하나도 안 떴다
   (겉으로는 '빈 슬롯이 없음' · 'fetch failed'). 보기: `netsh interface ipv4 show excludedportrange protocol=tcp`.

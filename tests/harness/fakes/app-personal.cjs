@@ -27,6 +27,9 @@ Object.assign(process.env, {
   // FLUX(26.12.25~) — 회사 키가 환경에 남아 있어도 개인판 서버가 지우는지 본다(minimax/e2e-personal 0). 본인 키는 시험이 '내 키' 로 넣는다.
   SEEDANCE_BFL_KEY: 'fl-test-company',
   SEEDANCE_BFL_BASE: FAKE,
+  // 메타(26.12.25~) — 같은 확인.
+  SEEDANCE_META_KEY: 'mt-test-company',
+  SEEDANCE_META_BASE: FAKE,
   // 원천 길 시험용(개인판이 회사 키로 보지 않게 — 키는 '내 키' 파일에서만 올라간다)
   SEEDANCE_BP_BASE: FAKE,
   // 회사 키인지 묻는 게이트웨이 — 닫힌 포트(못 물어봄 = 지우지 않음). 가짜 서버로 두면 POST 에 ok 를 줘서 시험 키를 회사 키로 보고 지운다.

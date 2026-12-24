@@ -16,6 +16,7 @@ import { atlasPayload, atlasSpacedTags } from './atlas';
 import { mmPayload } from './minimax';
 import { klPayload, KL_SOON_TEXT } from './kling';
 import { flPayload } from './flux';
+import { mtPayload } from './meta';
 import { certifyPhoto, certifyVideo, videoAssetUrl, videoKnown, forgetVideoAsset } from './bp-certify';
 import {
   useAppStore, Asset, AssetRole, ElementImage, GenerationSettings, applyAssetUpdate,
@@ -69,6 +70,7 @@ function recheckBeforePost(projectId: string, billingKey: string, model: string,
   if (route !== 'atlas' && modelProvider(model) === 'kling' && st.klingOpen !== true) return KL_SOON_TEXT;
   if (route !== 'atlas' && modelProvider(model) === 'kling' && !st.klingOn) return PERSONAL ? '보내는 사이 Kling 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 Kling 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (route !== 'atlas' && modelProvider(model) === 'bfl' && !st.bflOn) return PERSONAL ? '보내는 사이 FLUX 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 FLUX 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
+  if (route !== 'atlas' && modelProvider(model) === 'meta' && !st.metaOn) return PERSONAL ? '보내는 사이 Meta 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 Meta 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (!isModelAllowed(model, bo)) {
     return `보내는 사이 프로젝트 코드 "${now.project}" 의 ${MODELS.find(m => m.id === model)?.name || '이 모델'} 권한이 풀려 보내지 않았습니다.`;
   }
@@ -497,7 +499,7 @@ type Project = ReturnType<typeof useAppStore.getState>['projects'][number];
 type PreparedSend = {
   kind: 'send';
   input: SendInput; project: Project; bill: Bill; route: SendRoute;
-  isAtlas: boolean; isHw: boolean; isMm: boolean; isKl: boolean; isFl: boolean; offBp: boolean;
+  isAtlas: boolean; isHw: boolean; isMm: boolean; isKl: boolean; isFl: boolean; isMt: boolean; offBp: boolean;
   settings: GenerationSettings;            // 받은 설정(개수는 여기서 읽는다 — 예전과 같이)
   currentSettings: GenerationSettings;     // 보내는 설정(작업 규칙 · 해상도 · 형식을 맞춘 사본)
   currentAssets: Asset[];                  // 보내는 레퍼런스(프레임은 Start → End 로 줄 세운 사본)
@@ -612,6 +614,11 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
     warn((PERSONAL ? 'FLUX 키가 없어요 — 설정 › 내 키 에서 본인 FLUX(BFL) API 키를 넣어 주세요.' : '이 팀에는 FLUX 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.') + '\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
     return;
   }
+  // Muse Video 2(26.12.25~)도 같다.
+  if (!isAtlas && modelProvider(settings.model) === 'meta' && !useAppStore.getState().metaOn) {
+    warn((PERSONAL ? 'Meta 키가 없어요 — 설정 › 내 키 에서 본인 Meta API 키를 넣어 주세요.' : '이 팀에는 Meta 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.') + '\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
+    return;
+  }
   if (!isModelAllowed(settings.model, billingOf(useAppStore.getState(), project.id))) {
     const label = MODELS.find(m => m.id === settings.model)?.name || '이 모델';
     warn(`프로젝트 코드 "${bill.project}" 는 ${label} 권한이 없습니다.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)`);
@@ -633,7 +640,10 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
   const isKl = !isAtlas && modelProvider(settings.model) === 'kling';
   // FLUX(26.12.25~)도 같은 시댄스 길 — 요청 몸통만 flPayload(src/lib/flux.ts), 주소는 /api/bfl/tasks(taskApiBase). 동시 한도를 넘으면 429 로 거절하므로 줄 서기는 BytePlus 처럼 탄다(아래 post · waitTurn).
   const isFl = !isAtlas && modelProvider(settings.model) === 'bfl';
-  const offBp = isHw || isMm || isKl || isFl || isAtlas;
+  // Muse Video 2(26.12.25~)도 같은 시댄스 길 — 요청 몸통만 mtPayload(src/lib/meta.ts), 주소는 /api/meta/tasks. 분당 한도에 걸리면 429 라 FLUX 처럼 줄을 탄다.
+  // 넣은 영상을 메타 규격(정확한 크기 · 24fps)에 맞추는 일은 서버가 보내기 직전에 한다 — 만들기 답이 그만큼 늦게 올 수 있다.
+  const isMt = !isAtlas && modelProvider(settings.model) === 'meta';
+  const offBp = isHw || isMm || isKl || isFl || isMt || isAtlas;
   // Force mention labels to the CURRENT asset order before reading the prompt.
   // The [project.assets] sync effect (ChatArea) is async (passive), so if the user
   // reorders/replaces and sends in the same tick, the pills could still hold
@@ -864,13 +874,13 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
   // raw public URLs have no cacheId, so they're passed through unchanged.
   // HappyWan 은 BytePlus 에셋을 모른다 — 'URL / Asset ID 로 추가' 로 넣은 asset://(원본 없음)는 보낼 수 없다. 원본이 있는 칸은 아래에서 R2 로 올라간다.
   if (offBp && currentAssets.some(a => isAssetUri(a.url) && !a.cacheId && !a.originalPath)) {
-    warn(`${isAtlas ? 'Atlas Cloud' : isMm ? 'MiniMax' : isKl ? 'Kling' : isFl ? 'FLUX' : 'HappyWan'} 에는 BytePlus 에셋 ID(asset://…)를 보낼 수 없어요.\n그 칸을 사진 · 영상 파일로 다시 넣거나 지운 뒤 보내 주세요.`);
+    warn(`${isAtlas ? 'Atlas Cloud' : isMm ? 'MiniMax' : isKl ? 'Kling' : isFl ? 'FLUX' : isMt ? 'Muse Video 2' : 'HappyWan'} 에는 BytePlus 에셋 ID(asset://…)를 보낼 수 없어요.\n그 칸을 사진 · 영상 파일로 다시 넣거나 지운 뒤 보내 주세요.`);
     return;
   }
   // 잠금은 예전 자리(검사 끝 바로 뒤, 회사판은 누른 그 실행 안에서 — 앞에 await 가 없다)에서 잡는다. 푸는 것은 executeSend. 둘 같이 보내기는 io 에 busy 가 없다.
   io.busy?.(true);
   return {
-    kind: 'send', input, project, bill, route, isAtlas, isHw, isMm, isKl, isFl, offBp,
+    kind: 'send', input, project, bill, route, isAtlas, isHw, isMm, isKl, isFl, isMt, offBp,
     settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml,
     ...(writeBack !== undefined ? { writeBack } : {}),
   };
@@ -899,11 +909,11 @@ function shareOn<T>(m: Map<string, Promise<unknown>>, key: string, make: () => P
 // shared 는 둘 같이 보내기만(그때 io 에는 busy 가 없다 — 잠금은 sendDual 이 처음 · 끝 한 번씩).
 // 요청 내용(글 + 레퍼런스) — 패널 레퍼런스 뒤에 @어셋 사진(elementContent). [Image N] 은 패널 사진 다음 번호부터(제공처마다 띄어쓰기만 다름).
 function contentOf(prep: PreparedSend, assets: Asset[], elementContent: any[]): { apiText: string; content: any[] } {
-  const { isAtlas, isHw, isMm, isKl, isFl, currentSettings, mentionedElements, promptHtml } = prep;
+  const { isAtlas, isHw, isMm, isKl, isFl, isMt, currentSettings, mentionedElements, promptHtml } = prep;
   let imgN = assets.filter(a => a.type === 'image_url').length;
   const elementTagMap = new Map<string, string>();
   for (const el of mentionedElements) {
-    elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw || isMm || isKl || isFl || (isAtlas && atlasSpacedTags(currentSettings.model)) ? ' ' : ''));
+    elementTagMap.set(el.id, el.images.map(() => `[Image ${++imgN}]`).join(isHw || isMm || isKl || isFl || isMt || (isAtlas && atlasSpacedTags(currentSettings.model)) ? ' ' : ''));
   }
   const apiText = getPlainText(promptHtml, elementTagMap);
   const content: any[] = [{ type: 'text', text: apiText }];
@@ -920,7 +930,7 @@ function contentOf(prep: PreparedSend, assets: Asset[], elementContent: any[]): 
 // 넣은 영상들의 길이(패널에서 잰 값, 모르면 0) — content 의 영상 순서와 같다(@이름 은 사진뿐).
 const videoSecsOf = (assets: Asset[]): number[] => assets.filter(a => a.type === 'video_url').map(a => Number(a.durationSec) || 0);
 function providerBodyProblem(prep: PreparedSend, content: any[]): string | undefined {
-  const { input, isAtlas, isMm, isKl, isFl, currentSettings, currentAssets } = prep;
+  const { input, isAtlas, isMm, isKl, isFl, isMt, currentSettings, currentAssets } = prep;
   const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format, currentSettings.resolution);
   if (isAtlas) {
     const ab = atlasPayload(currentSettings.model, currentSettings.mode, { ...currentSettings }, content,
@@ -940,6 +950,10 @@ function providerBodyProblem(prep: PreparedSend, content: any[]): string | undef
     const fb = flPayload({ ...currentSettings }, content, videoSecsOf(currentAssets));
     if (!fb.body || !fb.used) return fb.error || 'FLUX 로 보낼 수 없는 조합이에요.';
   }
+  if (isMt) {
+    const mb = mtPayload({ ...currentSettings }, content, videoSecsOf(currentAssets));
+    if (!mb.body || !mb.used) return mb.error || 'Muse Video 2 로 보낼 수 없는 조합이에요.';
+  }
   return undefined;
 }
 // 올리기 전 — 자리 주소(https)로 같은 몸통을 만들어 본다. 몸통 규칙은 주소의 모양(http 인지)만 보므로 자리 주소로 충분하다. asset:// 는 그대로.
@@ -953,7 +967,7 @@ function providerBodyProblemBeforeUpload(prep: PreparedSend): string | undefined
 
 async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared): Promise<string[] | undefined> {
   const { warn } = io;
-  const { input, project, bill, route, isAtlas, isHw, isMm, isKl, isFl, offBp, settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml } = prep;
+  const { input, project, bill, route, isAtlas, isHw, isMm, isKl, isFl, isMt, offBp, settings, currentSettings, currentAssets, mentionedElements, plainText, promptHtml } = prep;
   // R2 올리기 — 한 모델이면 예전 그대로(BytePlus 12시간 · 나머지 24시간), 둘 같이면 같은 파일을 한 번만 24시간으로.
   const hours = offBp ? 24 : undefined;
   const fromCache = (cacheId: string) => shared ? shareOn(shared.r2, `c:${cacheId}`, () => reuploadFromCache(cacheId, 24)) : reuploadFromCache(cacheId, hours);
@@ -1179,7 +1193,18 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
       flBody = { ...fb.body, model: currentSettings.model, fl_in_sec: fb.used.inSec };
       currentSettings.duration = fb.used.duration;
     }
-    const payload: any = isFl ? { ...flBody, project: bill.project, project_id: bill.id } : isAtlas ? { ...atlasBody, project: bill.project, project_id: bill.id } : isMm ? { ...mmBody, project: bill.project, project_id: bill.id } : isKl ? { ...klBody, project: bill.project, project_id: bill.id } : isHw ? hwPayload(currentSettings, content, outFmt, bill) : {
+    // Muse Video 2(26.12.25~): 같은 content · 같은 설정에서 메타 모양으로(src/lib/meta.ts). 편집 길이는 원본을 재서 정한 초 — 실제로 나간 초를 카드 기록에 남긴다.
+    let mtBody: Record<string, unknown> | undefined;
+    if (isMt) {
+      const mb = mtPayload(currentSettings, content, videoSecsOf(currentAssets));
+      if (!mb.body || !mb.used) {
+        for (const sid of systemMessageIds) useAppStore.getState().updateMessage(project.id, sid, { content: '영상 생성 실패', status: 'failed', error: mb.error || 'Muse Video 2 로 보낼 수 없는 조합이에요.', endTime: Date.now(), charged: 'none' } as any);
+        return systemMessageIds;
+      }
+      mtBody = mb.body;
+      currentSettings.duration = mb.used.duration;
+    }
+    const payload: any = isMt ? { ...mtBody, project: bill.project, project_id: bill.id } : isFl ? { ...flBody, project: bill.project, project_id: bill.id } : isAtlas ? { ...atlasBody, project: bill.project, project_id: bill.id } : isMm ? { ...mmBody, project: bill.project, project_id: bill.id } : isKl ? { ...klBody, project: bill.project, project_id: bill.id } : isHw ? hwPayload(currentSettings, content, outFmt, bill) : {
       model: currentSettings.model, content,
       generate_audio: currentSettings.return_last_frame ? false : currentSettings.generate_audio,
       ratio: currentSettings.ratio, duration: currentSettings.duration,
@@ -1192,7 +1217,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
     // 2.0 request byte-for-byte what it has always been.
     // User's pick when this model offers one, else the model's default. Models that
     // never declared a format still send nothing at all — unchanged requests.
-    if (!isHw && !isAtlas && !isMm && !isKl && !isFl) {
+    if (!isHw && !isAtlas && !isMm && !isKl && !isFl && !isMt) {
       if (outFmt) payload.output_format = outFmt;
       // The mode the user picked, stated outright. reference / edit / extend all travel as
       // the same reference_* role, so without this the API had to read the intent out of the
@@ -1213,9 +1238,15 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
     // Settings + assets are preserved after send so user can iterate quickly with same setup
 
     // charged: BytePlus 가 거절이라고 답했으면(4xx · 코드) 생성 전 거절이라 none, 서버가 끊김을 알려 왔으면 그 값(store ChatMessage.charged)
-    const post = async (): Promise<{ taskId?: string; error?: string; busy?: boolean; charged?: 'none' | 'unknown' }> => {
+    const post = async (cardId: string): Promise<{ taskId?: string; error?: string; busy?: boolean; charged?: 'none' | 'unknown' }> => {
+      // Muse 는 서버가 보내기 전에 넣은 영상을 규격에 맞추느라 몇 초 ~ 몇 분 걸린다 — 그 사이 카드를 지우면 연결을 끊는다(서버는 끊긴 요청을 메타로 보내지 않는다 → 과금 없음).
+      const stop = isMt ? new AbortController() : undefined;
+      const watch = stop && setInterval(() => { if (!cardOf(cardId)) stop.abort(); }, 500);
+      try { return await postOnce(stop?.signal); } finally { if (watch) clearInterval(watch); }
+    };
+    const postOnce = async (signal?: AbortSignal): Promise<{ taskId?: string; error?: string; busy?: boolean; charged?: 'none' | 'unknown' }> => {
       // 둘 같이 보내기는 짝 id 를 헤더로만 싣는다(서버 시트 보고용) — 몸통에 넣지 않는다(BytePlus 몸통은 그대로 넘어갈 수 있다).
-      const res = await fetch(isAtlas ? '/api/atlas/tasks' : taskApiBase(currentSettings.model), { method: 'POST', headers: { 'Content-Type': 'application/json', ...(shared ? { 'x-seedance-pair': shared.pair.id } : {}) }, body: JSON.stringify(payload) });
+      const res = await fetch(isAtlas ? '/api/atlas/tasks' : taskApiBase(currentSettings.model), { method: 'POST', headers: { 'Content-Type': 'application/json', ...(shared ? { 'x-seedance-pair': shared.pair.id } : {}) }, body: JSON.stringify(payload), ...(signal ? { signal } : {}) });
       const text = await res.text();
       let data; try { data = JSON.parse(text); } catch { return { error: res.status === 413 ? '파일 크기 초과 (이미지 개당 30MB, 전체 64MB 이하)' : `서버 응답 오류 (${res.status})`, ...(res.status === 413 ? { charged: 'none' as const } : {}) }; }
       if (!res.ok || (data.code !== undefined && data.code !== 0)) {
@@ -1223,14 +1254,15 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
         // HappyWan 은 대기열 줄 서기를 타지 않는다 — 알리바바는 동시 한도를 넘으면 거절하지 않고 PENDING 으로 받는다. 429 는 초당 한도 · 할당량이라
         // 생성 전 거절(과금 없음)로 카드에 남기고, 사람이 잠시 뒤 다시 보낸다.
         // FLUX(26.12.25~)는 동시 한도를 넘으면 429 로 거절한다(작업이 안 생김 · 과금 없음) — BytePlus 처럼 줄에 세운다(줄은 따로).
-        return { error: byteplusErrorText(data), busy: (!offBp || isFl) && isLineFull(res.status, data), ...(charged ? { charged } : {}) };
+        // Muse Video 2(26.12.25~)의 429 는 팀이 같이 쓰는 분당 요청 한도다 — 역시 작업이 안 생기므로 줄에 세워 저절로 다시 보낸다.
+        return { error: byteplusErrorText(data), busy: (!offBp || isFl || isMt) && isLineFull(res.status, data), ...(charged ? { charged } : {}) };
       }
       const taskId = data.id || data.data?.task_id;
       return taskId ? { taskId } : { error: 'Task ID를 받지 못했습니다.' };
     };
     const started = (sysMsgId: string, taskId: string) => {
       const refs = content.filter(c => isAssetUri(c?.[c?.type]?.url)).length;
-      const sentText = isAtlas || isFl ? String(payload?.prompt ?? '') : isMm ? String(payload?.content?.[0]?.text ?? apiText) : isKl ? String(payload?.prompt ?? payload?.contents?.[0]?.text ?? apiText) : isHw ? String(payload?.input?.prompt ?? apiText) : apiText;   // 카드에는 실제로 나간 글
+      const sentText = isAtlas || isFl || isMt ? String(payload?.prompt ?? '') : isMm ? String(payload?.content?.[0]?.text ?? apiText) : isKl ? String(payload?.prompt ?? payload?.contents?.[0]?.text ?? apiText) : isHw ? String(payload?.input?.prompt ?? apiText) : apiText;   // 카드에는 실제로 나간 글
       useAppStore.getState().updateMessage(project.id, sysMsgId, { content: `Task 생성 완료. ID: ${taskId}`, taskId, status: 'running', startTime: Date.now(), charged: undefined, canceled: undefined, usedSettings: currentSettings, usedAssets: thumbAssets, usedElementImages, promptText: plainText, promptHtml, ...(sentText !== plainText ? { apiPrompt: sentText } : {}), bpFix: undefined, ...(refs ? { bpAssetRefs: refs } : {}) } as any);
       // taskId 는 받자마자 디스크에(1.5초 미루지 않는다) — 그 사이 앱이 죽으면 과금된 작업이 id 없는 카드로 남아 '모름' 으로 닫힌다(26.12.08~, 시댄스도 같이).
       void flushPersist();
@@ -1282,7 +1314,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
       return { index, src, kind: (gone ? 'gone' : 'face') as 'gone' | 'face', goneId: gone?.[1], label: `[${t === 'video_url' ? 'Video' : 'Image'} ${n}] ${src.name}` };
     };
     // 실사 얼굴인데 자동 인증을 시작할 수 없는 칸 — 카드에 이유를 남긴다(없으면 카드는 '재생성하면 자동 인증' 이라고 말한다).
-    const whyNoFix = (err: string) => (!PERSONAL && !isHw && !isMm && !isKl && !isFl && /PrivacyInformation|real person/i.test(err) && !err.includes('[자동 인증 못 함]')
+    const whyNoFix = (err: string) => (!PERSONAL && !isHw && !isMm && !isKl && !isFl && !isMt && /PrivacyInformation|real person/i.test(err) && !err.includes('[자동 인증 못 함]')
       ? `${err}\n\n[자동 인증 못 함] 어느 사진 · 영상인지 알 수 없거나 이 PC 에 원본이 없는 칸이에요 — 그 칸을 파일로 다시 넣고 재생성(✦)해 주세요.` : err);
     const markGone = (id: string) => {
       const now = Date.now();
@@ -1348,9 +1380,9 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
     // 대기열이 꽉 참(429 — 생성 전 거절 · 과금 없음, 26.11.25~ lib/busy-line): 실패시키지 않고 줄에 세워 자리가 나면 같은 카드로 보낸다.
     // 보내기 직전 확인(프로젝트 · 코드 · 권한)은 물어볼 때마다. 취소하면(카드 '취소') 더 보내지 않는다.
     const waitTurn = (sysMsgId: string, error: string) => {
-      const who = isFl ? 'FLUX' : 'BytePlus';
+      const who = isFl ? 'FLUX' : isMt ? '메타' : 'BytePlus';
       const mark = (tries: number) => useAppStore.getState().updateMessage(project.id, sysMsgId, {
-        status: 'queued', error: undefined, content: isFl ? 'FLUX 동시 작업이 꽉 참 — 자리가 나면 저절로 보냄' : 'BytePlus 대기열이 꽉 참 — 자리가 나면 저절로 보냄',
+        status: 'queued', error: undefined, content: isFl ? 'FLUX 동시 작업이 꽉 참 — 자리가 나면 저절로 보냄' : isMt ? '메타 분당 요청 한도에 걸림 — 풀리면 저절로 보냄' : 'BytePlus 대기열이 꽉 참 — 자리가 나면 저절로 보냄',
         bpFix: { kind: 'busy', label: '', at: Date.now(), tries },
       } as any);
       mark(1);
@@ -1369,7 +1401,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
           const why = recheckBeforePost(project.id, bill.key, currentSettings.model, currentSettings.resolution);
           if (why) { failed(sysMsgId, `${why}\n\n(${who} 대기열을 기다리던 중이었어요 — 거절된 요청은 과금이 없어요)`, 'none'); return 'end'; }
           try {
-            const r = await post();
+            const r = await post(sysMsgId);
             if (r.taskId) { started(sysMsgId, r.taskId); return 'sent'; }
             // 답을 기다리는 사이 사람이 취소했다 — 줄 · 자동 인증으로 되돌리지 않는다(되돌리면 취소한 카드가 나중에 나가 과금된다, 12/25 검수).
             if (!waiting()) {
@@ -1382,7 +1414,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
           } catch (e: any) { if (waiting()) failed(sysMsgId, e?.message || String(e)); }
           return 'end';
         },
-      }, isFl ? 'bfl' : 'byteplus');
+      }, isFl ? 'bfl' : isMt ? 'meta' : 'byteplus');
     };
     const recover = async (sysMsgId: string, firstError: string) => {
       let err = firstError, left: 'sent' | 'end' | 'line' = 'end', ch: 'none' | 'unknown' | undefined = 'none';   // 처음 막힘은 생성 전 거절
@@ -1411,7 +1443,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
           // 종료됐거나 모델 · 4K 권한이 풀렸으면 보내지 않는다(그 사이 바뀐 코드로 과금되지 않게). 인증은 끝났으니 재생성하면 에셋으로 나간다.
           const why = recheckBeforePost(project.id, bill.key, currentSettings.model, currentSettings.resolution);
           if (why) { failed(sysMsgId, `${why}\n\n(자동 인증은 끝났어요 — 확인한 뒤 재생성(✦)하면 인증된 사진으로 나가요)`, ch); return; }
-          const r = await post();
+          const r = await post(sysMsgId);
           if (r.taskId) { left = 'sent'; started(sysMsgId, r.taskId); return; }
           if (cardOf(sysMsgId)?.status !== 'queued') return;   // 보내는 사이 취소했거나 카드를 지움 — 줄 · 인증으로 되돌리지 않는다
           if (r.busy) { left = 'line'; waitTurn(sysMsgId, r.error!); return; }
@@ -1424,7 +1456,7 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
 
     await Promise.allSettled(systemMessageIds.map(async (sysMsgId) => {
       try {
-        const r = await post();
+        const r = await post(sysMsgId);
         if (r.taskId) { started(sysMsgId, r.taskId); return; }
         if (r.busy) { waitTurn(sysMsgId, r.error!); return; }
         if (fixPlan(r.error!)) { void recover(sysMsgId, r.error!); return; }

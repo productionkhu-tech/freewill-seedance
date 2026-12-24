@@ -20,6 +20,13 @@ async function evidence(title) {
   fs.writeFileSync(`${base}.txt`, `${title}\n바로 앞에 맞은 확인: ${last}\n${state}\n`);
 }
 
+/** 시험 도중 사람이 시험 창을 눌렀으면 말한다 — 그 뒤의 FAIL 은 앱 탓이 아닐 수 있다. */
+async function handsNote() {
+  try {
+    const h = await Promise.race([lastConnection()?.hands?.(), new Promise((r) => setTimeout(() => r(null), 5000))]);
+    if (h?.length) console.log(`사람 입력 ${h.length}건 — 시험 창을 눌러 상태가 바뀌었을 수 있다(다시 돌려 볼 것): ${JSON.stringify(h.slice(0, 6).map((x) => ({ ...x, at: new Date(x.at).toLocaleTimeString('sv') })))}`);
+  } catch { /* 화면이 없으면 말할 것도 없다 */ }
+}
 export function ok(name, cond, detail) {
   n++;
   const d = detail === undefined ? '' : ` → ${JSON.stringify(detail).slice(0, 600)}`;
@@ -34,6 +41,7 @@ export function skip(name, why) { console.log(`SKIP ${name} → ${why}`); }
 
 export async function done() {
   await Promise.allSettled(pending);
+  if (fails) await handsNote();
   console.log(n === 0 ? '\n확인한 것이 없음' : fails ? `\n${fails} FAIL` : '\nALL OK');
   process.exitCode = fails || n === 0 ? 1 : 0;
   setTimeout(() => process.exit(process.exitCode), 100);
@@ -42,6 +50,7 @@ export async function done() {
 async function stopped(e) {
   console.log(`STOP 도중에 멈춤 — 바로 앞에 맞은 확인: ${last}\n     ${String((e && (e.stack || e.message)) || e).split('\n').slice(0, 4).join('\n     ')}`);
   await evidence(`도중에 멈춤: ${e && e.message}`).catch(() => {});
+  await handsNote();
   process.exit(2);
 }
 process.on('uncaughtException', (e) => { void stopped(e); });

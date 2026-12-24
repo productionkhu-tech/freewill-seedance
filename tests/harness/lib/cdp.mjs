@@ -25,7 +25,8 @@ export async function connect(port, match = () => true, waitMs = 60_000) {
     for (const fn of listeners.get(d.method) || []) fn(d.params);
   };
   ws.onclose = () => { for (const fn of pend.values()) fn({ error: { message: '화면과 끊김' } }); pend.clear(); };
-  const send = (method, params = {}) => new Promise((r) => { const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); })
+  const inputs = [];   // 시험이 보낸 입력(Input.*)의 때 — 사람이 누른 것과 가른다(hands)
+  const send = (method, params = {}) => new Promise((r) => { if (method.startsWith('Input.')) inputs.push(Date.now()); const i = ++id; pend.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); })
     .then((d) => { if (d.error) throw new Error(`${method}: ${d.error.message || JSON.stringify(d.error)}`); return d.result; });
   const on = (ev, fn) => { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); };
   const fail = (x) => { const e = x.exception; throw new Error((e && (e.description || e.value)) || x.text || JSON.stringify(x).slice(0, 400)); };
@@ -55,7 +56,11 @@ export async function connect(port, match = () => true, waitMs = 60_000) {
       throw new Error(`${timeout / 1000}초 안에 안 끝남: ${expression.replace(/\s+/g, ' ').slice(0, 160)} … | ${where}`);
     } finally { send('Runtime.releaseObject', { objectId: o.objectId }).catch(() => {}); }
   };
-  const c = { ws, send, on, ev, close: () => ws.close() };
+  // 시험 창은 화면에 보인다 — 사람이 누르거나 치면 시험 상태가 바뀐다. 진짜 입력(isTrusted)을 적어 두고 틀렸을 때 보여 준다(t.mjs). 누른 글자는 적지 않는다.
+  const watch = `(() => { if (window.__hands) return; const h = window.__hands = []; for (const t of ['pointerdown', 'keydown']) addEventListener(t, (e) => { if (e.isTrusted && h.length < 50) h.push({ t, at: Date.now(), on: String((e.target && (e.target.title || e.target.textContent)) || '').trim().slice(0, 40) }); }, true); })()`;
+  send('Page.addScriptToEvaluateOnNewDocument', { source: watch }).catch(() => {}); ev(watch).catch(() => {});
+  const hands = async () => ((await ev('window.__hands || []')) || []).filter((x) => !inputs.some((i) => Math.abs(i - x.at) < 400));
+  const c = { ws, send, on, ev, hands, close: () => ws.close() };
   open.push(c);
   return c;
 }

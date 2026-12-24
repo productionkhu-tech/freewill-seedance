@@ -6,6 +6,7 @@ import os from 'os';
 import crypto from 'crypto';
 import https from 'https';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   S3Client,
   PutObjectCommand,
@@ -22,6 +23,7 @@ import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, is
 import { MM_MODEL_RE, MM_TASK_RE, MM_KEEP_MS, mmNormalize, mmErrorOf, mmNotFound, mmCreateCharged, mmResultHostOk, type MmUsage } from './src/lib/minimax';
 import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, KL_SOON_TEXT, klOpenFrom, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
 import { FL_MODEL_RE, FL_TASK_RE, FL_BASE_DEFAULT, FL_PATH, FL_KEEP_MS, FL_URL_MS, flHostOk, flPollUrlOk, flSendBody, flNormalize, flHasStatus, flNotFound, flFailTrusted, flErrorMessage, flKeyBad, flCreateCharged, type FlReq } from './src/lib/flux';
+import { MT_MODEL_RE, MT_TASK_RE, MT_BASE_DEFAULT, MT_PATH, MT_KEEP_MS, MT_SIZE, MT_FPS, MT_IN_MIN_SEC, MT_IN_SUM_SEC, MT_IN_MAX_BYTES, MT_SHAPE_WHY, mtRatioFor, mtSendBody, mtFinish, mtIsJob, mtNormalize, mtContentUrl, mtContentUrlOk, mtErrorMessage, mtErrorCode, mtKeyBad, mtCreateCharged, type MtReq } from './src/lib/meta';
 import { stripSettingsBoxes } from './src/lib/settings-box-strip';
 import { assetImageProblem, ASSET_SPEC_HEAD_BYTES } from './src/lib/asset-image-spec';
 import { normalizeAssetRef } from './src/lib/byteplus-asset';
@@ -36,9 +38,9 @@ import {
   archiveState, gaveUpSource, requeueGaveUp,
   lastNcpError, resetNcpBackoff,
   initC2paIndex, taskIdForC2pa,
-  setSourceRefresher,
+  setSourceRefresher, setSourceAccess,
 } from './ncp';
-import { extractFrame } from './transcode';
+import { extractFrame, probeFit, fitsAsIs, fitVideo } from './transcode';
 
 dotenv.config();
 
@@ -50,7 +52,7 @@ if (PERSONAL) {
   for (const k of ['SEEDANCE_API_KEY', 'R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET', 'NANOBANANA_STUDIO_KEY', 'SEEDANCE_GEMINI_KEY',
     'SEEDANCE_TRACKER_URL', 'SEEDANCE_TRACKER_SECRET', 'SEEDANCE_TEAM', 'SEEDANCE_TEAM_LABEL',
     'SEEDANCE_NCP_ACCESS_KEY_ID', 'SEEDANCE_NCP_SECRET_ACCESS_KEY', 'SEEDANCE_NCP_ENDPOINT', 'SEEDANCE_NCP_BUCKET',
-    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY', 'SEEDANCE_MINIMAX_KEY', 'SEEDANCE_KLING_KEY', 'SEEDANCE_BFL_KEY']) delete process.env[k];
+    'SEEDANCE_HAPPYWAN_KEY', 'SEEDANCE_HAPPYWAN_BASE', 'SEEDANCE_ATLAS_KEY', 'SEEDANCE_MINIMAX_KEY', 'SEEDANCE_KLING_KEY', 'SEEDANCE_BFL_KEY', 'SEEDANCE_META_KEY']) delete process.env[k];
 }
 
 // 키 · 주소는 쓸 때마다 process.env 에서 읽는다(26.10.802~). 설치본은 앱을 켤 때 게이트웨이(electron/gateway.cjs)에서
@@ -104,6 +106,15 @@ const flBase = () => {
 };
 const flTestBase = () => { const b = flBase(); return b === FL_BASE_DEFAULT ? '' : b; };
 const flReady = () => !!flKey();
+// Muse Video 2(Meta, 26.12.25~, src/lib/meta.ts) — FLUX 와 같은 규칙: 회사판은 게이트웨이 묶음(PC_SEEDANCE_META_KEY · PC_SEEDANCE_META_KEY__<팀>) · 개인판은 '내 키'(applyPersonalKeys).
+// SEEDANCE_META_BASE 는 격리 시험의 가짜 서버(127.0.0.1)만 받는다.
+const mtKey = () => process.env.SEEDANCE_META_KEY || '';
+const mtBase = () => {
+  const b = (process.env.SEEDANCE_META_BASE || '').trim().replace(/\/+$/, '');
+  return /^http:\/\/127\.0\.0\.1:\d+$/.test(b) ? b : MT_BASE_DEFAULT;
+};
+const mtTestBase = () => { const b = mtBase(); return b === MT_BASE_DEFAULT ? '' : b; };
+const mtReady = () => !!mtKey();
 // Atlas Cloud(개인판 · 26.12.9~, src/lib/atlas.ts) — 본인 키는 '내 키' 파일에서만 올린다(applyPersonalKeys). 주소는 하나뿐이다.
 // SEEDANCE_ATLAS_BASE 는 격리 시험의 가짜 서버(이 PC 127.0.0.1)만 받는다 — 키가 다른 곳으로 나가지 않게.
 const atlasKey = () => process.env.SEEDANCE_ATLAS_KEY || '';
@@ -211,7 +222,9 @@ type PersonalKeys = { byteplus?: string; gemini?: string; r2?: { endpoint: strin
   /** Kling API 키(26.12.15~) — 원천 길에서만(Atlas 에 Kling 이 없다). */
   kling?: string;
   /** FLUX(BFL) API 키(26.12.25~) — 원천 길에서만(Atlas 에 FLUX 가 없다). */
-  bfl?: string };
+  bfl?: string;
+  /** Meta API 키(26.12.25~ Muse Video 2) — 원천 길에서만(Atlas 에 없다). */
+  meta?: string };
 const personalKeysFile = () => process.env.SEEDANCE_PERSONAL_KEYS_FILE
   || path.join(path.dirname(process.env.MEDIA_CACHE_DIR || path.join(process.cwd(), 'media-cache')), 'personal-keys.bin');
 function personalSafeStorage(): any {
@@ -275,7 +288,7 @@ function personalRouteRefusal(want: 'direct' | 'atlas'): { status: number; code:
   if (personalRoute === want) return null;
   return { status: 409, code: 'route_mismatch', message: want === 'atlas'
     ? '지금 보내는 길이 원천 API 라서 Atlas Cloud 로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 Atlas Cloud 로 바꾼 뒤 다시 보내 주세요.'
-    : '지금 보내는 길이 Atlas Cloud 라서 원천 API(BytePlus · 알리바바 · MiniMax · Kling · FLUX · Google)로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 원천 API 로 바꾼 뒤 다시 보내 주세요.' };
+    : '지금 보내는 길이 Atlas Cloud 라서 원천 API(BytePlus · 알리바바 · MiniMax · Kling · FLUX · Meta · Google)로는 보내지 않았어요(청구 없음).\n설정 › 내 키 에서 보내는 길을 원천 API 로 바꾼 뒤 다시 보내 주세요.' };
 }
 function writePersonalKeys(k: PersonalKeys) {
   const kind = personalStorageKind();
@@ -308,6 +321,8 @@ function applyPersonalKeys(k: PersonalKeys) {
   put('SEEDANCE_KLING_KEY', k.kling);
   // FLUX(26.12.25~) — 본인 BFL API 키 하나.
   put('SEEDANCE_BFL_KEY', k.bfl);
+  // Muse Video 2(26.12.25~) — 본인 Meta API 키 하나.
+  put('SEEDANCE_META_KEY', k.meta);
   personalRoute = k.route === 'atlas' ? 'atlas' : 'direct';
 }
 let personalRefused: string | undefined;   // 켤 때 저장된 키를 지운 이유(화면 띠에 한 번)
@@ -325,6 +340,7 @@ function personalStatus() {
     minimax: { set: mmReady(), tail: tail4(mmKey()) },
     kling: { set: klReady(), tail: tail4(klKey()) },
     bfl: { set: flReady(), tail: tail4(flKey()) },
+    meta: { set: mtReady(), tail: tail4(mtKey()) },
     route: personalRoute,
     ...(personalRefused ? { refused: personalRefused } : {}),
     ...(personalLoaded ? {} : { pending: true }),   // 저장된 키를 아직 여는 중 — 화면은 '키 넣기' 띠를 띄우지 않는다
@@ -437,6 +453,16 @@ async function verifyFlux(key: string): Promise<string> {
     return flKeyBad(r.status, flErrorMessage(await r.json().catch(() => null))) ? 'invalid' : `HTTP ${r.status}`;
   } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
 }
+// Meta(26.12.25~) — 이 키로 만든 작업 목록을 하나만 물어본다(GET /v1/videos?limit=1, 만들지 않으니 과금 0). 401 만 '틀림' 으로 본다(403 은 키는 맞고 권한 문제).
+async function verifyMeta(key: string): Promise<string> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 15000);
+  try {
+    const r = await fetch(`${mtBase()}${MT_PATH}?limit=1`, { headers: { Authorization: `Bearer ${key}`, accept: 'application/json' }, redirect: 'manual', signal: ac.signal });
+    try { await r.body?.cancel(); } catch { /* 버림 */ }
+    return r.ok ? 'ok' : mtKeyBad(r.status) ? 'invalid' : r.status === 403 ? '이 키에 권한이 없음(403)' : `HTTP ${r.status}`;
+  } catch (e: any) { return e?.name === 'AbortError' ? '응답 없음' : '인터넷 연결'; } finally { clearTimeout(timer); }
+}
 // R2 — 작은 파일을 올리고, 서명 주소로 받아 보고(BytePlus 가 가져가는 길), 지운다. 셋 다 돼야 쓸 수 있다.
 async function verifyR2(c: { endpoint: string; bucket: string; keyId: string; secret: string }): Promise<{ ok: boolean; message: string }> {
   const client = new S3Client({ region: 'auto', endpoint: c.endpoint, credentials: { accessKeyId: c.keyId, secretAccessKey: c.secret }, forcePathStyle: true });
@@ -534,9 +560,10 @@ function signedTrackerUrl(base: string): string {
 // dr(26.12.18~): HappyWan 의 dynamic_range('sdr' · 'hdr') — 시트 usage_sec 에 싣는다. 조회 답에 없으면 보낼 때 고른 값(hdr)으로.
 // provider: 'bfl'(26.12.25~ FLUX)도 같은 모양 — hw 에 레퍼런스 개수(refs — 단가가 갈린다)와 BFL 이 돌려준 정산 크레딧(credits)을 더 남긴다. fl = 보낼 때 고른 값 +
 //   조회 주소(poll — 만들기 답의 polling_url. 준 주소로 물어야 한다, 문서). 조회 답에는 해상도 · 길이가 없다.
+// provider: 'meta'(26.12.25~ Muse Video 2)도 같은 모양 — 만든 초와 넣은 영상의 초만(단가가 그 둘뿐이다). mt = 보낼 때 고른 값(넣은 초는 조회 답에 없다).
 type HwUsage = { model: string; resolution: string; ratio: string; inSec: number; outSec: number; endAt: number; images?: number; sound?: string; dr?: string; refs?: number; credits?: number };
 // pair(26.12.18~): 같은 요청을 두 모델로 나란히 보낸 짝 표시(x-seedance-pair) — 시트 보고에 pair_id 로 싣는다. hdr: HappyWan 을 dynamic_range 'hdr' 로 보냄.
-type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax' | 'kling' | 'bfl'; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; pair?: string; hdr?: boolean };
+type TaskProject = { project: string; projectId: string; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: 'happywan' | 'atlas' | 'minimax' | 'kling' | 'bfl' | 'meta'; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; mt?: MtReq; pair?: string; hdr?: boolean };
 const taskToProject = new Map<string, TaskProject>();
 // 짝 표시(x-seedance-pair) — 화면이 만든 값이라 모양만 믿는다. 맞지 않으면 없는 것으로(보내기는 막지 않는다).
 const PAIR_RE = /^pair-[a-z0-9-]{4,40}$/;
@@ -554,12 +581,12 @@ function loadTaskProjects() {
   try {
     // 옛 모양({ project, at })도 읽는다 — 업데이트 순간 진행 중이던 작업의 보고가 프로젝트를
     // 잃지 않게. 그때는 projectId 가 '' 이고, 트래커는 이름으로 찾는다.
-    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; pair?: string; hdr?: boolean }>;
+    const raw = JSON.parse(fs.readFileSync(TASK_PROJECT_FILE, 'utf8')) as Record<string, { project?: string; projectId?: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; mt?: MtReq; pair?: string; hdr?: boolean }>;
     const now = Date.now();
     let kept = 0;
     for (const [id, v] of Object.entries(raw || {})) {
       // 보고한 표시는 프로젝트가 비어 있어도 남긴다 — 다시 보고하지 않는 것이 그 줄의 일이다.
-      if ((!v?.project && !v?.projectId && !v?.reported && !v?.pair && v?.provider !== 'atlas' && v?.provider !== 'minimax' && v?.provider !== 'kling' && v?.provider !== 'bfl') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
+      if ((!v?.project && !v?.projectId && !v?.reported && !v?.pair && v?.provider !== 'atlas' && v?.provider !== 'minimax' && v?.provider !== 'kling' && v?.provider !== 'bfl' && v?.provider !== 'meta') || now - (v.at || 0) > TASK_PROJECT_TTL_MS) continue;
       const hw = v.hw && typeof v.hw === 'object' && Number.isFinite(Number(v.hw.outSec)) ? {
         model: String(v.hw.model || ''), resolution: String(v.hw.resolution || ''), ratio: String(v.hw.ratio || ''),
         inSec: Number(v.hw.inSec) || 0, outSec: Number(v.hw.outSec) || 0, endAt: Number(v.hw.endAt) || 0,
@@ -573,10 +600,11 @@ function loadTaskProjects() {
       // 조회 주소는 키가 나가는 곳이라 디스크에서 읽을 때도 다시 본다(flPollUrlOk) — 아니면 버리고 기본 조회 주소로.
       const fl = v.fl && typeof v.fl === 'object' ? { res: String(v.fl.res || ''), dur: Number(v.fl.dur) || 0, ratio: String(v.fl.ratio || ''), refs: Number(v.fl.refs) || 0,
         inSec: Number(v.fl.inSec) || 0, ...(flPollUrlOk(v.fl.poll, flTestBase()) ? { poll: String(v.fl.poll) } : {}) } : undefined;
+      const mt = v.mt && typeof v.mt === 'object' ? { dur: Number(v.mt.dur) || 0, ratio: String(v.mt.ratio || ''), refs: Number(v.mt.refs) || 0, inSec: Number(v.mt.inSec) || 0 } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
         ...(Number(v.reportTries) > 0 ? { reportTries: Number(v.reportTries) } : {}),
-        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : v.provider === 'kling' ? { provider: 'kling' as const } : v.provider === 'bfl' ? { provider: 'bfl' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}), ...(kl ? { kl } : {}), ...(fl ? { fl } : {}),
+        ...(v.provider === 'happywan' ? { provider: 'happywan' as const } : v.provider === 'atlas' ? { provider: 'atlas' as const } : v.provider === 'minimax' ? { provider: 'minimax' as const } : v.provider === 'kling' ? { provider: 'kling' as const } : v.provider === 'bfl' ? { provider: 'bfl' as const } : v.provider === 'meta' ? { provider: 'meta' as const } : {}), ...(typeof v.model === 'string' && v.model ? { model: v.model } : {}), ...(hw ? { hw } : {}), ...(kl ? { kl } : {}), ...(fl ? { fl } : {}), ...(mt ? { mt } : {}),
         ...(typeof v.pair === 'string' && PAIR_RE.test(v.pair) ? { pair: v.pair } : {}), ...(v.hdr === true ? { hdr: true } : {}) });
       taskProjectAt.set(id, v.at);
       if (v.reported) reportedTasks.add(id);
@@ -591,10 +619,10 @@ function loadTaskProjects() {
 // a task created seconds before the app quits is precisely the one that needs the write.
 function saveTaskProjects() {
   try {
-    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; pair?: string; hdr?: boolean }> = {};
+    const out: Record<string, { project: string; projectId: string; at: number; reported?: boolean; done?: boolean; sweep?: boolean; reportTries?: number; provider?: string; model?: string; hw?: HwUsage; kl?: KlReq; fl?: FlReq; mt?: MtReq; pair?: string; hdr?: boolean }> = {};
     for (const [id, t] of taskToProject) out[id] = { project: t.project, projectId: t.projectId, at: taskProjectAt.get(id) || Date.now(),
       ...(t.reported ? { reported: true } : {}), ...(t.done ? { done: true } : {}), ...(t.sweep ? { sweep: true } : {}),
-      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}), ...(t.kl ? { kl: t.kl } : {}), ...(t.fl ? { fl: t.fl } : {}),
+      ...(t.reportTries ? { reportTries: t.reportTries } : {}), ...(t.provider ? { provider: t.provider } : {}), ...(t.model ? { model: t.model } : {}), ...(t.hw ? { hw: t.hw } : {}), ...(t.kl ? { kl: t.kl } : {}), ...(t.fl ? { fl: t.fl } : {}), ...(t.mt ? { mt: t.mt } : {}),
       ...(t.pair ? { pair: t.pair } : {}), ...(t.hdr ? { hdr: true } : {}) };
     if (!fs.existsSync(TASK_PROJECT_DIR)) fs.mkdirSync(TASK_PROJECT_DIR, { recursive: true });
     fs.writeFileSync(TASK_PROJECT_FILE, JSON.stringify(out));
@@ -791,6 +819,91 @@ async function flFreshUrl(taskId: string, force = false): Promise<string> {
   if (url) flFresh.set(taskId, { at: Date.now(), url });
   return url;
 }
+// ── Muse Video 2 조회 · 결과 받기 (26.12.25~, src/lib/meta.ts) ─────────────────────────────────────────
+// 결과는 서명 주소가 아니라 GET /v1/videos/{id}/content — 받을 때마다 키가 필요하다(30일 보관). 그래서 이 주소는 서버 안에서만 쓰고(보관 · 재생 · 첫 장면),
+// 화면에는 /api/media/<작업 번호> 를 준다. 키는 srcFetch 한 곳에서만, 그 모양의 주소에만 붙인다.
+// 한도가 팀에 분당 20요청(모든 키가 같이 씀)이라 429 를 받으면 그동안 묻지 않는다(mtHoldUntil) — 카드는 '진행 중' 으로 남는다.
+let mtRefreshAt = 0, mtHoldUntil = 0;
+const mtEndLogged = new Set<string>();
+const mtSeenAt = new Map<string, number>();    // 성공을 처음 본 때(이 실행 안) — 답에 끝난 시각이 없을 때만 쓴다
+const mtMissAt = new Map<string, number>();    // '없는 작업' 이라는 답을 처음 본 때(이 실행 안)
+const isMtTask = (id: string, hint?: unknown) => MT_TASK_RE.test(id) && (taskToProject.get(id)?.provider === 'meta' || hint === 'meta');
+const mtHold = (r: Response) => {
+  const s = Number(r.headers.get('retry-after'));
+  mtHoldUntil = Math.max(mtHoldUntil, Date.now() + Math.min(120, Math.max(5, Number.isFinite(s) && s > 0 ? s : 30)) * 1000);
+};
+/** 결과 파일 받기. 메타의 결과 주소가 아니면 그냥 fetch 다. 다른 곳으로 넘기면(3xx) 키 없이 따라간다 — 키가 딴 곳으로 나가지 않게.
+ *  patient: 뒤에서 도는 보관은 한도에 걸려 쉬는 중이거나 429 를 받으면 알려 준 만큼(45초까지) 한 번 기다린다. 더 길면 묻지 않고 429(보관은 다음 차례에 다시 — ncp held). */
+async function srcFetch(url: string, init: { headers?: Record<string, string>; signal?: AbortSignal } = {}, patient = false): Promise<Response> {
+  if (!mtContentUrlOk(url, mtTestBase()) || !mtReady()) return fetch(url, init);
+  const ask = () => fetch(url, { ...init, redirect: 'manual', headers: { ...(init.headers || {}), Authorization: `Bearer ${mtKey()}` } });
+  const drop = async (r: Response) => { try { await r.body?.cancel(); } catch { /* 버림 */ } };
+  const rest = () => new Promise<void>((ok) => setTimeout(ok, Math.max(0, mtHoldUntil - Date.now())));
+  const early = patient && Date.now() < mtHoldUntil;
+  if (early) { if (mtHoldUntil - Date.now() > 45_000) return new Response(null, { status: 429 }); await rest(); }
+  let r = await ask();
+  if (mtKeyBad(r.status) && Date.now() - mtRefreshAt > 10 * 60_000) {
+    mtRefreshAt = Date.now();
+    if (await refreshKeys(`Meta ${r.status}`) && mtReady()) { await drop(r); r = await ask(); }
+  }
+  if (r.status === 429) {
+    mtHold(r);
+    if (patient && !early && mtHoldUntil - Date.now() <= 45_000) { await drop(r); await rest(); r = await ask(); }
+  }
+  for (let hop = 0; hop < 3 && r.status >= 300 && r.status < 400 && r.headers.get('location'); hop++) {
+    const next = new URL(String(r.headers.get('location')), url);
+    await drop(r);
+    if (next.protocol !== 'https:' && !(mtTestBase() && next.protocol === 'http:' && next.hostname === '127.0.0.1')) throw new Error('Meta 가 받을 수 없는 주소로 넘겼어요');
+    r = await fetch(next, { ...init, redirect: 'manual' });
+  }
+  return r;
+}
+async function mtQuery(taskId: string, timeoutMs: number, modelHint = ''): Promise<MmQ> {
+  const held = { ok: false as const, status: 429, error: { code: 'mt_429', message: '메타의 분당 요청 한도라 잠시 뒤 다시 확인해요.' } };
+  if (Date.now() < mtHoldUntil) return held;
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const tp = taskToProject.get(taskId);
+    const model = tp?.model || (MT_MODEL_RE.test(modelHint) ? modelHint : '');
+    const r = await fetch(`${mtBase()}${MT_PATH}/${encodeURIComponent(taskId)}`, { headers: { Authorization: `Bearer ${mtKey()}`, accept: 'application/json' }, redirect: 'manual', signal: ac.signal });
+    const j: any = await r.json().catch(() => null);
+    const madeAt = taskProjectAt.get(taskId) || 0;
+    if (r.status === 429) { mtHold(r); return held; }
+    if (r.status === 404 && (j?.error || !j)) {
+      // 막 만든 작업이 아직 안 보이거나 키가 바뀐 것일 수 있다 — 하루가 안 됐거나, 하루가 지났어도 30분 넘게 계속 없다고 할 때까지는 진행 중으로 두고 묻는다(닫으면 과금된 영상을 잃는다).
+      if (!mtMissAt.has(taskId)) mtMissAt.set(taskId, Date.now());
+      if (madeAt && (Date.now() - madeAt < 24 * 3600_000 || Date.now() - mtMissAt.get(taskId)! < 30 * 60_000)) return { ok: true, data: { id: taskId, model, status: 'running', provider: 'meta', raw_status: 'not_found_young' } };
+      if (!mtEndLogged.has(taskId)) { mtEndLogged.add(taskId); console.warn(`[Meta] 없는 작업 ${taskId} · ${model} · ${tp?.mt ? `${tp.mt.ratio} · ${tp.mt.dur}초 · 넣은 영상 ${tp.mt.inSec}초` : '보낸 값 모름'} · 만든 때 ${madeAt ? new Date(madeAt).toISOString() : '모름'} — 시트에 못 적음`); }
+      return { ok: true, data: { id: taskId, model, status: 'expired', provider: 'meta', raw_status: 'not_found',
+        error: { code: 'TaskNotFound', message: '메타에서 이 작업을 더는 찾을 수 없어요(보관 30일이 지났거나 다른 계정 키).' } } };
+    }
+    // 다른 작업의 답 · 앞단의 오류 몸통은 이 작업의 상태가 아니다 — 닫지 않고 다음에 다시 묻는다. 번호는 맞는데 모르는 상태면 진행 중으로(mtNormalize).
+    if (!r.ok || (!mtIsJob(j, taskId) && String(j?.id ?? '') !== taskId)) {
+      if (mtKeyBad(r.status) && Date.now() - mtRefreshAt > 10 * 60_000) { mtRefreshAt = Date.now(); refreshKeys(`Meta ${r.status}`).catch(() => {}); }
+      return { ok: false, status: r.status >= 400 ? r.status : 502, error: { code: mtErrorCode(j) || `mt_${r.status}`, message: mtErrorMessage(j) || '메타가 이 작업의 상태를 주지 않았어요' } };
+    }
+    mtMissAt.delete(taskId);
+    const data = mtNormalize(j, model, mtContentUrl(mtBase(), taskId), tp?.mt);
+    if (data.status === 'succeeded') {
+      if (!mtSeenAt.has(taskId)) mtSeenAt.set(taskId, Date.now());
+      const seen = mtSeenAt.get(taskId)!;
+      // 끝난 시각은 답의 completed_at. 없거나 말이 안 되면(앞날 · 만들기 전) 처음 본 때 — 앱을 꺼 뒀다 늦게 본 것은 만든 때로(다른 주로 들어가지 않게).
+      if (data.hw && !(data.hw.endAt > 0 && data.hw.endAt <= Date.now() + 10 * 60_000 && data.hw.endAt >= madeAt - 10 * 60_000)) data.hw.endAt = madeAt && seen - madeAt > 3600_000 ? madeAt : seen;
+      if (!mtEndLogged.has(taskId)) { mtEndLogged.add(taskId); console.log(`[Meta] 끝 ${taskId} · ${model} · ${data.ratio || '-'} · 만든 ${data.hw?.outSec ?? '?'}초 · 넣은 영상 ${data.hw?.inSec ?? '?'}초`); }
+    }
+    return { ok: true, data };
+  } catch (e: any) {
+    return { ok: false, status: 502, error: { code: 'network', message: e?.name === 'AbortError' ? '메타가 제때 답하지 않았어요' : String(e?.message || e) } };
+  } finally { clearTimeout(timer); }
+}
+const mtFreshUrl = (taskId: string): string => (mtReady() && MT_TASK_RE.test(taskId) ? mtContentUrl(mtBase(), taskId) : '');
+// 보관(ncp.ts)이 받을 때도 같은 길로(키 붙이기). 첫 장면은 ffmpeg 이 주소를 직접 읽으므로 키 대신 이 서버의 /api/media 를 준다(명령줄에 키가 남지 않게).
+setSourceAccess({
+  keyed: (url) => mtContentUrlOk(url, mtTestBase()),
+  fetch: (url, init) => srcFetch(url, init, true),
+  local: (taskId) => `http://127.0.0.1:${Number(process.env.PORT) || 3000}/api/media/${encodeURIComponent(taskId)}?provider=meta&ext=.mp4`,
+});
 // 보관(ncp.ts)이 원본 주소가 죽었다고 하면 — MiniMax · Kling · FLUX 작업만 새 주소를 준다(보관 폴더 이름 = brandOf).
 setSourceRefresher(async (taskId, provider) => (provider === 'minimax' ? mmFreshUrl(taskId, true) : provider === 'kling' ? klFreshUrl(taskId, true) : provider === 'bfl' ? flFreshUrl(taskId, true) : ''));
 
@@ -1285,6 +1398,14 @@ async function startServer() {
     const { bytes, stripped } = stripSettingsBoxes(buf);
     if (stripped) console.log(`[Re-upload] 생성 설정 상자 ${stripped}B 떼고 올림(원본 그대로) — ${label}`);
     return bytes;
+  }
+  // R2 에 올린 파일이 이 PC 캐시의 무엇인가(이 실행 안, 26.12.25~) — 메타로 보낼 영상을 맞출 때 방금 올린 것을 다시 내려받지 않게.
+  const r2LocalFile = new Map<string, string>();
+  function rememberR2File(url: string, file: string) {
+    const k = extractR2Key(url);
+    if (!k) return;
+    if (r2LocalFile.size >= 500) r2LocalFile.delete(r2LocalFile.keys().next().value as string);
+    r2LocalFile.set(k, file);
   }
   async function uploadToR2(fileBuffer: Buffer, filename: string, opts?: { expiresIn?: number; contentType?: string; contentDisposition?: string }): Promise<string> {
     if (!r2Ready()) throw new Error(PERSONAL ? 'R2 가 없어요 — 설정 패널 › 내 키 › R2 를 넣어 주세요.' : 'R2 설정이 없습니다.');
@@ -2150,7 +2271,7 @@ async function startServer() {
   // process.exit(1) 이다. 그래서 known:false 는 '키는 있는데 모르는 키' 하나뿐이다.
   // happywan — 이 팀에 HappyWan 키 · 주소가 왔나(26.12.08~). 없으면 화면이 모델 목록에서 HappyWan 을 숨긴다(팀별 키라 없는 팀이 있다).
   // minimax — 이 팀(개인판은 내 키)에 MiniMax 키가 있나(26.12.12~). 없으면 화면이 MiniMax 두 줄을 숨긴다.
-  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady(), kling: klReady(), klingOpen: klOpen(), bfl: flReady() }) : res.json({
+  app.get('/api/team', (_req, res) => PERSONAL ? res.json({ team: '개인', known: true, happywan: hwReady(), minimax: mmReady(), kling: klReady(), klingOpen: klOpen(), bfl: flReady(), meta: mtReady() }) : res.json({
     team: teamName(),
     known: teamName() !== 'UNKNOWN',
     happywan: hwReady(),
@@ -2160,6 +2281,8 @@ async function startServer() {
     klingOpen: klOpen(),
     // bfl(26.12.25~) — 이 팀에 FLUX 키가 있나. 없으면 화면이 FLUX 두 줄을 숨긴다.
     bfl: flReady(),
+    // meta(26.12.25~) — 이 팀에 Meta 키가 있나. 없으면 화면이 Muse Video 2 를 숨긴다.
+    meta: mtReady(),
   }));
 
   // ── 개인판 내 키(26.10.2005~) ── 회사판에서는 없다. 값은 받기만 하고 돌려주지 않는다(끝 네 글자만).
@@ -2189,7 +2312,7 @@ async function startServer() {
       let changed = false;
       const looksLikeKey = (v: string) => /^[\x21-\x7e]{8,512}$/.test(v);
       for (const w of Array.isArray(b.clear) ? b.clear : []) {
-        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas' && w !== 'minimax' && w !== 'kling' && w !== 'bfl') continue;
+        if (w !== 'byteplus' && w !== 'gemini' && w !== 'r2' && w !== 'happywan' && w !== 'atlas' && w !== 'minimax' && w !== 'kling' && w !== 'bfl' && w !== 'meta') continue;
         if ((cur as any)[w]) { delete (cur as any)[w]; changed = true; }
         results[w] = { saved: true, ok: true, message: '지웠어요.' };
       }
@@ -2275,10 +2398,20 @@ async function startServer() {
           else { cur.bfl = k; changed = true; results.bfl = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 BFL 이 다시 확인해요.` }; }
         }
       }
+      // Meta(26.12.25~) — 작업 목록을 물어 확인(돈 안 듦). 틀린 키만 거절하고, 확인을 못 하면 저장한다(다른 키와 같다).
+      if (typeof b.meta === 'string' && b.meta.trim()) {
+        const k = b.meta.trim();
+        if (!looksLikeKey(k)) results.meta = { saved: false, ok: false, message: '키 모양이 아니에요 — 공백 · 한글이 섞이지 않았는지 확인해 주세요.' };
+        else {
+          const v = await verifyMeta(k);
+          if (v === 'invalid') results.meta = { saved: false, ok: false, message: '메타가 이 키를 받지 않아요. 키를 다시 복사해 주세요(dev.meta.ai › API keys).' };
+          else { cur.meta = k; changed = true; results.meta = { saved: true, ok: true, message: v === 'ok' ? '확인했어요 — 저장했어요.' : `지금 확인하지 못했지만(${v}) 저장했어요. 생성할 때 메타가 다시 확인해요.` }; }
+        }
+      }
       // 보내는 길 — 키 없이도 바꿀 수 있다(먼저 고르고 키를 넣어도 된다). 같은 값이면 쓰지 않는다.
       if (b.route === 'direct' || b.route === 'atlas') {
         if ((cur.route || 'direct') !== b.route) { cur.route = b.route; changed = true; }
-        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · MiniMax · Kling · FLUX · Google 키)로 보내요.' };
+        results.route = { saved: true, ok: true, message: b.route === 'atlas' ? '이제 Atlas Cloud 로 보내요.' : '이제 원천 API(본인 BytePlus · 알리바바 · MiniMax · Kling · FLUX · Meta · Google 키)로 보내요.' };
       }
       if (b.r2 && typeof b.r2 === 'object') {
         const raw = b.r2 as Record<string, unknown>;
@@ -2936,11 +3069,14 @@ async function startServer() {
     const kl = !mm && isKlTask(rawId, req.query.provider);
     // FLUX(26.12.25~)도 — 다시 물어 새 주소로(만료 1시간 뒤에도 주는지는 미확인. 못 받으면 아래 이유 글).
     const flx = !mm && !kl && isFlTask(rawId, req.query.provider);
-    const freshOf = (force = false) => mm ? mmFreshUrl(rawId, force) : kl ? klFreshUrl(rawId, force) : flx ? flFreshUrl(rawId, force) : Promise.resolve('');
+    // Muse Video 2(26.12.25~) — 결과 주소가 늘 같고(만료 30일) 받을 때 키가 필요하다(srcFetch 가 붙인다). 물어볼 것 없이 그 주소로.
+    const mt = !mm && !kl && !flx && isMtTask(rawId, req.query.provider);
+    const freshOf = (force = false) => mm ? mmFreshUrl(rawId, force) : kl ? klFreshUrl(rawId, force) : flx ? flFreshUrl(rawId, force) : Promise.resolve(mt ? mtFreshUrl(rawId) : '');
     // MiniMax 주소가 죽었고 새 주소도 못 받음 — 404(화면은 404 를 '남아 있지 않음' 으로 읽는다)에 이유 글을 싣는다(받기 버튼이 토스트로 보인다).
     const mmGone = { error: 'MiniMax 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 작업 기록(7일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'mm_url_expired' };
     const klGone = { error: 'Kling 결과 주소가 만료됐고 새 주소도 받지 못했어요 — 결과 보관(30일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'kl_url_expired' };
     const flGone = { error: 'FLUX 결과 주소가 만료됐고(완성 뒤 1시간) 새 주소도 받지 못했어요. 남은 것은 첫 장면 이미지예요.', code: 'fl_url_expired' };
+    const mtGone = { error: '메타에서 이 영상을 받지 못했어요 — 결과 보관(30일)이 지났거나 키가 바뀌었을 수 있어요. 남은 것은 첫 장면 이미지예요.', code: 'mt_url_expired' };
     // 보관본이 없다. 이번 실행에서 보관을 포기한 것(원본을 끝내 못 받음)은 '보관 기간이 지남'(404)이 아니다 — 409 archive_gave_up 으로
     // 가른다(26.12.18~). 카드는 '아직 보관하지 못했어요 — 다시 시도' 를 띄우고, 다시 시도는 /rearchive 로 다시 줄 세운다.
     // 보관본은 색인에 있는데 서명을 못 했다(NCP 를 지금 못 씀 — 게이트웨이 쉬는 중 · 오프라인 · 꾸러미 못 읽음) — 만료가 아니다: 503(26.12.18 검수).
@@ -2951,16 +3087,16 @@ async function startServer() {
       if (st === 'gave_up' && !PERSONAL) return res.status(409).set('Cache-Control', 'no-store').json({ error: '아직 보관하지 못했어요 — 원본을 끝내 받지 못했습니다. 다시 시도해 주세요.', code: 'archive_gave_up' });
       return res.status(404).json({ error: 'not archived', code: 'not_archived', archive: st });
     };
-    if (!url && (mm || kl || flx)) url = await freshOf();
+    if (!url && (mm || kl || flx || mt)) url = await freshOf();
     // FLUX 는 1시간이면 새 주소를 못 받을 수 있다 — 우리 보관함에 있는 것인데 보관함이 잠시 안 될 뿐이면 '만료' 가 아니라 '잠시 뒤 다시'(503)로 말한다.
-    const flLost = () => (!PERSONAL && [archiveState(indexId), archiveState(taskId)].includes('archived') ? notArchived() : res.status(404).json(flGone));
-    if (!url) return mm ? res.status(404).json(mmGone) : kl ? res.status(404).json(klGone) : flx ? flLost() : notArchived();
+    const flLost = () => (!PERSONAL && [archiveState(indexId), archiveState(taskId)].includes('archived') ? notArchived() : res.status(404).json(mt ? mtGone : flGone));
+    if (!url) return mm ? res.status(404).json(mmGone) : kl ? res.status(404).json(klGone) : flx || mt ? flLost() : notArchived();
 
     // 원격에서 흘려 준다(pumpBody — 손 펌프 · 손님이 끊으면 원격도 · 원격이 끊기면 응답을 부숨 · 30초 멈춤).
     const up = upstreamFor(res, 30_000);
     try {
       const range = req.headers.range;
-      const get = (u: string) => fetch(u, { headers: range ? { Range: range } : {}, signal: up.signal });
+      const get = (u: string) => srcFetch(u, { headers: range ? { Range: range } : {}, signal: up.signal });
       let upstream = await get(url);
       // MiniMax 결과 주소가 죽었으면(403 · 410 — 시간 제한) 다시 물어 새 주소로 한 번 더.
       if ((mm || kl || flx) && (upstream.status === 403 || upstream.status === 410)) {
@@ -2971,6 +3107,11 @@ async function startServer() {
       if (!upstream.ok && upstream.status !== 206) {
         up.stop();
         try { await upstream.body?.cancel(); } catch { /* 버림 */ }
+        // 메타의 결과 주소가 답한 것 — 키 · 분당 한도는 '없어짐' 이 아니다(503 · 화면은 '다시 시도' 를 띄운다). 그 밖의 4xx 는 보관이 끝난 것.
+        if (mt && mtContentUrlOk(url, mtTestBase())) {
+          if ([401, 402, 429].includes(upstream.status) || upstream.status >= 500) return res.status(503).set('Cache-Control', 'no-store').json({ error: upstream.status === 429 ? '메타의 분당 요청 한도라 지금 받지 못했어요 — 1분쯤 뒤 다시 시도해 주세요.' : upstream.status === 401 ? '메타가 지금 키를 받지 않아 영상을 받지 못했어요 — 키를 확인해 주세요.' : `메타가 영상을 주지 않았어요(HTTP ${upstream.status}) — 잠시 뒤 다시 시도해 주세요.`, code: 'mt_unavailable' });
+          if (!gaveUpSrc) return flLost();
+        }
         // 포기한 영상의 원본 주소도 이제 죽었다(403 · 404 · 410) — 다시 시도해도 받을 곳이 없다: 만료(404)로. 그 밖(5xx 등)은 409(다시 시도).
         if (gaveUpSrc && !PERSONAL) return [403, 404, 410].includes(upstream.status)
           ? res.status(404).json({ error: '원본 링크가 만료돼 보관하지 못했어요 — 남은 것은 첫 장면 이미지예요.', code: 'archive_expired' })
@@ -3033,6 +3174,7 @@ async function startServer() {
       // ?hours=24 — HappyWan 은 알리바바 대기열(PENDING)이 길 수 있어 서명을 24시간으로(R2 수명 규칙 1일과 같음). 그 밖은 기본 12시간.
       const hours = Number(req.query.hours) === 24 ? 24 : 12;
       const publicUrl = await uploadToR2(originalBytesForByteplus(fileBuffer, req.params.cacheId), path.basename(cachePath), { expiresIn: hours * 60 * 60 });
+      rememberR2File(publicUrl, cachePath);
       console.log(`[Re-upload] R2 OK → ${publicUrl.substring(0, 80)}...`);
       res.json({ url: publicUrl });
     } catch (error: any) {
@@ -3349,6 +3491,7 @@ async function startServer() {
       else touchCache(cachePath);
       const hours = Number(req.body?.hours) === 24 ? 24 : 12;   // HappyWan 은 24시간(위 /api/reupload 와 같은 까닭)
       const publicUrl = await uploadToR2(originalBytesForByteplus(fileBuffer, filename), filename, { expiresIn: hours * 60 * 60 });
+      rememberR2File(publicUrl, cachePath);
       console.log(`[Re-upload from path] R2 OK → ${publicUrl.substring(0, 80)}... (re-cached: ${cacheId})`);
       res.json({ url: publicUrl, cacheId });
     } catch (error: any) {
@@ -3934,8 +4077,9 @@ async function startServer() {
       task_id: taskId,
       // MiniMax(26.12.12~)도 같은 탭 · 같은 칸 — provider 로 가른다. 넣은 사진 수(input_image_count)는 MiniMax 만(5장 넘으면 장당 값이 붙는다).
       // Kling(26.12.15~)은 시트 탭 usage_kl — 소리(sound) 칸이 더 있다(트래커_보고_규격.md 3-2-1). HDR(dynamic_range)은 26.12.18~ HappyWan Prime 4K 로 다시 보낸다(아래).
+      // Muse Video 2(26.12.25~)는 provider 'meta' — 만든 초와 넣은 영상의 초로 값이 정해져 더 싣는 칸이 없다(트래커가 받을 준비가 된 뒤 배포).
       // FLUX(26.12.25~)는 시트 탭 usage_bfl(제안 — 트래커가 받을 준비가 된 뒤 배포) — 레퍼런스 개수(ref_count, 단가가 갈린다)와 정산 크레딧(credits — BFL 이 준 값 그대로) 칸이 더 있다.
-      provider: t.provider === 'minimax' ? 'minimax' : t.provider === 'kling' ? 'kling' : t.provider === 'bfl' ? 'bfl' : 'alibaba',
+      provider: t.provider === 'minimax' ? 'minimax' : t.provider === 'kling' ? 'kling' : t.provider === 'bfl' ? 'bfl' : t.provider === 'meta' ? 'meta' : 'alibaba',
       model: t.hw.model,
       resolution: t.hw.resolution,
       ratio: t.hw.ratio,
@@ -3955,7 +4099,7 @@ async function startServer() {
 
   function handleTaskStatus(taskId: string, data: any, via: 'client' | 'sweep' = 'client') {
     // HappyWan · MiniMax(26.12.12~) — 처음 성공을 본 순간 사용량(초)을 디스크에 남기고 보고(위 reportHappyWan — usage_sec). 아래 토큰 보고는 시댄스만.
-    const isHw = taskToProject.get(taskId)?.provider === 'happywan' || taskToProject.get(taskId)?.provider === 'minimax' || taskToProject.get(taskId)?.provider === 'kling' || taskToProject.get(taskId)?.provider === 'bfl';
+    const isHw = taskToProject.get(taskId)?.provider === 'happywan' || taskToProject.get(taskId)?.provider === 'minimax' || taskToProject.get(taskId)?.provider === 'kling' || taskToProject.get(taskId)?.provider === 'bfl' || taskToProject.get(taskId)?.provider === 'meta';
     // FLUX — 끝났는데 결과 주소가 비어 온 것(no_url)도 값은 청구됐다. 하루를 기다려도 주소가 안 와 닫을 때(expired) 적는다 — 먼저 적으면 서버 확인이
     // '보고 끝' 으로 보고 더 묻지 않아, 화면이 꺼진 사이 주소가 나와도 보관하지 못한다(12/25 검수).
     if (!PERSONAL && isHw && (data?.status === 'succeeded' || (data?.no_url && data?.hw && data?.status === 'expired')) && !reportedTasks.has(taskId)) {
@@ -4109,6 +4253,26 @@ async function startServer() {
               continue;
             }
             if (q.data.status === 'succeeded' && !t.reported) console.log(`[Tracker] 화면이 묻지 않던 FLUX 작업 ${taskId} 를 서버가 확인해 보고`);
+            handleTaskStatus(taskId, q.data, 'sweep');
+          } catch { /* 다음 확인에 */ }
+          continue;
+        }
+        // Muse Video 2(26.12.25~) — 같은 규칙. 분당 한도에 걸려 쉬는 동안에는 묻지 않는다(mtQuery 가 429 로 답한다).
+        if (t.provider === 'meta') {
+          if (t.hw) {
+            if (hwResendLeft > 0 && ((t.reportTries || 0) < 20 || sweepRound % 10 === 0)) { hwResendLeft--; reportHappyWan(taskId); }
+            continue;
+          }
+          if (!mtReady()) continue;
+          try {
+            const q = await mtQuery(taskId, 8_000);
+            if (!q.ok) {
+              const s = q.status || 0;
+              // 키 · 권한 · 잔액 · 한도 · 시간 초과는 작업이 없다는 뜻이 아니다 — 고쳐지면 다시 묻는다.
+              if (s >= 400 && s < 500 && ![401, 402, 403, 408, 429].includes(s) && now - (taskProjectAt.get(taskId) || 0) > MT_KEEP_MS) markTask(taskId, { done: true });
+              continue;
+            }
+            if (q.data.status === 'succeeded' && !t.reported) console.log(`[Tracker] 화면이 묻지 않던 Meta 작업 ${taskId} 를 서버가 확인해 보고`);
             handleTaskStatus(taskId, q.data, 'sweep');
           } catch { /* 다음 확인에 */ }
           continue;
@@ -4649,6 +4813,208 @@ async function startServer() {
     const id = String(req.params.id || '');
     if (!FL_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
     res.status(409).json({ error: { code: 'FluxNoCancel', message: 'FLUX 는 만든 작업을 취소할 수 없어요(취소 API 가 없음) — 끝날 때까지 진행되고 값이 청구돼요. 카드는 계속 확인해요.' } });
+  });
+
+  // ── Muse Video 2 길 (26.12.25~ — src/lib/meta.ts) ──────────────────────────────────────────────────────────
+  // MiniMax · FLUX 와 같은 짜임: 화면은 시댄스 보내기 길 그대로(요청 몸통만 mtPayload) · 서버는 문서에 있는 칸만 골라(mtSendBody) 키를 붙여 넘기고 응답을 BytePlus 모양으로(mtNormalize).
+  // 다른 회사와 다른 점 둘: ① 넣는 영상을 정확한 크기 · 24fps · 회전 없음으로만 받는다 → 보내기 직전에 여기서 맞춘다(mtFitVideo) ② 결과를 받을 때도 키가 필요하다(위 srcFetch).
+  // 만들기 POST /v1/videos → { id, status, … }. fetchUnlessSent 로 한 번만 — 같은 요청을 거르는 번호가 없어, 보내던 중 끊기면 다시 보내지 않는다(두 번 과금).
+  // 429 는 분당 한도(작업이 안 생김) — 그대로 돌려주면 화면이 줄에 세워 다시 보낸다(send-request busy). 취소 API 는 없다.
+  const mtSeen = new Map<string, { at: number; data: any }>();
+  type MtFit = { url: string; ratio: string; sec: number };
+  const MT_FIT_KEEP_MS = 10 * 60_000;
+  const mtFits = new Map<string, { p: Promise<MtFit>; timer?: ReturnType<typeof setTimeout> }>();
+  /** 사람이 고칠 수 있는 까닭 — 보내기 전이라 과금이 없다. */
+  class MtRefuse extends Error {}
+  // 맞춘 영상을 잠깐 기억한다 — ×N 카드 · 줄에서 다시 보내기가 같은 영상을 또 맞추지 않게. 마지막으로 쓴 때부터 10분, 그동안 R2 파일도 붙잡는다(holdR2).
+  function mtTouchFit(k: string) {
+    const f = mtFits.get(k);
+    if (!f) return;
+    if (f.timer) clearTimeout(f.timer);
+    f.timer = setTimeout(() => { mtFits.delete(k); releaseR2(`mtfit:${k}`, true); }, MT_FIT_KEEP_MS);
+    f.timer.unref?.();
+  }
+  type MtSource = { url: string; key: string; file: string; temp: boolean; info: NonNullable<Awaited<ReturnType<typeof probeFit>>>; ratio: string };
+  /** 넣은 영상 하나를 열어 본다. 방금 이 앱이 올린 것이면 이 PC 의 파일로, 아니면(다시 켠 뒤 등) R2 에서 받아서. */
+  async function mtOpenVideo(url: string, n: number): Promise<MtSource> {
+    const key = isR2Url(url) ? extractR2Key(url) : null;
+    if (!key) throw new MtRefuse(`영상 ${n}: 주소로 넣은 영상은 Muse Video 2 규격에 맞출 수 없어요 — 파일로 다시 넣어 주세요.`);
+    let file = r2LocalFile.get(key) || '', temp = false;
+    if (!file || !fs.existsSync(file)) {
+      file = path.join(os.tmpdir(), `seedance-mtsrc-${crypto.randomBytes(6).toString('hex')}${path.extname(key) || '.mp4'}`);
+      temp = true;
+      const r = await fetch(url, { signal: AbortSignal.timeout(3 * 60_000) });
+      if (!r.ok || !r.body) throw new Error(`레퍼런스 영상을 다시 받지 못했어요(HTTP ${r.status})`);
+      try { await pipeline(Readable.fromWeb(r.body as any), fs.createWriteStream(file)); } catch (e) { fs.promises.unlink(file).catch(() => { /* 없음 */ }); throw e; }
+    }
+    const info = await probeFit(file);
+    const ratio = info ? mtRatioFor(info.seenW, info.seenH) : '';
+    if (!info || !(info.sec > 0) || !ratio) {
+      if (temp) fs.promises.unlink(file).catch(() => { /* 없음 */ });
+      if (!info || !(info.sec > 0)) throw new MtRefuse(`영상 ${n}: 파일을 읽지 못했어요 — mp4 · mov 로 다시 저장해 넣어 주세요.`);
+      throw new MtRefuse(`영상 ${n}(${Math.round(info.seenW)}×${Math.round(info.seenH)}): ${MT_SHAPE_WHY}. 편집 프로그램에서 비율을 맞춘 뒤 다시 넣어 주세요.`);
+    }
+    return { url, key, file, temp, info, ratio };
+  }
+  /** 규격에 이미 맞으면 넣은 파일 그대로(다시 인코딩하지 않음), 아니면 맞춘 사본을 만들어 R2 에. maxSec 은 이 영상이 쓸 수 있는 가장 긴 길이, skip 은 앞에서 버릴 초. */
+  function mtFitVideo(v: MtSource, maxSec: number, skip: number): Promise<MtFit> {
+    const [w, h] = MT_SIZE[v.ratio];
+    const small = (() => { try { return fs.statSync(v.file).size <= MT_IN_MAX_BYTES; } catch { return false; } })();
+    if (small && v.info.mp4 && fitsAsIs(v.info, w, h, MT_FPS, maxSec)) return Promise.resolve({ url: v.url, ratio: v.ratio, sec: v.info.sec });
+    const k = crypto.createHash('md5').update(`${v.key}|${maxSec.toFixed(3)}|${skip.toFixed(3)}`).digest('hex');
+    const known = mtFits.get(k);
+    if (known) { mtTouchFit(k); return known.p; }
+    const p = (async (): Promise<MtFit> => {
+      const out = path.join(os.tmpdir(), `seedance-mtfit-${crypto.randomBytes(6).toString('hex')}.mp4`), t0 = Date.now();
+      try {
+        const made = await fitVideo(v.file, out, v.info, w, h, MT_FPS, maxSec, skip);
+        if (!made || !fitsAsIs(made, w, h, MT_FPS, maxSec + 0.05)) throw new Error('맞춘 영상이 규격과 달라요');
+        const buf = await fs.promises.readFile(out);
+        if (buf.length > MT_IN_MAX_BYTES) throw new Error(`맞춘 영상이 ${Math.round(buf.length / 1048576)}MB 라 너무 커요`);
+        const url = await uploadToR2(buf, `${path.basename(v.key, path.extname(v.key)).slice(0, 24)}-fit.mp4`, { expiresIn: 24 * 60 * 60 });
+        holdR2(`mtfit:${k}`, [url]);
+        console.log(`[Meta] 영상 맞춤 ${v.info.v.width}x${v.info.v.height} ${v.info.v.fps}fps ${v.info.v.codec} ${v.info.sec}초 → ${w}x${h} ${MT_FPS}fps ${made.sec}초 · ${(buf.length / 1048576).toFixed(1)}MB · ${((Date.now() - t0) / 1000).toFixed(1)}초 걸림`);
+        return { url, ratio: v.ratio, sec: made.sec };
+      } finally { fs.promises.unlink(out).catch(() => { /* 없음 */ }); }
+    })();
+    mtFits.set(k, { p });
+    p.then(() => mtTouchFit(k), () => mtFits.delete(k));
+    return p;
+  }
+  /** 넣은 영상 전부를 맞춘다(보낸 순서 그대로). 합계가 30초를 살짝 넘는 것(파일 길이는 30.04초처럼 떨어진다)은 가장 긴 것의 끝을 조금 깎는다 —
+   *  이어 만들기(follow)는 끝 장면에서 이어지므로 앞을 깎는다. made: 맞춘 사본이 생길 때마다(보내기까지 붙잡아 두라고) 부른다. */
+  async function mtFitAll(urls: string[], follow: boolean, made: (url: string) => void): Promise<MtFit[]> {
+    const vids: MtSource[] = [];
+    try {
+      for (let i = 0; i < urls.length; i++) vids.push(await mtOpenVideo(urls[i], i + 1));
+      const short = vids.findIndex(v => v.info.sec < MT_IN_MIN_SEC - 0.02);
+      if (short >= 0) throw new MtRefuse(`영상 ${short + 1}: 하나에 ${MT_IN_MIN_SEC}초 이상이어야 해요(지금 ${vids[short].info.sec.toFixed(1)}초).`);
+      const sum = vids.reduce((a, v) => a + v.info.sec, 0);
+      if (sum > MT_IN_SUM_SEC + 0.2) throw new MtRefuse(`넣는 영상은 모두 합쳐 ${MT_IN_SUM_SEC}초까지예요(지금 ${sum.toFixed(1)}초).`);
+      const asIs = (v: MtSource) => v.info.mp4 && fitsAsIs(v.info, MT_SIZE[v.ratio][0], MT_SIZE[v.ratio][1], MT_FPS, MT_IN_SUM_SEC);
+      // 맞춘 영상은 소리 꼬리 때문에 한 프레임쯤 길어질 수 있다 — 하나라도 맞춰야 하면 여유(0.1초)를 두고 깎는다.
+      const over = sum <= MT_IN_SUM_SEC && (vids.every(asIs) || sum <= MT_IN_SUM_SEC - 0.1) ? 0 : sum - (MT_IN_SUM_SEC - 0.1);
+      const long = vids.reduce((b, v, i) => (v.info.sec > vids[b].info.sec ? i : b), 0);
+      const out: MtFit[] = [];
+      for (let i = 0; i < vids.length; i++) {
+        const v = vids[i], cut = over > 0 && i === long, max = cut ? Math.floor((v.info.sec - over) * MT_FPS) / MT_FPS : v.info.sec + 0.05;
+        const f = await mtFitVideo(v, max, cut && follow ? v.info.sec - max : 0);
+        if (f.url !== v.url) made(f.url);
+        out.push(f);
+      }
+      return out;
+    } finally { for (const v of vids) if (v.temp) fs.promises.unlink(v.file).catch(() => { /* 없음 */ }); }
+  }
+  app.post('/api/meta/tasks', async (req, res) => {
+    const psIn = findPowerShellObject(req.body);
+    if (psIn) return res.status(400).json({ error: { message: `${psIn} 칸이 PowerShell 객체입니다 — 글자로 보내 주세요. ${POWERSHELL_HINT}`, code: 'powershell_object' }, charged: 'none' });
+    const { project: billingProject, project_id: rawProjectId, ...body } = (req.body && typeof req.body === 'object') ? req.body : {} as any;
+    const billingProjectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
+    const model = String(body?.model || '');
+    if (!MT_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `Muse Video 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
+    { const rr = personalRouteRefusal('direct'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
+    if (!mtReady()) return res.status(409).json({ error: { code: 'no_meta_key', message: PERSONAL ? '설정 › 내 키 에서 본인 Meta API 키를 넣어 주세요.' : '이 팀에는 Meta 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
+    const made = mtSendBody(model, body);
+    if (!made.send) return res.status(400).json({ error: { code: 'bad_request', message: made.error || 'Muse Video 2 로 보낼 수 없는 요청이에요.' }, charged: 'none' });
+    const gate = await billingGate(billingProject, billingProjectId, model, '720p');
+    if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
+    // 보내기 전에 넣은 영상을 규격에 맞춘다 — 여기서 멈추면 요청이 나가지 않았으니 과금이 없다.
+    // 맞춘 사본은 이 요청이 끝날 때까지 붙잡는다 — 영상이 여럿이고 줄이 길면 앞의 것이 10분(MT_FIT_KEEP_MS)을 넘겨 보내기 전에 지워질 수 있다.
+    const rid = crypto.randomBytes(6).toString('hex'), held: string[] = [];
+    const letGo = () => { for (const h of held.splice(0)) releaseR2(h, true); };
+    res.once('close', letGo);
+    let fits: MtFit[] = [];
+    try { fits = await mtFitAll(made.videos || [], !!made.follow, (u) => { const h = `mtreq:${rid}:${held.length}`; held.push(h); holdR2(h, [u]); }); }
+    catch (e: any) {
+      const mine = e instanceof MtRefuse;
+      console.warn(`[Meta] 영상 맞추기 ${mine ? '거절' : '실패'}: ${String(e?.message || e).replace(/https?:\/\/\S+/g, '(주소)').slice(0, 200)}`);
+      return res.status(mine ? 400 : 500).json({ error: { code: mine ? 'bad_video' : 'fit_failed', message: mine ? e.message : '넣은 영상을 Muse Video 2 규격(720p 크기 · 24fps)으로 맞추지 못했어요 — mp4 로 다시 저장해 넣어 주세요. 보내지 않아 과금이 없어요.' }, charged: 'none' });
+    }
+    const fin = mtFinish(made.send, !!made.follow, fits);
+    if (!fin.send || !fin.req) return res.status(400).json({ error: { code: 'bad_request', message: fin.error || 'Muse Video 2 로 보낼 수 없는 요청이에요.' }, charged: 'none' });
+    const send = fin.send, mt: MtReq = fin.req;
+    const text = JSON.stringify(send);
+    // 맞추는 동안(몇 초 ~ 몇 분) 창을 새로 고쳤거나 카드를 지웠다 — 받을 카드가 없으니 보내지 않는다(보내면 과금만 된다). 여기부터 만들기 요청까지 await 를 넣지 말 것.
+    if (res.destroyed) { letGo(); console.log('[Meta] 영상을 맞추는 사이 화면이 요청을 끊어 보내지 않음(과금 없음)'); return; }
+    try {
+      const create = () => fetchUnlessSent(() => fetch(`${mtBase()}${MT_PATH}`, {
+        method: 'POST', redirect: 'manual',
+        headers: { 'Content-Type': 'application/json', accept: 'application/json', Authorization: `Bearer ${mtKey()}` },
+        body: text,
+      }));
+      let response = await create();
+      let raw = await response.text();
+      let j: any = null; try { j = JSON.parse(raw); } catch { /* 아래 */ }
+      // 키가 틀렸다(401) — 게이트웨이에서 바꿨을 수 있다. 작업이 안 생기므로 새 키로 다시 보내도 두 번 만들어지지 않는다.
+      if (mtKeyBad(response.status) && await refreshKeys(`Meta ${response.status}`) && mtReady()) {
+        response = await create();
+        raw = await response.text();
+        j = null; try { j = JSON.parse(raw); } catch { /* 아래 */ }
+      }
+      const taskId = typeof j?.id === 'string' ? j.id : '';
+      if (!response.ok || !MT_TASK_RE.test(taskId)) {
+        if (response.status === 429) mtHold(response);
+        const said = mtErrorMessage(j);
+        const http = response.status < 400 ? 200 : response.status, charged = mtCreateCharged(http);
+        console.warn(`[Meta] 만들기 실패 HTTP ${response.status} ${(said || raw).replace(/https?:\/\/\S+/g, '(주소)').slice(0, 200)}`);
+        const plain = j ? '' : raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+        return res.status(response.status >= 400 ? response.status : 502).json({
+          // 과금을 모르는 실패(5xx · 번호 없는 2xx)는 메타의 코드 대신 HTTP 번호로 — 카드 글이 처음 보는 코드를 '만들기 전에 거절 — 과금 없음' 으로 읽지 않게.
+          error: { code: `mt_${(charged === 'none' && mtErrorCode(j)) || http}`, message: said || (response.ok ? '작업 번호를 읽지 못했어요 — 만들어졌는지 몰라요. 다시 만들기 전에 확인해 주세요.' : plain || `HTTP ${response.status}`) },
+          charged,
+        });
+      }
+      // 넣은 원본과 맞춘 사본 모두 이 작업이 끝날 때 지운다(taskToR2Keys).
+      const refs = (v: any, k: string): string[] => (Array.isArray(v) ? v.map((r: any) => r?.[k]) : []);
+      const urls = [...refs(send.reference_images, 'image_url'), ...refs(send.reference_audios, 'audio_url'), ...(made.videos || []), ...fits.map(f => f.url)];
+      const keys = [...new Set(urls.filter((u: any): u is string => typeof u === 'string' && isR2Url(u)).map((u) => extractR2Key(u)).filter((k: any): k is string => !!k))];
+      if (keys.length) {
+        taskToR2Keys.set(taskId, keys);
+        for (const key of keys) r2KeyRefCount.set(key, (r2KeyRefCount.get(key) || 0) + 1);
+      }
+      // 보낸 값을 답하기 전에 디스크로 — 넣은 영상의 초는 조회 답에 없어 이것이 없으면 시트에 적을 수 없다.
+      { const pair = pairOf(req);
+        taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'meta', model, mt, ...(pair ? { pair } : {}) }); }
+      taskProjectAt.set(taskId, Date.now());
+      saveTaskProjects();
+      console.log(`[Meta] 만듦 ${taskId} (${model} · ${mt.ratio} · ${mt.dur}초 · 레퍼런스 ${mt.refs} · 넣은 영상 ${mt.inSec}초 · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);
+      res.json({ id: taskId, status: 'queued', provider: 'meta' });
+    } catch (error: any) {
+      console.error('[Meta] 만들기 오류:', error?.message || error);
+      const net = error?.message === 'fetch failed' || error?.name === 'TypeError';
+      const msg = neverSent(error) ? `메타에 연결하지 못했어요(${error?.cause?.code || '연결 실패'}) — 요청이 나가지 않아 과금이 없어요. 인터넷을 확인하고 재생성(✦)하세요.`
+        : net ? `메타에 보내는 중 연결이 끊겨 답을 받지 못했어요(${error?.cause?.code || '끊김'}) — 요청이 들어갔다면 과금됐을 수 있어요. 다시 만들기 전에 필요한지 확인해 주세요.`
+        : String(error?.message || error);
+      res.status(500).json({ error: msg, ...(neverSent(error) ? { charged: 'none' } : { charged: 'unknown' }) });
+    }
+  });
+
+  app.get('/api/meta/tasks/:id', async (req, res) => {
+    const id = String(req.params.id || '');
+    if (!MT_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    // 이 PC 가 다른 회사로 보낸 작업이면 손대지 않는다.
+    if (taskToProject.has(id) && taskToProject.get(id)?.provider !== 'meta') return res.status(409).json({ error: { code: 'wrong_provider', message: 'Muse Video 작업이 아니에요.' } });
+    if (!mtReady()) return res.status(503).json({ error: { code: 'no_meta_key', message: 'Meta 키가 없어 확인하지 못했어요(다음 확인에 다시).' } });
+    lastClientPoll.set(id, Date.now());
+    const seen = mtSeen.get(id);
+    // 문서 권고 10~20초마다(격리 시험은 짧게). 분당 한도에 걸려 쉬는 동안은 마지막으로 본 상태를 준다.
+    if (seen && (Date.now() - seen.at < (mtTestBase() ? 2_000 : 20_000) || Date.now() < mtHoldUntil)) return res.json(seen.data);
+    const q = await mtQuery(id, 7000, typeof req.query.model === 'string' ? req.query.model : '');
+    if (!q.ok && q.status === 429) return res.json(seen?.data || { id, status: 'running', provider: 'meta', raw_status: 'rate_held' });
+    if (!q.ok) return res.status(q.status && q.status >= 400 ? q.status : 502).json({ error: q.error });
+    handleTaskStatus(id, q.data);
+    const { hw: _hw, ...forClient } = q.data;
+    // 메타의 결과 주소는 키가 있어야 열린다 — 화면에는 이 서버의 주소를 준다(재생 · 받기 모두 /api/media).
+    if (forClient.content?.video_url) forClient.content = { video_url: `/api/media/${encodeURIComponent(id)}?provider=meta&ext=.mp4` };
+    if (forClient.status === 'queued' || forClient.status === 'running') mtSeen.set(id, { at: Date.now(), data: forClient }); else mtSeen.delete(id);
+    res.json(forClient);
+  });
+
+  // 취소 — 메타에는 취소 API 가 없다. 카드는 계속 묻고, 끝나면 값이 청구된다 — 화면(store cancelTask)이 이 글을 토스트로 보인다.
+  app.delete('/api/meta/tasks/:id', (req, res) => {
+    const id = String(req.params.id || '');
+    if (!MT_TASK_RE.test(id)) return res.status(400).json({ error: { code: 'bad_id', message: 'task id' } });
+    res.status(409).json({ error: { code: 'MetaNoCancel', message: 'Muse Video 2 는 만든 작업을 취소할 수 없어요(취소 API 가 없음) — 끝날 때까지 진행되고 값이 청구돼요. 카드는 계속 확인해요.' } });
   });
 
   // ── MiniMax 길 (26.12.12~ — src/lib/minimax.ts) ─────────────────────────────────────────────────────────────

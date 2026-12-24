@@ -161,8 +161,14 @@ export const API_LIMITS = {
 // video.maxMB(26.12.12~ MiniMax 50MB) — 적은 모델만 영상 용량 상한이 API_LIMITS(200MB) 대신 그 값이다. image.maxMB(26.12.25~ FLUX 20MB)도 같다(없으면 30MB).
 export type MediaShape = {
   image: { minPx: number; maxPx: number; maxRatio: number; maxMB?: number };
-  video: { minPx: number; maxPx: number; maxRatio: number; maxMB?: number };
+  // ratios(26.12.25~ Muse Video 2) — 이 비율들 가운데 하나여야 한다(5% 안 — fitsRatioList). 안 적은 모델은 위 maxRatio 만 본다.
+  video: { minPx: number; maxPx: number; maxRatio: number; maxMB?: number; ratios?: string[] };
 };
+/** 이 화면이 비율 목록 가운데 하나에 (5% 안으로) 맞나. */
+export const fitsRatioList = (w: number, h: number, list: string[]): boolean => list.some((r) => {
+  const [a, b] = r.split(':').map(Number), want = a / b, is = w / h;
+  return Math.max(is / want, want / is) - 1 <= 0.05 + 1e-9;
+});
 const longOverShort = (w: number, h: number) => Math.max(w, h) / Math.max(1, Math.min(w, h));
 
 // Validate image file before reading
@@ -252,6 +258,7 @@ export function validateVideoFile(file: File, maxSec?: number, minSec?: number, 
         const v = shape.video;
         if (w < v.minPx || h < v.minPx || w > v.maxPx || h > v.maxPx) { resolve(`비디오 해상도 범위 초과: ${w}x${h} (각 변 ${v.minPx}~${v.maxPx}px)`); return; }
         if (longOverShort(w, h) > v.maxRatio) { resolve(`비디오 비율 벗어남: ${w}x${h} (긴 변이 짧은 변의 ${v.maxRatio}배 이하)`); return; }
+        if (v.ratios && !fitsRatioList(w, h, v.ratios)) { resolve(`비디오 비율 벗어남: ${w}x${h} (이 모델은 ${v.ratios.join(' · ')} 영상만 받습니다)`); return; }
       } else if (h > 0 && w > 0) {
         const { minPx, maxPx: maxSide, minRatio, maxRatio, minTotalPx } = API_LIMITS.video;
         const maxTotalPx = maxPx ?? API_LIMITS.video.maxTotalPx;

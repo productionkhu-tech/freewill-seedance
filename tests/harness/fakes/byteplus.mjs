@@ -6,11 +6,13 @@ import crypto from 'node:crypto';
 import { mmInvalid } from './minimax-rules.mjs';
 import { klingRoute } from './kling-fake.mjs';
 import { fluxRoute } from './flux-fake.mjs';
+import { museRoute } from './muse-fake.mjs';
 const DIR = process.env.FAKE_CLIPS;   // 결과 영상(fixtures 가 만든다)
 const FAKE_PORT = Number(process.env.FAKE_PORT || 3946);   // 슬롯(병렬 시험, 11/24)
 const state = { delayMs: 3500, queue: [], tasks: {}, n: 0, seen: [] };
 // 켤 때마다 다른 번호 — 다시 켜도 앞 회차의 task id 와 겹치지 않게(겹치면 옛 카드의 본편 · 짝이 새 카드에 붙는다, 11/18)
 const BOOT = Date.now() % 1000000;
+const refVids = new Map();   // R2 에 올린 레퍼런스 영상(26.12.25 — fakes/muse-fake)
 const ROSTER = [
   { project: 'EVIKIA 런칭 필름', id: 'EVK', status: '진행', allow4k: true, allow25: true },
   { project: '시험용 두 번째 프로젝트 — 이름이 아주 길어서 한 줄에 다 안 들어가는 경우', id: 'TST', status: '진행', allow4k: true, allow25: true },
@@ -256,6 +258,8 @@ const server = http.createServer(async (req, res) => {
   if (klingRoute({ req, res, u, body, state, send, clips, serveFile, fs, path, DIR, FAKE_PORT })) return;
   // 가짜 FLUX(BFL, 26.12.25~) — fakes/flux-fake.mjs(문서 규칙 fakes/flux-rules.mjs)
   if (fluxRoute({ req, res, u, body, state, send, clips, serveFile, fs, path, crypto, DIR, FAKE_PORT })) return;
+  // 가짜 메타(26.12.25~) — fakes/muse-fake.mjs(문서 규칙 fakes/muse-rules.mjs). 넣은 영상을 정말 받아 재 본다(아래 refVids).
+  if (/^\/(v1\/videos|mtv\/|__mt$)/.test(u.pathname) && await museRoute({ req, res, u, body, state, send, clips, serveFile, fs, path, crypto, DIR, FAKE_PORT })) return;
   if (u.pathname === '/__mm') return send(res, 200, { seen: state.mmSeen || [], cancels: state.mmCancels || [], hits: state.mmHits || [], queries: state.mmQueries || 0 });
   const mmErr = (code, http, msg) => send(res, http, { type: 'error', error: { type: http === 401 ? 'authentication_error' : 'invalid_request_error', message: `${msg} (${code})`, http_code: http }, request_id: 'fake' });
   if (u.pathname.startsWith('/v2/') || u.pathname.startsWith('/v1/files')) {
@@ -443,9 +447,12 @@ const server = http.createServer(async (req, res) => {
   // ProRes 시험 작업(HWPRORES)의 보관만 끝까지 되게 한다 — 이 가짜 보관함은 HEAD 에 늘 404 라 앱의 보관(올린 뒤 HEAD 로 크기 확인)이
   // 늘 실패하고 재생용 사본도 안 생긴다(다른 시험은 그 상태로 짜여 있어 그대로 둔다). 그 작업 번호가 든 경로만 크기를 기억해 HEAD 에 답한다.
   const proresKey = (p) => Object.entries(state.tasks || {}).some(([id, t]) => t && t.clip === '../prores.mov' && p.includes(id));
+  // R2 에 올린 레퍼런스 영상을 내준다(26.12.25 — 메타가 주소로 받아 간다 · 앱이 다시 받아 맞춘다). 마지막 40개만 메모리에.
+  if (req.method === 'GET' && refVids.has(u.pathname)) { const b = refVids.get(u.pathname); res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': b.length }); return res.end(b); }
   if (req.method === 'HEAD' && state.sizes && state.sizes[u.pathname] !== undefined) { res.writeHead(200, { 'Content-Length': state.sizes[u.pathname], ETag: '"fake"', 'Content-Type': 'application/octet-stream' }); return res.end(); }
   if (req.method === 'PUT') {   // 시험용 보관함(NCP · R2) 올리기 — 받은 바이트 크기 · 끝 상자를 적어 둔다(11/23)
     if (proresKey(u.pathname)) (state.sizes ||= {})[u.pathname] = raw.length;
+    if (/^\/fake\/.*\.(mp4|mov)$/i.test(u.pathname) && raw.length <= 60 * 1048576) { refVids.set(u.pathname, raw); if (refVids.size > 40) refVids.delete(refVids.keys().next().value); }
     if (u.pathname.endsWith('.preview.mp4')) {
       // state.previewPutDelayMs — 사본 올리기를 늦춘다(그동안 화면은 '사본 만드는 중' 이어야 한다)
       if (state.previewPutDelayMs) await new Promise((r) => setTimeout(r, state.previewPutDelayMs));

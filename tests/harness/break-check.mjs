@@ -24,7 +24,7 @@ const BREAKS = [
   ['저작권 막힘도 자동 인증하려 함', 'auto-certify', S, 'const face = /PrivacyInformation|real person/i.test(err);', 'const face = /PrivacyInformation|real person|PolicyViolation/i.test(err);'],
   ['막힌 칸을 6번까지만 고침(옛 버그)', 'modes', S, 'const MAX_FIX = Math.min(16,', 'const MAX_FIX = Math.min(6,'],
   ['정리 확인을 10분마다', 'evict-watch', C, 'setInterval(run, 60 * 60_000)', 'setInterval(run, 10 * 60_000)'],
-  ['대기열이 꽉 차면 카드를 실패시킴(옛 동작)', 'busy-line', S, 'busy: (!offBp || isFl) && isLineFull(res.status, data),', 'busy: false,'],
+  ['대기열이 꽉 차면 카드를 실패시킴(옛 동작)', 'busy-line', S, 'busy: (!offBp || isFl || isMt) && isLineFull(res.status, data),', 'busy: false,'],
   ['줄에서 취소해도 보냄', 'busy-line', 'src/lib/busy-line.ts', 'for (let i = line.length - 1; i >= 0; i--) if (!line[i].w.wanted()) line.splice(i, 1)[0].w.left?.(false);', '',
     [[S, "          if (!waiting()) return 'end';", '']]],   // 막는 곳이 둘(줄 정리 · 보내기 직전, 12/25~) — 한 곳만 망가뜨리면 다른 곳이 막아 준다
   ['보내는 순간 취소한 카드를 줄로 되돌림(나중에 나가 과금)', 'busy-line', S, "            if (!waiting()) {\n              if (r.charged", "            if (false as boolean) {\n              if (r.charged"],
@@ -57,8 +57,16 @@ const BREAKS = [
   // FLUX(26.12.25~)
   ['FLUX 앞단의 일시 오류를 작업 실패로 닫음(과금된 영상을 잃음)', 'flux', 'src/lib/flux.ts', "!['error', 'failed'].includes(rawStatus(j)) ||", 'true ||'],
   ['FLUX 주소 없이 끝난 작업을 먼저 시트에 적음(서버가 더 안 물어 영상을 잃음)', 'flux', 'server.ts', "(data?.no_url && data?.hw && data?.status === 'expired')", '(data?.no_url && data?.hw)'],
-  ['FLUX 카드를 BytePlus 줄에 같이 세움', 'flux', S, "}, isFl ? 'bfl' : 'byteplus');", "}, 'byteplus');"],
+  ['FLUX 카드를 BytePlus 줄에 같이 세움', 'flux', S, "}, isFl ? 'bfl' : isMt ? 'meta' : 'byteplus');", "}, 'byteplus');"],
   ['FLUX 편집 동시 생성을 길이로 막음', 'flux', 'src/store.ts', 'const srcLen = !nextOmni && !!nm?.noAutoDuration && durationLockedFor(model, next.mode);', 'const srcLen = false;'],
+  // Muse Video 2(26.12.25~)
+  ['메타 영상을 맞추지 않고 그대로 보냄(거의 다 거절됨)', 'meta', 'server.ts', 'if (small && v.info.mp4 && fitsAsIs(v.info, w, h, MT_FPS, maxSec))', 'if (small || v.info.mp4)'],
+  ['메타 영상을 맞추는 사이 카드를 지워도 보냄(받을 카드가 없는데 과금)', 'meta', 'server.ts', "if (res.destroyed) { letGo();", "if (false) { letGo();"],
+  ['메타의 모르는 실패를 과금 없음으로 읽음', 'meta', 'server.ts', "code: `mt_${(charged === 'none' && mtErrorCode(j)) || http}`", "code: `mt_${mtErrorCode(j) || response.status}`"],
+  ['메타 결과를 키 없이 받음(보관 · 재생이 모두 실패)', 'meta', 'server.ts', "headers: { ...(init.headers || {}), Authorization: `Bearer ${mtKey()}` } });", "headers: { ...(init.headers || {}) } });"],
+  ['메타가 딴 곳으로 넘기면 키까지 보냄', 'meta', 'server.ts', "    r = await fetch(next, { ...init, redirect: 'manual' });", "    r = await fetch(next, { ...init, redirect: 'manual', headers: { ...(init.headers || {}), Authorization: `Bearer ${mtKey()}` } });"],
+  ['메타 앞단의 일시 오류를 작업 실패로 닫음(과금된 영상을 잃음)', 'meta', 'server.ts', "if (!r.ok || (!mtIsJob(j, taskId) && String(j?.id ?? '') !== taskId)) {", 'if (!j) {'],
+  ['메타 실패 작업에 과금 없음이라고 적음(문서에 없음)', 'meta', 'src/lib/meta.ts', '    // 실패 · 검수에 걸린 작업을 청구하는지는', "    out.charged = 'none';\n    // 실패 · 검수에 걸린 작업을 청구하는지는"],
 ];
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1] || true; };
 const list = BREAKS.filter(([name, c]) => !arg('only', '') || String(arg('only')).split(',').some((x) => name.includes(x) || c === x));

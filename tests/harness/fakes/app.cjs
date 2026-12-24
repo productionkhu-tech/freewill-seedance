@@ -40,6 +40,9 @@ Object.assign(process.env, {
   // FLUX(BFL, 26.12.25~) — 가짜 서버의 /v1/flux-3.1-video · /v1/get_result 로(server.ts flBase 는 http://127.0.0.1:포트 만 받는다)
   SEEDANCE_BFL_KEY: 'fl-test-company',
   SEEDANCE_BFL_BASE: FAKE,
+  // 메타 Muse Video 2(26.12.25~) — 가짜 서버의 /v1/videos 로(server.ts mtBase 는 http://127.0.0.1:포트 만 받는다)
+  SEEDANCE_META_KEY: 'mt-test-company',
+  SEEDANCE_META_BASE: FAKE,
   // 출시 예정 잠금(26.12.17~)을 연 상태 — 게이트웨이 PC_SEEDANCE_KLING_OPEN=1 과 같다. 닫힌 모습은 cases/kling 0-2 가 화면 값으로 본다.
   SEEDANCE_KLING_OPEN: '1',
 });

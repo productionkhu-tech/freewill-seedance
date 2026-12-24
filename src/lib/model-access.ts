@@ -90,6 +90,8 @@ export const BRAND_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^kling-/i, 'kling'],
   // Black Forest Labs(26.12.25~ FLUX 3.1 Video · Fast). NCP 폴더 bfl/ · 받은 파일 bfl-날짜-id.mp4.
   [/^flux-/i, 'bfl'],
+  // Meta(26.12.25~ Muse Video 2). NCP 폴더 meta/ · 받은 파일 meta-날짜-id.mp4.
+  [/^muse-/i, 'meta'],
   // 새 회사는 여기 한 줄.
 ];
 

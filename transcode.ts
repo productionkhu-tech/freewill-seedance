@@ -296,3 +296,56 @@ export async function extractFrame(src: string, t: number): Promise<Buffer | nul
     });
   });
 }
+
+
+// ── 정해진 크기 · fps 로 맞추기 (26.12.25~ — Muse Video 2 가 넣는 영상을 정확한 크기 · 24fps 로만 받는다) ──
+/** 화면에 보이는 모양(회전 · 픽셀 비를 먹인 크기) · 길이 · 소리 채널까지. */
+export type FitInfo = { v: VideoInfo; sec: number; rotated: boolean; sar: number; seenW: number; seenH: number; audio: 'none' | 'mono' | 'stereo' | 'other'; mp4: boolean };
+/** ffmpeg 이 찍는 글에서 읽는다. 회전은 옛 ffmpeg 의 'rotate : 90' 과 새 ffmpeg 의 'rotation of -90.00 degrees' 둘 다 본다. */
+export function parseFitInfo(stderr: string): FitInfo | null {
+  const t = String(stderr || ''), v = parseVideoInfo(t);
+  if (!v) return null;
+  const d = /Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(t);
+  const sec = d ? Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]) : 0;
+  const line = t.split(/\r?\n/).find(l => /Stream #.*Video:/.test(l) && !/attached pic/.test(l)) || '';
+  const s = /\bSAR (\d+):(\d+)/.exec(line), sar = s && Number(s[1]) > 0 && Number(s[2]) > 0 ? Number(s[1]) / Number(s[2]) : 1;
+  const r = Math.round(Number(/rotation of (-?[\d.]+) degrees/.exec(t)?.[1] ?? /^\s*rotate\s*:\s*(-?\d+)/m.exec(t)?.[1] ?? 0)) || 0;
+  const turn = ((r % 360) + 360) % 360, side = turn === 90 || turn === 270;
+  const w = v.width * sar, h = v.height;
+  const a = t.split(/\r?\n/).find(l => /Stream #.*Audio:/.test(l));
+  const audio = !a ? 'none' : /\bmono\b/.test(a) ? 'mono' : /\bstereo\b/.test(a) ? 'stereo' : 'other';
+  // 형식은 ffmpeg 이 읽은 것만 본다 — 같은 줄에 파일 이름도 있어, 이름만 .mp4 인 mkv 를 mp4 로 읽지 않게.
+  return { v, sec, rotated: turn !== 0, sar, seenW: side ? h : w, seenH: side ? w : h, audio, mp4: (/^Input #0, (\S+), from /m.exec(t)?.[1] || '').split(',').includes('mp4') };
+}
+export async function probeFit(file: string): Promise<FitInfo | null> {
+  const bin = ffmpegPath();
+  if (!bin) return null;
+  return new Promise((resolve) => {
+    execFile(bin, ['-hide_banner', '-i', file], { timeout: 20000, windowsHide: true }, (_e, _o, stderr) => resolve(parseFitInfo(String(stderr || ''))));
+  });
+}
+/** 손댈 것이 없는 영상인가 — 그대로 보낸다(다시 인코딩하면 화질만 잃는다). maxSec 은 이 영상이 쓸 수 있는 가장 긴 길이. */
+export function fitsAsIs(i: FitInfo, w: number, h: number, fps: number, maxSec: number): boolean {
+  return i.v.codec === 'h264' && /^yuvj?420p$/.test(i.v.pixFmt) && !isHdr(i.v) && i.v.width === w && i.v.height === h && Math.abs(i.v.fps - fps) < 0.001
+    && !i.rotated && Math.abs(i.sar - 1) < 0.001 && (i.audio === 'none' || i.audio === 'stereo') && i.sec <= maxSec + 0.02;
+}
+/** 화면을 꽉 채우게 키우거나 줄이고 넘치는 가장자리를 가운데 기준으로 자른다. 회전은 ffmpeg 이 그림에 먹인다(기본 동작). 모노 소리는 두 쪽에 같은 크기로. skip 은 앞에서 버릴 초(이어 만들기 — 끝 장면이 남아야 한다). */
+export function fitArgs(src: string, out: string, i: FitInfo, w: number, h: number, fps: number, maxSec: number, skip = 0): string[] {
+  const vf: string[] = [];
+  if (Math.abs(i.sar - 1) >= 0.001) vf.push("scale='trunc(iw*sar/2)*2':ih", 'setsar=1');
+  vf.push(`scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos`, `crop=${w}:${h}`, 'setsar=1', `fps=${fps}`, isHdr(i.v) ? toneMapFilter(i.v, 'yuv') : 'format=yuv420p');
+  const af = [...(i.audio === 'mono' ? ['pan=stereo|c0=c0|c1=c0'] : []), 'aresample=async=1:first_pts=0'];
+  return ['-y', '-loglevel', 'error', ...(skip > 0 ? ['-ss', skip.toFixed(3)] : []), '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-t', String(maxSec), '-vf', vf.join(','),
+    // 상한 12Mbps — 30초가 45MB 를 넘지 않는다(주소로 넘기는 영상의 한도 50MiB).
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-maxrate', '12M', '-bufsize', '24M', '-pix_fmt', 'yuv420p', '-profile:v', 'high', ...(isHdr(i.v) ? BT709_TAGS : []),
+    ...(i.audio === 'none' ? ['-an'] : ['-af', af.join(','), '-ac', '2', '-ar', '48000', '-c:a', 'aac', '-b:a', '192k']),
+    '-map_metadata', '-1', '-movflags', '+faststart', '-f', 'mp4', out];
+}
+// 보내기 직전에 사람이 기다리는 일이라 보관 · 사본의 긴 줄(runHeavy — 4K 사본은 몇 분)에 세우지 않는다. 대신 이것끼리는 하나씩.
+let fitTail: Promise<unknown> = Promise.resolve();
+export async function fitVideo(src: string, out: string, i: FitInfo, w: number, h: number, fps: number, maxSec: number, skip = 0): Promise<FitInfo | null> {
+  const p = fitTail.then(() => run(fitArgs(src, out, i, w, h, fps, maxSec, skip), 3 * 60_000));
+  fitTail = p.catch(() => { /* 다음 차례는 앞의 실패와 무관 */ });
+  await p;
+  return probeFit(out);
+}

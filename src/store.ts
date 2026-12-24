@@ -3,7 +3,7 @@ import { persist, type PersistStorage, type StorageValue } from 'zustand/middlew
 import { v4 as uuidv4 } from 'uuid';
 import { get, set, del, keys, createStore, promisifyRequest, entries as idbEntries, clear as idbClear } from 'idb-keyval';
 import { RECORDS_DB, RECORDS_STORE, planRecords, assembleRecords, type Written } from './lib/state-records';
-import { showNotification, setCachedBlob, getCachedBlob, downloadViaProxy, buildDownloadFilename, API_LIMITS, storeLibraryImage, syncLibraryBackup, createThumbnail, makeJpegPreview, MAX_CACHE_BYTES, totalDurationError, videoPxLabel } from './lib/utils';
+import { showNotification, setCachedBlob, getCachedBlob, downloadViaProxy, buildDownloadFilename, API_LIMITS, storeLibraryImage, syncLibraryBackup, createThumbnail, makeJpegPreview, MAX_CACHE_BYTES, totalDurationError, videoPxLabel, fitsRatioList } from './lib/utils';
 import { isAssetUri } from './lib/byteplus-asset';
 import type { MediaShape } from './lib/utils';
 import { MODEL_GRANTS, FOUR_K_GRANTS, resolveModelId , brandOf } from './lib/model-access';
@@ -1348,6 +1348,9 @@ interface AppState {
   // Transient: FLUX(BFL) 키가 있나(26.12.25~) — minimaxOn 과 같은 규칙(회사판 /api/team 의 bfl · 개인판 '내 키'). 저장하지 않는다.
   bflOn: boolean;
   setBflOn: (v: boolean) => void;
+  // Transient: Meta 키가 있나(26.12.25~ Muse Video 2) — bflOn 과 같은 규칙. 저장하지 않는다.
+  metaOn: boolean;
+  setMetaOn: (v: boolean) => void;
   // Transient(개인판 26.12.9~): 보내는 길 · Atlas 키가 있나 — 서버 '내 키' 상태(/api/personal/status)를 App.tsx 가 올린다. 저장하지 않는다(서버가 원본).
   personalRoute: 'direct' | 'atlas';
   atlasOn: boolean;
@@ -1767,8 +1770,28 @@ const FLUX = {
   adaptiveOnly: ['edit_video'] as GenerationMode[], autoDurationOnly: ['edit_video'] as GenerationMode[],
   defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
 };
+// ── Muse Video 2 (Meta, 26.12.25~) — 일곱 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────────────────────
+// 요청 · 응답 · 미확인은 src/lib/meta.ts 머리 주석이 원본. 진짜 키로 한 편도 안 만들었다.
+//   모드: 글→영상 · 레퍼런스(이미지 20 · 영상 5 · 오디오 5) · 편집(영상 하나) · 이어 만들기(앞 영상 하나 — 결과는 새로 만든 부분만). 첫 · 끝 프레임 · 초안 · 마지막 프레임 반환 없음.
+//   720p 하나 · 길이 4~30초 정수(자동 없음) · 비율 여섯(adaptive 없음) · 소리는 늘 들어간다.
+//   편집은 길이 · 비율을, 이어 만들기는 비율을 넣은 영상에 맞춘다(autoDurationOnly · adaptiveOnly — 길이는 mtEditSec, 비율은 서버가 영상을 보고 적는다).
+//   넣는 영상: 메타는 정확한 크기 · 24fps 만 받지만 서버(server.ts mtFitVideo)가 맞춰 보내므로 여기서는 비율(여섯 가운데 하나, 5% 안)과 길이(하나 4초부터 · 합계 30초)만 본다.
+//   사진은 변 16~16,384px(문서). 가로세로비 한도는 문서에 없다. 소리의 길이 한도도 없다 — 결과가 30초까지라 30초로 둔다.
+const META = {
+  provider: 'meta' as const,
+  modes: ['text_to_video', 'multimodal_reference', 'edit_video', 'extend_video'] as GenerationMode[],
+  res: ['720p'], dur: [4, 30] as [number, number], noAutoDuration: true,
+  ratios: ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9'],
+  noAdaptive: ['text_to_video', 'multimodal_reference'] as GenerationMode[],
+  imgMax: 20, vidMax: 5, audMax: 5, editVidMax: 1, extendVidMax: 1, extendImgMax: 20, extendAudMax: 5,
+  refVideoMinSec: 4, refVideoSec: 30.2, refAudioSec: 30.2, audioOnly: true,
+  mediaShape: { image: { minPx: 16, maxPx: 16384, maxRatio: 20 }, video: { minPx: 300, maxPx: 6000, maxRatio: 2.5, ratios: ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9'] } } as MediaShape,
+  audioAlways: true, noLastFrame: true,
+  adaptiveOnly: ['edit_video', 'extend_video'] as GenerationMode[], autoDurationOnly: ['edit_video'] as GenerationMode[],
+  defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
+};
 export const MODELS: {
-  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' | 'kling' | 'bfl';
+  id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' | 'kling' | 'bfl' | 'meta';
   //   noAdaptive   비율 adaptive 를 받지 않는 모드(26.12.12~ MiniMax 글→영상). 그 모드에서는 목록에서 빠지고, 남은 adaptive 는 기본 비율로 나간다.
   //   refTotalMax  레퍼런스 모드에서 이미지 · 영상 · 오디오를 합친 개수 상한(MiniMax 12). 없으면 종류별 한도만.
   //   refTotalEdit 그 합계 상한을 편집 모드에도 적용한다(26.12.25~ FLUX — 편집도 같은 references 8개). 없으면 예전처럼 레퍼런스 모드만.
@@ -1790,6 +1813,8 @@ export const MODELS: {
   mediaShape?: MediaShape;
   // Shortest reference video the EDITING task accepts, when the model states one.
   editRefVideoMinSec?: number;
+  // 모드와 상관없이 넣는 영상 하나의 가장 짧은 길이(26.12.25~ Muse Video 2 4초). 없으면 예전 그대로(편집은 위 칸 · 나머지 2초).
+  refVideoMinSec?: number;
   // 편집 · 연장에 붙일 수 있는 수(26.10.2801~ · 연장 오디오 2802~). 없으면 예전 그대로 — 편집 영상 1(새로 넣으면 교체) · 연장 영상 3 ·
   // 연장 이미지 0 · 연장 오디오 0. 문서와 실측으로 확인한 모델만 적는다(지금은 2.5 — 아래 SEEDANCE_25 주석).
   editVidMax?: number; extendVidMax?: number; extendImgMax?: number; extendAudMax?: number;
@@ -1896,6 +1921,15 @@ export const MODELS: {
   { id: 'flux-3.1-video-fast', name: 'FLUX 3.1 Video Fast', ...FLUX,
     notes: ['FLUX 3.1 Video 의 빠른 판 — 기능 · 해상도 · 길이가 같고 조금 싸다. 시안 · 프롬프트 다듬기는 이쪽, 최종본 · 레퍼런스가 많은 장면은 FLUX 3.1 Video.',
       'FLUX 키가 있을 때만 보인다. 나머지 규칙은 FLUX 3.1 Video 와 같다.'] },
+  // ── Muse Video 2 (26.12.25~) — 위 META 주석. ──
+  { id: 'muse-video-2.0', name: 'Muse Video 2', ...META,
+    notes: ['Meta 모델 — Meta 키가 있을 때만 보인다. 720p 하나 · 길이 4~30초(자동 없음) · 비율 16:9 · 9:16 · 4:3 · 3:4 · 1:1 · 21:9(adaptive 없음). 소리는 늘 들어간다(끄기 없음).',
+      '모드는 글→영상 · 레퍼런스 · 편집 · 이어 만들기 — 첫 · 끝 프레임은 없다. 첫 장면을 정하려면 레퍼런스 모드에 사진을 넣고 프롬프트에 "The shot opens on [Image 1]." 처럼 적는다.',
+      '레퍼런스: 이미지 20 · 영상 5 · 오디오 5. 넣는 영상은 하나 4초 이상 · 모두 합쳐 30초까지 · 비율은 위 여섯 가운데 하나여야 한다(크기 · 24fps 는 앱이 맞춰 보낸다).',
+      '편집은 영상 하나를 원본 길이(4~30초 정수로 맞춤) · 원본 비율로 고친다. 소리는 새로 만들어진다 — 원본 소리를 두려면 프롬프트 끝에 "Keep [Video 1]\'s original audio unchanged." 를 적는다.',
+      '이어 만들기는 앞 영상의 마지막 장면에서 이어지는 새 부분만 만든다 — 결과에 앞 영상은 들어 있지 않다. 고른 길이가 새로 만드는 길이다. 앞 영상은 프롬프트에서 [Video 1](보낼 때 the previous video)로 부른다. 이 모드에서는 "오디오를 그대로 쓰라" 는 말이 실패한다.',
+      '프롬프트의 [Image 1] · [Video 1] · [Audio 1] 은 보낼 때 @Image1 · @Video1 · @Audio1 로 바뀐다. 넣지 않은 번호를 부르면 거절된다. 유명인 · 유명 캐릭터는 막힌다.',
+      '생성 중 취소는 없다. BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다.'] },
   // ── Seedance 2.6 · 2.6 Flash (BytePlus 모델 페이지 공개 2026-12-15 · API 는 아직 'coming soon') — 2.5 · 2.5 Flash 와 같은 계열 ──
   // 모델 페이지(ark 콘솔 model/detail, 2026-12-16 확인)가 2.5 와 다르게 적은 것만 덮어쓴다. 나머지(편집 · 연장 · 오디오만 레퍼런스 · 비율 ·
   // 길이 자동 · mov/mp4 · omni_reference_task_type)는 SEEDANCE_25 그대로 — 페이지의 Task Types(Multimodality-to-Video · Edit ·
@@ -2090,6 +2124,7 @@ export function modelRefVideoMaxPx(model: string): number {
 // existing model/mode pair changes.
 export function refVideoMinSecFor(model: string, mode: GenerationMode): number {
   const m = MODELS.find(x => x.id === model);
+  if (m?.refVideoMinSec !== undefined) return m.refVideoMinSec;   // 모든 모드(Muse Video 2)
   if (mode === 'edit_video' && m?.editRefVideoMinSec !== undefined) return m.editRefVideoMinSec;
   return API_LIMITS.video.minDuration;
 }
@@ -2608,9 +2643,9 @@ export function settingsDefaultsFor(model: string, mode: GenerationMode): { reso
 // the single switch the send path / settings UI branch on. Default byteplus.
 // 표에 없는 kling-* (12/16 뺀 4.0 · 4.0 Flash — 12/15 시험판에서 저장된 프로젝트 · 카드)는 BytePlus 로 떨어지지 않고 Kling 길에 남는다 —
 // 거기서 klPayload 가 '없는 모델' 로 거절한다(나가지 않음 · 과금 없음). 예전엔 BytePlus 에 model 'kling-4.0' 으로 나갔다(시험 cases/kling 10-1).
-// flux-* 도 같다(26.12.25~) — 표에 없는 FLUX 이름이 BytePlus 로 나가지 않게.
-export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' | 'kling' | 'bfl' {
-  return MODELS.find(m => m.id === model)?.provider || (/^kling-/.test(String(model || '')) ? 'kling' : /^flux-/.test(String(model || '')) ? 'bfl' : 'byteplus');
+// flux-* · muse-* 도 같다(26.12.25~) — 표에 없는 FLUX · Muse 이름이 BytePlus 로 나가지 않게.
+export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' | 'kling' | 'bfl' | 'meta' {
+  return MODELS.find(m => m.id === model)?.provider || (/^kling-/.test(String(model || '')) ? 'kling' : /^flux-/.test(String(model || '')) ? 'bfl' : /^muse-/.test(String(model || '')) ? 'meta' : 'byteplus');
 }
 // 작업 조회 · 취소 주소 — 카드의 모델로 고른다(26.12.08~ HappyWan · 26.12.12~ MiniMax). 서버가 그 회사 응답을 BytePlus 모양으로 바꿔 주므로
 // 폴링 · 취소 코드는 같다. 모르는 모델 · 옛 카드는 BytePlus 그대로. 카드의 모델(usedSettings.model)은 저장되므로 껐다 켜도 같은 길로 묻는다.
@@ -2618,7 +2653,7 @@ export function modelProvider(model: string): 'byteplus' | 'gemini' | 'alibaba' 
 export function taskApiBase(model?: string, taskId?: string): string {
   if (isAtlasTaskId(taskId)) return '/api/atlas/tasks';
   const p = modelProvider(model || '');
-  return p === 'alibaba' ? '/api/happywan/tasks' : p === 'minimax' ? '/api/minimax/tasks' : p === 'kling' ? '/api/kling/tasks' : p === 'bfl' ? '/api/bfl/tasks' : '/api/byteplus/tasks';
+  return p === 'alibaba' ? '/api/happywan/tasks' : p === 'minimax' ? '/api/minimax/tasks' : p === 'kling' ? '/api/kling/tasks' : p === 'bfl' ? '/api/bfl/tasks' : p === 'meta' ? '/api/meta/tasks' : '/api/byteplus/tasks';
 }
 // 그 모델의 키가 지금 있나(원천 길) — 팀 · 내 키로 받는 회사(HappyWan · MiniMax · Kling)와 개인판 BytePlus 를 따진다. 나머지는 늘 true.
 export function providerKeyOn(model: string): boolean {
@@ -2626,6 +2661,7 @@ export function providerKeyOn(model: string): boolean {
   if (p === 'alibaba') return (useAppStore.getState() as any).happywanOn === true;
   if (p === 'minimax') return (useAppStore.getState() as any).minimaxOn === true;
   if (p === 'bfl') return (useAppStore.getState() as any).bflOn === true;
+  if (p === 'meta') return (useAppStore.getState() as any).metaOn === true;
   // Kling 은 키에 더해 출시 예정 잠금이 풀려야 한다(26.12.17~) — 닫혀 있으면 isModelAllowed · 설명서 · 보내기가 모두 막는다.
   if (p === 'kling') return (useAppStore.getState() as any).klingOn === true && (useAppStore.getState() as any).klingOpen === true;
   // 개인판 시댄스(BytePlus)도 내 키가 있어야(12/20 — 개인판 점검). 예전엔 늘 true 라 MiniMax 키만 있는 사람이 시댄스 + H3 를 같이 보내면
@@ -2634,7 +2670,7 @@ export function providerKeyOn(model: string): boolean {
   return true;
 }
 // 위 판정이 보는 값을 한 줄로 — 화면 · 설명서 캐시가 이것 하나를 구독하면 키 · 길이 바뀔 때 다시 그린다(회사가 늘어도 여기만).
-export const providerKeySig = (s: AppState): string => [s.byteplusOn, s.happywanOn, s.minimaxOn, s.klingOn, s.klingOpen, s.bflOn, s.personalRoute].join('|');
+export const providerKeySig = (s: AppState): string => [s.byteplusOn, s.happywanOn, s.minimaxOn, s.klingOn, s.klingOpen, s.bflOn, s.metaOn, s.personalRoute].join('|');
 // 출시 예정인 모델인가(26.12.17~) — 지금은 Kling 둘(잠금이 닫혀 있을 때). 목록엔 '출시 예정'으로 보이고 고를 수 없다.
 export function modelComingSoon(model: string): boolean {
   return modelProvider(model) === 'kling' && (useAppStore.getState() as any).klingOpen !== true;
@@ -2813,7 +2849,9 @@ export function settingsForModel(prev: GenerationSettings, model: string, ctx: {
   // 소리가 늘 들어가고 마지막 프레임이 없는 모델 — 남은 '소리 끔 · 마지막 프레임' 이 카드 태그에 거짓으로 찍히지 않게.
   if (modelAudioAlways(model) && !prev.generate_audio) next.generate_audio = true;
   if (nm?.noLastFrame && prev.return_last_frame) next.return_last_frame = false;
-  if (nm?.ratios && !nm.ratios.includes(prev.ratio)) next.ratio = nm.defaults?.ratio ?? nm.ratios[0];
+  // 비율을 원본에 맞추는 모드(Muse 편집 · 이어 만들기, 26.12.25~)에서는 저장된 adaptive 를 두고 간다 — 안 나가는 값을 고치면 바꿨다고 알리고 동시 생성까지 막는다(아래 길이와 같은 까닭).
+  const srcRatio = !nextOmni && prev.ratio === 'adaptive' && ratioLockedFor(model, next.mode);
+  if (nm?.ratios && !srcRatio && !nm.ratios.includes(prev.ratio)) next.ratio = nm.defaults?.ratio ?? nm.ratios[0];
   // 길이 — 모델마다 범위가 다르다(2.0 4–15 · 2.5 4–30 · Omni 3–15). 자동(-1)은 자동 없는 모델 · Omni 만 고친다(Omni 는 아래).
   // 자동이 없는데 길이를 원본에 맞추는 모드(FLUX 편집)는 적힌 길이를 안 쓴다 — 건드리면 안 바뀐 길이를 바꿨다고 알리고 동시 생성도 막는다(12/25 검수).
   const srcLen = !nextOmni && !!nm?.noAutoDuration && durationLockedFor(model, next.mode);
@@ -2974,6 +3012,7 @@ export function refFit(model: string, settings: GenerationSettings, assets: Asse
           const v = shape.video;
           if (Math.min(w, h) < v.minPx || Math.max(w, h) > v.maxPx) return `영상 ${w}×${h} — 변 ${v.minPx}~${v.maxPx}px(${name})`;
           if (longSide(w, h) > v.maxRatio) return `영상 ${w}×${h} — 긴 변이 짧은 변의 ${v.maxRatio}배까지(${name})`;
+          if (v.ratios && !fitsRatioList(w, h, v.ratios)) return `영상 ${w}×${h} — 비율은 ${v.ratios.join(' · ')} 만(${name})`;
         } else {
           const L = API_LIMITS.video;
           const maxTotal = modelRefVideoMaxPx(model);
@@ -3463,6 +3502,8 @@ export const useAppStore = create<AppState>()(
       setKlingOpen: (v) => { if (get().klingOpen !== v) set({ klingOpen: v }); },
       bflOn: false,
       setBflOn: (v) => { if (get().bflOn !== v) set({ bflOn: v }); },
+      metaOn: false,
+      setMetaOn: (v) => { if (get().metaOn !== v) set({ metaOn: v }); },
       personalRoute: 'direct',
       atlasOn: false,
       setPersonalRoute: (route, atlasOn) => { if (get().personalRoute !== route || get().atlasOn !== atlasOn) set({ personalRoute: route, atlasOn }); },
@@ -4243,7 +4284,7 @@ export const useAppStore = create<AppState>()(
               detail: {
                 taskId,
                 // Atlas Cloud 는 취소 API 가 없다(26.12.9~) · MiniMax 는 생성 중 · 끝난 작업을 취소하지 않는다(26.12.12~) — 서버가 그 까닭을 글로 준다.
-                message: (code === 'AtlasNoCancel' || code === 'KlingNoCancel' || code === 'FluxNoCancel' || code.startsWith('MiniMax')) && said ? said
+                message: (code === 'AtlasNoCancel' || code === 'KlingNoCancel' || code === 'FluxNoCancel' || code === 'MetaNoCancel' || code.startsWith('MiniMax')) && said ? said
                   : running
                   ? '이미 생성이 시작되어 취소할 수 없습니다. 완료될 때까지 진행됩니다 (크레딧은 소모됩니다).'
                   : `취소 실패 (${res.status}). 작업은 계속 진행됩니다.`,
@@ -4496,7 +4537,7 @@ function closeOrphanCards(messages: ChatMessage[]): ChatMessage[] {
   const error = '앱이 꺼지거나 화면이 다시 뜨는 사이에 끊겨 결과를 받지 못했습니다.\n요청이 이미 나갔다면 과금됐을 수 있어요 — 다시 만들기 전에 필요한지 확인해 주세요.';
   // 자동 인증을 기다리던 카드(bpFix, 26.11.24~)는 막힌 요청만 나갔다(생성 전 거절 · 과금 없음) — 그렇게 말한다. 인증은 라이브러리에서 이어진다.
   const fixError = '자동 인증을 기다리는 사이 앱이 꺼져 다시 보내지 못했어요(막힌 요청은 과금이 없어요).\n재생성(✦)을 누르면 인증된 사진으로 다시 보내요.';
-  const busyError = (m: ChatMessage) => `${modelProvider(m.usedSettings?.model || '') === 'bfl' ? 'FLUX 동시 작업' : 'BytePlus 대기열'}에 자리가 나길 기다리는 사이 앱이 꺼져 보내지 못했어요(거절된 요청은 과금이 없어요).\n재생성(✦)을 누르면 다시 보내요.`;
+  const busyError = (m: ChatMessage) => `${modelProvider(m.usedSettings?.model || '') === 'bfl' ? 'FLUX 동시 작업에 자리가 나길' : modelProvider(m.usedSettings?.model || '') === 'meta' ? '메타의 분당 요청 한도가 풀리길' : 'BytePlus 대기열에 자리가 나길'} 기다리는 사이 앱이 꺼져 보내지 못했어요(거절된 요청은 과금이 없어요).\n재생성(✦)을 누르면 다시 보내요.`;
   const waited = (m: ChatMessage) => !!m.bpFix && !m.bpFix.sending;   // 다시 보내던 중이었으면 받아졌는지 모른다
   return messages.map(m => orphan(m) ? { ...m, status: 'failed' as const, content: '생성 실패', error: waited(m) ? (m.bpFix!.kind === 'busy' ? busyError(m) : fixError) : error, endTime: now, bpFix: undefined, charged: waited(m) ? 'none' as const : 'unknown' as const } : m);
 }

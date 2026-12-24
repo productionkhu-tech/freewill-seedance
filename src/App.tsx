@@ -114,6 +114,8 @@ export default function App() {
       useAppStore.getState().setKlingOn(!!personalKeys.kling?.set);
       // FLUX(26.12.25~)도 같은 규칙.
       useAppStore.getState().setBflOn(!!personalKeys.bfl?.set);
+      // Muse Video 2(Meta, 26.12.25~)도 같은 규칙.
+      useAppStore.getState().setMetaOn(!!personalKeys.meta?.set);
       // 출시 예정 잠금(26.12.17~) — 개인판은 앱 판으로만 연다(게이트웨이가 없다).
       useAppStore.getState().setKlingOpen(KL_PERSONAL_OPEN);
       // 보내는 길 · Atlas 키(26.12.9~) — 서버 '내 키' 파일이 원본이다. 옛 서버(키 없음)는 원천 길.
@@ -139,6 +141,8 @@ export default function App() {
         if (j) useAppStore.getState().setKlingOpen(j.klingOpen === true);
         // FLUX(26.12.25~) — 같은 규칙.
         if (j) useAppStore.getState().setBflOn(j.bfl === true);
+        // Muse Video 2(Meta, 26.12.25~) — 같은 규칙.
+        if (j) useAppStore.getState().setMetaOn(j.meta === true);
       })
       .catch(() => { /* 확인 실패는 경고하지 않는다 */ });
     void check();

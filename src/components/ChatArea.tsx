@@ -11,7 +11,7 @@ import { RevealSourceButton, REVEAL_ON_THUMB } from './RevealSource';
 import { findSourcePath, sourcePathOf } from '../lib/source-path';
 import { Send, Loader2, AlertCircle, Play, UploadCloud, Video, Music, Image as ImageIcon, Download, RefreshCw, X, Trash2, Search, LayoutGrid, ArrowUp, ArrowDown, Eye, ChevronDown, ChevronUp, Copy, Check, FolderOpen, Sparkles, Star, ArrowLeftRight, ClipboardCopy, ImageDown, ShieldCheck, Hourglass } from 'lucide-react';
 import { PICKABLE_MODELS, modelExtendAddRange, modelMediaShape } from '../store';
-import { dualFit, dualPickable, modelHdrAt, dualPickFromSent, durationLockedFor, providerKeyOn, providerKeySig } from '../store';
+import { dualFit, dualPickable, modelHdrAt, dualPickFromSent, durationLockedFor, ratioLockedFor, providerKeyOn, providerKeySig } from '../store';
 import type { DualPick } from '../store';
 import { getAssetNames, getPlainText, OMNI_TASK_LABELS, sendRequest, attachFilesTo, projectAssetSink, memoryAssetSink, attachAssetRefTo } from '../lib/send-request';
 import { sendDual, WAIT_CANCELED_TEXT } from '../lib/send-request';
@@ -22,6 +22,7 @@ import { isAtlasTaskId, atlasDraftCompletePayload, ATLAS_MEDIA_KEEP_MS } from '.
 import { MM_KEEP_MS } from '../lib/minimax';
 import { KL_KEEP_MS } from '../lib/kling';
 import { FL_URL_MS } from '../lib/flux';
+import { MT_KEEP_MS } from '../lib/meta';
 import { refreshPersonalKeyStatus } from '../lib/personal-keys';
 import { isAssetUri, imgSrcOk, assetLabel } from '../lib/byteplus-asset';
 import { translateError, byteplusErrorText, faceBlock } from '../lib/translate-error';
@@ -1226,6 +1227,8 @@ export function originMaybeAlive(m: { endTime?: number; timestamp?: number; task
   const at = m.endTime || m.timestamp || 0;
   // FLUX(26.12.25~) 결과 주소는 1시간뿐이다 — 그 뒤에는 서버(/api/media)가 보관본이나 새 주소로.
   if (modelProvider(m.usedSettings?.model || '') === 'bfl') return at > 0 && Date.now() - at < FL_URL_MS - 5 * 60_000;
+  // Muse Video 2(26.12.25~)는 주소가 이 PC 서버(/api/media)다 — 메타 보관 30일 안이면 서버가 키를 붙여 받아 준다.
+  if (modelProvider(m.usedSettings?.model || '') === 'meta') return at > 0 && Date.now() - at < MT_KEEP_MS - 3600_000;
   // Atlas Cloud 결과(작업 번호 atlas-…, 개인판 26.12.9~)는 만든 때부터 14일 남는다(Atlas 문서 data-retention) — 하루 여유를 둔 13일.
   return at > 0 && Date.now() - at < (isAtlasTaskId(m.taskId) ? ATLAS_MEDIA_KEEP_MS : 20 * 60 * 60 * 1000);
 }
@@ -1239,6 +1242,11 @@ export function mmMaybeAlive(m: { startTime?: number; timestamp?: number }): boo
 export function klMaybeAlive(m: { startTime?: number; timestamp?: number }): boolean {
   const at = m.startTime || m.timestamp || 0;
   return at > 0 && Date.now() - at < KL_KEEP_MS - 3600_000;
+}
+// Muse Video 2 결과(26.12.25~)도 같다 — 결과 보관 30일(한 시간 여유).
+export function mtMaybeAlive(m: { startTime?: number; timestamp?: number }): boolean {
+  const at = m.startTime || m.timestamp || 0;
+  return at > 0 && Date.now() - at < MT_KEEP_MS - 3600_000;
 }
 
 // 초안/본편 칩. 문자열 목록(settingsTagList)은 그대로 두고, 그리는 쪽이 이 두 값만 색을
@@ -1524,18 +1532,20 @@ export async function downloadClip(msgId: string, videoUrl: string, taskId: stri
     const klCard = modelProvider(msgModel) === 'kling';
     // FLUX(26.12.25~)도 — 결과 주소가 1시간이라 늘 서버를 거친다(회사판은 보관본 · 개인판은 이 PC 에 받아 둔 사본). 없으면 서버가 까닭을 말한다.
     const flCard = modelProvider(msgModel) === 'bfl';
-    const src = PERSONAL ? (mmCard ? (msg && mmMaybeAlive(msg) ? masterSrc : '') : klCard ? (msg && klMaybeAlive(msg) ? masterSrc : '') : flCard ? masterSrc : videoUrl.startsWith('/') || (msg && originMaybeAlive(msg)) ? videoUrl : '') : (masterSrc || videoUrl);
+    // Muse Video 2(26.12.25~)도 — 결과를 받을 때 키가 필요해 늘 서버를 거친다. 결과 보관 30일.
+    const mtCard = modelProvider(msgModel) === 'meta';
+    const src = PERSONAL ? (mmCard ? (msg && mmMaybeAlive(msg) ? masterSrc : '') : klCard ? (msg && klMaybeAlive(msg) ? masterSrc : '') : flCard ? masterSrc : mtCard ? (msg && mtMaybeAlive(msg) ? masterSrc : '') : videoUrl.startsWith('/') || (msg && originMaybeAlive(msg)) ? videoUrl : '') : (masterSrc || videoUrl);
     if (!src) {
-      window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `이 영상은 ${isAtlasTaskId(msg?.taskId) ? 'Atlas 보관 기간(14일)' : mmCard ? 'MiniMax 작업 기록 기간(7일)' : klCard ? 'Kling 결과 보관 기간(30일)' : '24시간 링크'}이 지나 받을 수 없어요 — 남은 것은 첫 장면 이미지예요.`, ok: false } }));
+      window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `이 영상은 ${isAtlasTaskId(msg?.taskId) ? 'Atlas 보관 기간(14일)' : mmCard ? 'MiniMax 작업 기록 기간(7일)' : klCard ? 'Kling 결과 보관 기간(30일)' : mtCard ? 'Meta 결과 보관 기간(30일)' : '24시간 링크'}이 지나 받을 수 없어요 — 남은 것은 첫 장면 이미지예요.`, ok: false } }));
       pendingReveal.delete(filename);
       return;
     }
     // MiniMax 카드(26.12.12~): 받기 전에 1바이트만 물어본다 — 주소가 죽었고 새 주소도 못 받으면(서버 404 + 이유 글) Electron 받기는 '중단됨' 만 남기므로 그 이유를 토스트로.
-    if ((mmCard || klCard || flCard) && src.startsWith('/')) {
+    if ((mmCard || klCard || flCard || mtCard) && src.startsWith('/')) {
       const probe = await fetch(src, { headers: { Range: 'bytes=0-0' } }).catch(() => null);
       if (!probe || (!probe.ok && probe.status !== 206)) {
         const why = probe ? String((await probe.json().catch(() => null))?.error || `HTTP ${probe.status}`) : '앱 서버에 닿지 않았어요.';
-        window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `${klCard ? 'Kling' : flCard ? 'FLUX' : 'MiniMax'} 영상을 받지 못했어요 — ${why}`, ok: false } }));
+        window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `${klCard ? 'Kling' : flCard ? 'FLUX' : mtCard ? 'Muse Video 2' : 'MiniMax'} 영상을 받지 못했어요 — ${why}`, ok: false } }));
         pendingReveal.delete(filename);
         return;
       }
@@ -2035,7 +2045,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
               {/* 막혀서 자동으로 고치는 중(26.11.24~, send-request recover) — 끝나면 이 카드로 다시 보낸다. 취소하면 다시 보내지 않는다. */}
               {(msg as any).bpFix && (() => {
                 const fx = (msg as any).bpFix as { kind: 'face' | 'gone' | 'busy'; label: string; tries?: number };
-                const busy = fx.kind === 'busy';   // BytePlus 대기열이 꽉 참(26.11.25~ lib/busy-line) · FLUX 동시 작업이 꽉 참(26.12.25~)
+                const busy = fx.kind === 'busy';   // BytePlus 대기열이 꽉 참(26.11.25~ lib/busy-line) · FLUX 동시 작업이 꽉 참 · 메타 분당 요청 한도(26.12.25~)
                 return (
                   // 정렬(26.11.25~): 아이콘 · 제목 첫 줄 · 취소가 한 줄, 둘째 글은 제목과 같은 왼쪽. 창이 아니라 배너 자신의 폭(@container)으로 바뀐다 — 나누면 74px 까지 좁아진다.
                   // 좁으면(20rem 미만) 취소가 글 아래로 내려오고, 아주 좁으면(9rem 미만) 설명은 접는다. 테두리는 안쪽(ring-inset) — border 면 아래 줄과 1px 어긋난다.
@@ -2043,7 +2053,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
                     <div className="grid grid-cols-[16px_minmax(0,1fr)] @xs:grid-cols-[16px_minmax(0,1fr)_auto] gap-x-2 items-start @max-[9rem]:block">
                       <span className="h-5 flex items-center @max-[9rem]:hidden">{busy ? <Hourglass size={16} className="shrink-0" /> : <ShieldCheck size={16} className="shrink-0" />}</span>
                       <p title={fx.label} className="font-medium leading-5 break-keep [overflow-wrap:anywhere]">
-                        {busy ? (modelProvider(msg.usedSettings?.model || '') === 'bfl' ? 'FLUX 동시 작업이 꽉 차서 자리가 나길 기다려요' : 'BytePlus 대기열이 꽉 차서 자리가 나길 기다려요') : fx.kind === 'face' ? '실사 얼굴이 걸려 ' : null}{/* 좁으면 파일 이름만 한 줄로 줄인다(전체는 title) — 긴 이름이 수십 줄을 먹지 않게 */}
+                        {busy ? (modelProvider(msg.usedSettings?.model || '') === 'bfl' ? 'FLUX 동시 작업이 꽉 차서 자리가 나길 기다려요' : modelProvider(msg.usedSettings?.model || '') === 'meta' ? '메타의 분당 요청 한도에 걸려 풀리길 기다려요' : 'BytePlus 대기열이 꽉 차서 자리가 나길 기다려요') : fx.kind === 'face' ? '실사 얼굴이 걸려 ' : null}{/* 좁으면 파일 이름만 한 줄로 줄인다(전체는 title) — 긴 이름이 수십 줄을 먹지 않게 */}
                         <span className="@max-xs:inline-block @max-xs:max-w-full @max-xs:truncate @max-xs:align-bottom">{fx.label}</span>
                         {busy ? null : fx.kind === 'face' ? ` ${fx.label.startsWith('[Video') ? '영상' : '사진'}을 BytePlus 에 인증하는 중이에요` : ' 의 에셋이 BytePlus 에서 지워져 다시 등록하는 중이에요'}
                       </p>
@@ -2084,7 +2094,7 @@ const MessageCard = memo(function MessageCard({ msg, projectId, divider, divider
                 <p className="font-medium">생성 실패</p>
                 {(() => {
                   // 얼굴 자동 인증 · 에셋 안내는 BytePlus 직통 것 — HappyWan · Atlas 카드(개인판 26.12.9~)에는 띄우지 않는다(그 길엔 'URL / Asset ID' 칸도 없다).
-                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' || modelProvider(msg.usedSettings?.model || '') === 'minimax' || modelProvider(msg.usedSettings?.model || '') === 'kling' || modelProvider(msg.usedSettings?.model || '') === 'bfl' || isAtlasTaskId(msg.taskId) || (msg as any).via === 'atlas' ? null : faceBlock(msg.error || '');
+                  const face = modelProvider(msg.usedSettings?.model || '') === 'alibaba' || modelProvider(msg.usedSettings?.model || '') === 'minimax' || modelProvider(msg.usedSettings?.model || '') === 'kling' || modelProvider(msg.usedSettings?.model || '') === 'bfl' || modelProvider(msg.usedSettings?.model || '') === 'meta' || isAtlasTaskId(msg.taskId) || (msg as any).via === 'atlas' ? null : faceBlock(msg.error || '');
                   if (face) return <>
                     <p className="text-red-500 mt-0.5 text-[13px] break-keep">{face.head}</p>
                     <p className="text-red-600 mt-1 text-[13px] font-medium break-keep">{face.next}</p>
@@ -4089,7 +4099,11 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     // 첫 모델이 길이를 원본으로 못 박는 모드(HappyWan 편집 등)면 그 카드 기록엔 -1 만 남는다 — 그때 작성 칸 길이는 둘째 카드에 있다
     // (둘째 길이가 거기서 왔다). 안 넣으면 둘째 모델이 -1 을 따라가 그때(예: 4초)와 다르게 나갔다(12/20 시험 12-0).
     const ua = a.usedSettings || {}, ub = b?.usedSettings;
-    const aPatch = ub && durationLockedFor(mA, ua.mode) && !durationLockedFor(mB, ub.mode) && typeof ub.duration === 'number' && ub.duration > 0 ? { duration: ub.duration } : undefined;
+    // 비율도 같다 — 첫 모델이 원본 비율로 못 박는 모드면 기록엔 adaptive 만 남는데, 둘째는 작성 칸에 있던 비율로 나갔다(12/25 시험 12-0).
+    const aPatch: Partial<GenerationSettings> | undefined = ub ? {
+      ...(durationLockedFor(mA, ua.mode) && !durationLockedFor(mB, ub.mode) && typeof ub.duration === 'number' && ub.duration > 0 ? { duration: ub.duration } : {}),
+      ...(ratioLockedFor(mA, ua.mode) && !ratioLockedFor(mB, ub.mode) && ub.ratio ? { ratio: ub.ratio } : {}),
+    } : undefined;
     return { base: a, dual: { model: mB, pick: b ? dualPickFromSent(b.usedSettings) : undefined }, aPatch,
       note: b ? undefined : `짝(둘째 모델 ${nameOf(mB)}) 카드가 없어 두 번째 모델 값은 기본으로 두었어요` };
   };

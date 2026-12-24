@@ -109,7 +109,7 @@ await click('[data-dual-toggle]');
 const opts1 = await waitFor(() => dualOptions(), (o) => o.length > 0, 8000);
 const want1 = await S(`const st = S.getState(); const b = { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects };
   return JSON.stringify(M.PICKABLE_MODELS.filter(m => m.id !== ${J(S26)} && M.modelProvider(m.id) !== 'gemini' && M.modelOnRoute(m.id) && M.isModelAllowed(m.id, b)
-    && (m.provider !== 'alibaba' || st.happywanOn) && (m.provider !== 'minimax' || st.minimaxOn) && (m.provider !== 'bfl' || st.bflOn) && (m.provider !== 'kling' || (st.klingOn && st.klingOpen))).map(m => m.id));`).then(JSON.parse);
+    && (m.provider !== 'alibaba' || st.happywanOn) && (m.provider !== 'minimax' || st.minimaxOn) && (m.provider !== 'bfl' || st.bflOn) && (m.provider !== 'meta' || st.metaOn) && (m.provider !== 'kling' || (st.klingOn && st.klingOpen))).map(m => m.id));`).then(JSON.parse);
 const badIds = await S(`return JSON.stringify(${J(opts1.map((o) => o.id))}.filter(id => id === ${J(S26)} || M.modelProvider(id) === 'gemini' || M.modelProvider(id) === 'kling'));`).then(JSON.parse);
 ok('1-0 후보 = 고를 수 있는 모델 − 첫 모델(2.6) − Omni − 출시 예정(Kling 잠금)', sameSet(opts1.map((o) => o.id), want1) && badIds.length === 0, { got: opts1.map((o) => o.id), want: want1, badIds });
 ok('1-0 막힌 후보는 회색 까닭 한 줄(data-dual-blocked) · HappyWan · MiniMax H3 는 안 막힘', opts1.filter((o) => o.blocked).every((o) => o.why.trim().length > 3) && opts1.some((o) => o.id === HW && !o.blocked) && opts1.some((o) => o.id === H3 && !o.blocked), opts1.filter((o) => o.blocked));
@@ -500,6 +500,7 @@ const rt12 = await S(`const models = M.MODELS.filter(m => !m.soon && !['gemini',
         const usedA = sentOf(a), usedB = sentOf(fit.settings);
         const a2 = back(usedA, '720p');
         if (M.durationLockedFor(A, usedA.mode) && !M.durationLockedFor(B, usedB.mode) && usedB.duration > 0) a2.duration = usedB.duration;   // ChatArea pairSourceOf aPatch
+        if (M.ratioLockedFor(A, usedA.mode) && !M.ratioLockedFor(B, usedB.mode) && usedB.ratio) a2.ratio = usedB.ratio;
         const fit2 = M.dualFit(a2, B, [], { allow4k: true }, M.dualPickFromSent(usedB));
         const sa = sentOf(a2), sb = sentOf(fit2.settings);
         if (fit2.reasons.length) bad.push(['다시 맞추면 막힘', A, B, mode, ra, JSON.stringify(pick), fit2.reasons[0]]);

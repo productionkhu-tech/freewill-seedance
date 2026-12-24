@@ -91,8 +91,8 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
     const [lo, hi] = modelDurationRange(next.model);
     // 자동(-1)이 없는 모델(MAGI-2 · MiniMax)은 -1 을 받지 않는다 — 안 적은 모델은 예전 그대로.
     const auto = !omni && (modelHasAutoDuration(next.model) || durationLockedFor(next.model, next.mode));
-    // FLUX 편집은 원본 길이로 나가고 그만큼 청구된다 — 적은 값과 다르게 조용히 내지 않는다.
-    if (d !== -1 && modelProvider(next.model) === 'bfl' && durationLockedFor(next.model, next.mode)) return { error: `${next.model} 의 ${next.mode} 는 길이를 정할 수 없습니다 — 원본 영상 길이를 따릅니다. duration 을 빼거나 -1 로 적어 주세요.` };
+    // FLUX · Muse Video 2 편집은 원본 길이로 나가고 그만큼 청구된다 — 적은 값과 다르게 조용히 내지 않는다.
+    if (d !== -1 && ['bfl', 'meta'].includes(modelProvider(next.model)) && durationLockedFor(next.model, next.mode)) return { error: `${next.model} 의 ${next.mode} 는 길이를 정할 수 없습니다 — 원본 영상 길이를 따릅니다. duration 을 빼거나 -1 로 적어 주세요.` };
     if (!(d === -1 && auto) && !(Number.isInteger(d) && d >= lo && d <= hi)) return { error: `길이는 ${lo}~${hi}초${auto ? ' 또는 -1(자동)' : ''}입니다: ${req.duration}` };
     next.duration = d;
   }
@@ -103,7 +103,7 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
   }
   if (has('generate_audio')) {
     if (typeof req.generate_audio !== 'boolean') return { error: 'generate_audio 는 true/false 입니다' };
-    if (!req.generate_audio && modelProvider(next.model) === 'bfl') return { error: `${next.model} 은 소리가 늘 들어갑니다 — generate_audio 를 빼거나 true 로 적어 주세요.` };
+    if (!req.generate_audio && ['bfl', 'meta'].includes(modelProvider(next.model))) return { error: `${next.model} 은 소리가 늘 들어갑니다 — generate_audio 를 빼거나 true 로 적어 주세요.` };
     next.generate_audio = req.generate_audio;
   }
   // Kling(26.12.15~) — 소리(audio_mode) · 멀티샷. Kling 모델에만 받는다(다른 모델에 적으면 거절 — 조용히 버리지 않는다).
@@ -243,6 +243,11 @@ const FL_RULE = 'FLUX(flux-3.1-video · flux-3.1-video-fast, Black Forest Labs)�
   + '레퍼런스는 이미지 · 영상 · 오디오를 합쳐 8개(편집은 원본 영상 하나까지 합쳐 8개), 사진 20MB · 영상 50MB · 영상 · 오디오는 하나에 20초까지. 편집 길이 · 비율은 원본을 따른다(길이는 5~20초 정수로 맞춤). '
   + '프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 FLUX 표기(image N)로 바꿔 보낸다 — 똑같이 쓰면 된다. BytePlus 에셋(asset://)은 없다. 만든 작업은 취소할 수 없다(취소 API 가 없음). FLUX 의 동시 작업 한도가 차도 카드는 queued · waiting "queue_full" 로 기다렸다가 저절로 나간다(BytePlus 와 다른 줄) — 다시 보내지 말 것. 만 18세 미만 인물의 사진 · 영상은 넣지 않는다.';
 
+// Muse Video 2(26.12.25~) — 키가 있을 때만.
+const MT_RULE = 'Muse Video 2(muse-video-2.0, Meta)는 Meta 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 모드는 text_to_video · multimodal_reference · edit_video · extend_video 뿐(첫 · 끝 프레임 · 초안 · 마지막 프레임 반환 없음 — 첫 장면을 정하려면 레퍼런스 모드에 사진을 넣고 프롬프트에 "The shot opens on [Image 1]." 처럼 적는다). 720p 하나, 길이 4~30초(-1 자동 없음), 비율은 16:9 · 9:16 · 4:3 · 3:4 · 1:1 · 21:9 가운데 하나를 꼭 정한다(adaptive 안 됨), 소리는 늘 들어간다. '
+  + '넣는 영상은 하나 4초 이상 · 모두 합쳐 30초까지 · 비율이 위 여섯 가운데 하나여야 한다(크기 · 24fps 는 앱이 보낼 때 맞춘다). edit_video 의 길이 · 비율은 원본을 따른다. extend_video 는 앞 영상에 이어지는 새 부분만 만들어 준다(결과에 앞 영상이 없다 — duration 은 새로 만드는 길이). '
+  + '프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 @ImageN 으로 바꿔 보낸다 — 똑같이 쓰면 된다. 넣지 않은 번호를 부르면 거절된다. BytePlus 에셋(asset://)은 없다. 만든 작업은 취소할 수 없다(취소 API 가 없음). 메타의 분당 요청 한도(팀이 같이 씀)에 걸려도 카드는 queued · waiting "queue_full" 로 기다렸다가 저절로 나간다 — 다시 보내지 말 것. 유명인 · 유명 캐릭터는 막힌다.';
+
 type Caps = { image: number; video: number; audio: number };
 const capsText = (c: Caps) => [c.image ? `이미지 ${c.image}` : '', c.video ? `영상 ${c.video}` : '', c.audio ? `오디오 ${c.audio}` : '']
   .filter(Boolean).join(' · ') || '없음';
@@ -260,7 +265,7 @@ export function buildAgentManual(appVersion: string): AgentManual {
   // 못 쓰는 모델을 설명서에 올리지 않는다 — 지금 보내는 길에 있고(개인판), 원천 길이면 그 회사 키가 있는 것만(패널 목록과 같은 기준 · Kling 은 출시 예정 잠금까지). ChatArea 의 설명서 캐시가 같은 값(providerKeySig)을 본다.
   const onList = PICKABLE_MODELS.filter(m => modelOnRoute(m.id) && (sendRoute() === 'atlas' || providerKeyOn(m.id)));
   const has = (provider: string) => onList.some(m => modelProvider(m.id) === provider);
-  const mmOn = has('minimax'), klOn = has('kling'), flOn = has('bfl');
+  const mmOn = has('minimax'), klOn = has('kling'), flOn = has('bfl'), mtOn = has('meta');
   const models = onList.map(m => {
     const id = m.id;
     const omni = modelProvider(id) === 'gemini';
@@ -285,7 +290,7 @@ export function buildAgentManual(appVersion: string): AgentManual {
       modes: omni ? null : GENERATION_MODES.filter(mo => modelModes(id).includes(mo.id)).map(mo => ({
         id: mo.id, name: mo.name, refs: modeRefCaps(id, mo.id),
         ratioLocked: ratioLockedFor(id, mo.id), durationLocked: durationLockedFor(id, mo.id),
-        minRefVideoSec: mo.id === 'edit_video' ? refVideoMinSecFor(id, mo.id) : null,
+        minRefVideoSec: mo.id === 'edit_video' || m.refVideoMinSec !== undefined ? refVideoMinSecFor(id, mo.id) : null,
         returnLastFrame: RETURN_LAST_FRAME_MODES.includes(mo.id) && !m.noLastFrame,
         ...(m.noAdaptive?.includes(mo.id) ? { noAdaptive: true } : {}),
       })),
@@ -308,7 +313,7 @@ export function buildAgentManual(appVersion: string): AgentManual {
       audio: { maxMB: au.maxSizeMB, minSec: au.minDuration, types: 'WAV·MP3' },
     },
     features: AGENT_FEATURES,
-    rules: [...RULES, ...(mmOn ? [MM_RULE] : []), ...(klOn ? [KL_RULE] : []), ...(flOn ? [FL_RULE] : [])],
+    rules: [...RULES, ...(mmOn ? [MM_RULE] : []), ...(klOn ? [KL_RULE] : []), ...(flOn ? [FL_RULE] : []), ...(mtOn ? [MT_RULE] : [])],
     commands: AGENT_COMMANDS,
     models,
   };
@@ -348,7 +353,7 @@ function manualText(m: any, version: string): string {
     if (x.provider === 'gemini') L.push(`- 비율: ${m.ratios.omni.join(' / ')} · 오디오 레퍼런스 없음 · generate_audio 설정 없음`);
     if (x.draft) L.push(`- 초안(draft): 있음${x.draft.defaultOn ? '(기본 켬)' : ''} — ${x.draft.resolution} 로 나가고, 고른 것만 앱 카드에서 ${(x.draft.finals || [x.draft.final]).join(' 또는 ')} 본편(card.final 의 resolution, 기본 ${x.draft.final})`);
     if (x.outputFormats.length) L.push(`- 출력 형식(output_format): ${x.outputFormats.map((o: any) => `${o.id}(${o.label}${o.isDefault ? ', 기본' : ''})`).join(' / ')}`);
-    if (x.mediaShape) L.push(`- 레퍼런스 파일(이 모델 — 위 공통 '파일' 대신): 이미지 한 변 ${x.mediaShape.image.minPx}~${x.mediaShape.image.maxPx}px · 영상 한 변 ${x.mediaShape.video.minPx}~${x.mediaShape.video.maxPx}px · 둘 다 긴 변이 짧은 변의 ${x.mediaShape.image.maxRatio}배 이하(화소 합 한도 없음)`);
+    if (x.mediaShape) L.push(`- 레퍼런스 파일(이 모델 — 위 공통 '파일' 대신): 이미지 한 변 ${x.mediaShape.image.minPx}~${x.mediaShape.image.maxPx}px · 영상 한 변 ${x.mediaShape.video.minPx}~${x.mediaShape.video.maxPx}px · 둘 다 긴 변이 짧은 변의 ${x.mediaShape.image.maxRatio}배 이하(화소 합 한도 없음)${x.mediaShape.video.ratios ? ` · 영상 비율은 ${x.mediaShape.video.ratios.join(' / ')} 만(5% 안)` : ''}`);
     if (x.refVideoMaxPx) L.push(`- 레퍼런스 영상 크기: ${videoPxLabel(x.refVideoMaxPx)} 상당까지(화소 합 ${x.refVideoMaxPx})`);
     if (x.refSeconds) L.push(`- 레퍼런스 길이: 영상 ${x.refSeconds.video}초 · 오디오 ${x.refSeconds.audio}초까지(각각, 그리고 합계)${x.audioOnly ? ' · 오디오만으로도 생성 가능' : ' · 오디오만으로는 생성 불가 — 이미지나 영상을 함께'}`);
     if (x.refTotalMax) L.push(`- 레퍼런스 합계: 이미지 · 영상 · 오디오를 합쳐 ${x.refTotalMax}개까지`);
@@ -356,7 +361,7 @@ function manualText(m: any, version: string): string {
       L.push('', '| mode | 이름 | 레퍼런스 | 고정 · 조건 | 마지막 프레임 |', '|---|---|---|---|---|');
       for (const mo of x.modes) {
         const fixed = [mo.ratioLocked ? '비율 adaptive(입력 기준)' : '', mo.noAdaptive ? '비율을 꼭 정함(adaptive 안 됨)' : '', mo.durationLocked ? '길이 자동' : '',
-          mo.minRefVideoSec && mo.refs.video ? `원본 영상 ${mo.minRefVideoSec}초 이상` : '', mo.id === 'edit_video' ? (mo.refs.video === 1 ? '영상 1개(교체)' : '고칠 영상을 프롬프트에서 @Video 로 지목(결과 비율 · 길이는 그 영상)') : ''].filter(Boolean).join(' · ');
+          mo.minRefVideoSec && mo.refs.video ? `${mo.id === 'edit_video' ? '원본 영상' : '넣는 영상'} ${mo.minRefVideoSec}초 이상` : '', mo.id === 'edit_video' ? (mo.refs.video === 1 ? '영상 1개(교체)' : '고칠 영상을 프롬프트에서 @Video 로 지목(결과 비율 · 길이는 그 영상)') : ''].filter(Boolean).join(' · ');
         L.push(`| \`${mo.id}\` | ${mo.name} | ${capsText(mo.refs)} | ${fixed || '—'} | ${mo.returnLastFrame ? '가능' : '—'} |`);
       }
     }

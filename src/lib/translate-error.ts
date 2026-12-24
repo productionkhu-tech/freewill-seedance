@@ -5,6 +5,7 @@ import { brandOf } from './model-access';
 import { MM_REFUSED_CODES } from './minimax';
 import { KL_REFUSED_CODES } from './kling';
 import { flKeyBad } from './flux';
+import { mtKeyBad } from './meta';
 
 const ASSET_GONE_RE = /asset\s+asset-[A-Za-z0-9._-]+\s+is\s+not\s+found/i;
 
@@ -57,6 +58,7 @@ export function translateError(error: string, ctx?: { hasAsset?: boolean; model?
   if (ctx?.model && brandOf(ctx.model) === 'minimax') return mmErrorText(error);
   if (ctx?.model && brandOf(ctx.model) === 'kling') return klErrorText(error);
   if (ctx?.model && brandOf(ctx.model) === 'bfl') return flErrorText(error);
+  if (ctx?.model && brandOf(ctx.model) === 'meta') return mtErrorText(error);
   // 에셋을 썼는데 '못 받음 · 잘못된 값' 류로 거절되면 흔한 원인을 덧붙인다(정확한 문구는 아직 본 적 없음 — 단정하지 않는다).
   // 좁게: 에셋 · 레퍼런스 주소(…_url) · 리소스를 말하는 오류만 — 비율 · 길이 · 4K 같은 다른 거절에는 붙이지 않는다.
   const assetHint = ctx?.hasAsset && !ASSET_GONE_RE.test(error) && /asset|_url|resource|not found|NotFound|permission|Forbidden|access denied/i.test(error)
@@ -321,6 +323,43 @@ export function flErrorText(error: string, personal: boolean = PERSONAL): string
   }
   if (/Failed to fetch|NetworkError/.test(e)) return '네트워크 오류: 이 PC 의 앱 서버에 닿지 않았어요 — 앱 · 인터넷을 확인해 주세요. 다시 보내기 전에 카드를 확인해 주세요.';
   if (/^[A-Za-z][\w.]*(: |$)/.test(e)) return `FLUX 오류(모르는 모양) — ${FL_BILL_ASK}.\n(원문: ${e.slice(0, 300)})`;
+  return e;
+}
+
+// ── Muse Video 2(Meta, 26.12.25~) 오류 — FLUX 와 같은 짜임. 메타는 오류 코드를 준다(없으면 HTTP 번호) ──
+//   mt_<코드 또는 HTTP>: 글     만들기 · 조회 거절 — 만들기 4xx(408 빼고)면 작업이 안 생겼다.
+//   mttask_<코드>: 글           작업은 생겼고 끝이 실패 — 이때 청구하는지는 메타 문서에 없다('과금 없음' 이라고 말하지 않는다).
+//   앱 코드: no_meta_key · bad_video · fit_failed · TaskNotFound · mt_url_expired · MetaNoCancel · bad_model · bad_request …(서버가 한국어 글을 같이 싣는다).
+const MT_BILL_NONE = '만들기 전에 거절 — 과금 없음';
+const MT_BILL_ASK = '과금 여부는 Meta 사용 내역으로 확인';
+const MT_POLICY = '프롬프트나 레퍼런스를 바꿔 다시 보내 주세요. 유명인 · 유명 캐릭터 · 실존 인물을 닮은 사진은 막혀요.';
+export function mtErrorText(error: string, personal: boolean = PERSONAL): string {
+  const e = String(error || '').trim();
+  if (!e) return `Muse Video 2 오류(내용 없음) — ${MT_BILL_ASK}해 주세요.`;
+  if (/no_meta_key/.test(e)) return personal ? 'Meta 키가 없어요 — 설정 › 내 키 에서 본인 Meta API 키를 넣어 주세요(보내지 않아 과금 없음).' : '이 팀에는 Meta 키가 아직 없어요 — 관리자에게 알려 주세요(보내지 않아 과금 없음).';
+  if (/^TaskNotFound\b/.test(e)) return `메타에서 이 작업을 더는 찾을 수 없어요 — 보관 30일이 지났거나 키가 다른 계정으로 바뀌었어요. 그 안에 끝났다면 과금됐을 수 있어요(${MT_BILL_ASK}).`;
+  if (/^MediaExpired\b/.test(e)) return `${e.replace(/^\w+: /, '')} — 성공한 작업이라 과금됐을 수 있어요(${MT_BILL_ASK}).`;
+  const app = /^(route_mismatch|keys_pending|bad_model|bad_request|bad_video|fit_failed|powershell_object|too_large|wrong_provider|bad_id|mt_url_expired|mt_unavailable|Meta\w*): ([\s\S]+)$/.exec(e);
+  if (app) return app[2];
+  const t = /^mttask_(\w+): ?([\s\S]*)$/.exec(e);
+  if (t) {
+    const raw = t[2].trim(), rawLine = raw ? `\n(Meta: ${raw})` : '';
+    if (/content_policy|moderat|safety|block/i.test(`${t[1]} ${raw}`)) return `내용이 메타의 검수에 걸려 영상이 나오지 않았어요(${MT_BILL_ASK}).\n${MT_POLICY}${rawLine}`;
+    if (t[1] === 'invalid_request') return `메타가 넣은 값으로 만들지 못했어요(${MT_BILL_ASK}).\n레퍼런스 수 · 길이를 줄이거나 프롬프트를 확인해 주세요(아래 원문이 까닭을 말해요).${rawLine}`;
+    return `메타가 생성에 실패했어요(${MT_BILL_ASK}).\n다시 만들어 주세요. 되풀이되면 레퍼런스 수나 길이를 줄여 주세요.${rawLine}`;
+  }
+  const h = /^mt_(\w+): ?([\s\S]*)$/.exec(e);
+  if (h) {
+    const c = h[1].toLowerCase(), http = /^\d{3}$/.test(c) ? Number(c) : 0, raw = h[2].trim(), rawLine = `\n(Meta ${http ? `HTTP ${http}` : c}${raw ? `: ${raw.slice(0, 300)}` : ''})`;
+    if (http === 402 || /billing|insufficient|credit|balance|quota/.test(c)) return `Meta 결제 설정이나 잔액 문제예요 — ${MT_BILL_NONE}.\n${personal ? 'dev.meta.ai 에서 결제 수단을 확인한 뒤 다시 보내 주세요.' : '관리자에게 알려 주세요(Meta 결제 확인).'}${rawLine}`;
+    if (mtKeyBad(http) || /api_key|unauthor/.test(c)) return `메타가 이 키를 받지 않아요 — ${MT_BILL_NONE}.\n${personal ? '설정 › 내 키 에서 Meta 키를 다시 넣어 주세요.' : '앱이 새 키를 받아 오고 있어요 — 잠시 뒤 다시 보내고, 그래도 같으면 관리자에게 알려 주세요.'}${rawLine}`;
+    if (http === 429 || /rate_limit/.test(c)) return `메타의 분당 요청 한도에 걸렸어요 — ${MT_BILL_NONE}.\n1분쯤 뒤 다시 보내 주세요.${rawLine}`;
+    if (/content_policy|moderat|safety/.test(c)) return `넣은 내용(프롬프트 · 레퍼런스)이 메타 검수에 걸렸어요 — ${MT_BILL_NONE}.\n${MT_POLICY}${rawLine}`;
+    if (http >= 500 || http === 408 || http === 200 || /server_error|overload|unavailable|internal|timeout/.test(c)) return `${http === 200 ? '메타가 작업 번호 없이 답했어요' : '메타 서버가 답을 못 했어요'} — 작업이 생겼는지 몰라요(${MT_BILL_ASK} · 바로 다시 보내지 말 것).${rawLine}`;
+    return `메타가 요청을 받지 않았어요 — ${MT_BILL_NONE}.\n길이 · 비율 · 레퍼런스를 확인해 주세요(아래 원문이 어느 값인지 말해요).${rawLine}`;
+  }
+  if (/Failed to fetch|NetworkError/.test(e)) return '네트워크 오류: 이 PC 의 앱 서버에 닿지 않았어요 — 앱 · 인터넷을 확인해 주세요. 다시 보내기 전에 카드를 확인해 주세요.';
+  if (/^[A-Za-z][\w.]*(: |$)/.test(e)) return `Muse Video 2 오류(모르는 모양) — ${MT_BILL_ASK}.\n(원문: ${e.slice(0, 300)})`;
   return e;
 }
 

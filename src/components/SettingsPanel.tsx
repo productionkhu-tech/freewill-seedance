@@ -613,7 +613,9 @@ export function SettingsPanel() {
   // BytePlus 전용 칸(URL / Asset ID 로 추가)을 숨길 때 — HappyWan · MiniMax · Kling · Atlas 길 · MAGI-2 는 BytePlus 에셋을 모른다(26.12.9~).
   // FLUX(26.12.25~)도 BytePlus 것을 감춘다. 소리는 늘 들어가 끄는 칸이 없고(audioAlways), 편집 길이는 원본에 맞춘다(보낼 때 flEditSec).
   const isFl = modelProvider(settings.model) === 'bfl';
-  const offBp = isHw || isMm || isKl || isFl || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
+  // Muse Video 2(26.12.25~) — 같은 규칙.
+  const isMt = modelProvider(settings.model) === 'meta';
+  const offBp = isHw || isMm || isKl || isFl || isMt || personalRoute === 'atlas' || modelProvider(settings.model) === 'sandai';
   // ── Kling 소리 · 멀티샷(26.12.15~) ──
   // 고를 수 있는 값이 모델 × 모드 × 넣은 영상(참고 · 편집)에 따라 달라진다 — 패널은 지금 넣은 것으로 계산해 보이고, 안 되는 칸은 잠가 실제로 나갈 값을 보인다
   // (화면에서 보내면 그 값으로 나간다 — klPayload 와 같은 함수). 저장값은 고치지 않는다(모드를 바꾸면 돌아온다 — 위 'DISPLAY flags' 규칙).
@@ -711,7 +713,7 @@ export function SettingsPanel() {
   const editCaps = modeRefCaps(settings.model, 'edit_video');
   const extendCaps = modeRefCaps(settings.model, 'extend_video');
   const refVidSec = modelRefVideoSec(settings.model);            // 2.0: 15.2 (unchanged)
-  const refVidMin = refVideoMinSecFor(settings.model, settings.mode); // 2.5 편집만 4s, 그 외 2s
+  const refVidMin = refVideoMinSecFor(settings.model, settings.mode); // 2.5 편집 4s · Muse Video 2 는 모든 모드 4s · 그 외 2s
   const refAudSec = modelRefAudioSec(settings.model);            // 2.0: 15.2 · 2.5: 30.2
   // The cap to enforce for a given asset type — video and audio have separate per-model
   // limits, so passing one for both (what totalDurationError used to get) is wrong.
@@ -1532,7 +1534,7 @@ export function SettingsPanel() {
               {!modelOnRoute(settings.model)
                 ? (personalRoute === 'atlas' ? `${modelLabel} 은(는) Atlas Cloud 에 없어요 — 설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꾸면 쓸 수 있어요.` : `${modelLabel} 은(는) Atlas Cloud 로만 보낼 수 있어요 — 설정 › 내 키 에서 보내는 길을 'Atlas Cloud' 로 바꿔 주세요.`)
                 : keyOff(settings.model)
-                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : isKl ? 'Kling' : isFl ? 'FLUX' : isHw ? '알리바바' : 'BytePlus'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
+                ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : isKl ? 'Kling' : isFl ? 'FLUX' : isMt ? 'Meta' : isHw ? '알리바바' : 'BytePlus'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
                 : !billingProjectKey
                 ? `프로젝트 코드를 고르면 ${modelLabel} 사용 가능 여부가 확인됩니다.`
                 : `이 프로젝트 코드는 ${modelLabel} 권한이 없습니다`}
@@ -1786,7 +1788,7 @@ export function SettingsPanel() {
                   asset={asset}
                   name={namedAssets[i]?.name ?? ''}
                   locked={framesFixed}
-                  bpOk={!isOmni && !isHw && !isMm && !isKl && !isFl && !PERSONAL}
+                  bpOk={!isOmni && !isHw && !isMm && !isKl && !isFl && !isMt && !PERSONAL}
                   onReplaceFile={handleReplaceFile}
                   onRemove={(id) => removeAsset(project.id, id)}
                   dragOverId={dragOverAssetId}
@@ -1918,7 +1920,7 @@ export function SettingsPanel() {
                 <div className="space-y-2">
                   {renderRefCounts([
                     imageRow(imgMax),
-                    { label: '비디오', n: countOf('video_url'), max: vidMax, note: `개당 ${isFl ? modelMediaShape(settings.model)?.video.maxMB ?? 200 : 200}MB · 2~${Math.floor(refVidSec)}초` },
+                    { label: '비디오', n: countOf('video_url'), max: vidMax, note: `개당 ${isFl ? modelMediaShape(settings.model)?.video.maxMB ?? 200 : 200}MB · ${refVidMin}~${Math.floor(refVidSec)}초${isMt ? ` · 합계 ${Math.floor(refVidSec)}초` : ''}` },
                     audioRow(audMax),
                     ...totalRow(),
                   ])}
@@ -1950,7 +1952,8 @@ export function SettingsPanel() {
                       asynchronously (InvalidParameter.TaskTypeMismatch). BytePlus doc 2607688
                       names the wording. */}
                   {isFl && <p className="text-[10px] text-gray-500 leading-snug break-keep">프롬프트에 <b>무엇을 바꾸고 무엇을 그대로 둘지</b> 같이 적으세요. 결과 길이는 원본에 맞춘 5~20초(정수)예요.</p>}
-                  {!isHw && !isFl && <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>편집한다는 뜻</b>이 드러나야 합니다 — "@Video 1에 ~를 추가/삭제/교체", "바꿔줘". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>}
+                  {isMt && <p className="text-[10px] text-gray-500 leading-snug break-keep">결과 길이는 원본에 맞춘 4~30초(정수)예요. 소리는 새로 만들어져요 — 원본 소리를 두려면 프롬프트 끝에 <b>Keep @Video 1's original audio unchanged.</b> 를 적으세요.</p>}
+                  {!isHw && !isFl && !isMt && <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>편집한다는 뜻</b>이 드러나야 합니다 — "@Video 1에 ~를 추가/삭제/교체", "바꿔줘". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>}
                   {renderUploadButton('이미지 추가', 'reference_image', 'image_url', 'image/*', true, assets.filter(a => a.type === 'image_url').length >= imgMax)}
                   {editCaps.video > 1
                     ? renderUploadButton('비디오 추가', 'reference_video', 'video_url', 'video/mp4,video/quicktime,.mp4,.mov,.m4v,.webm', true, assets.filter(a => a.type === 'video_url').length >= editCaps.video)
@@ -1978,7 +1981,8 @@ export function SettingsPanel() {
                       spent by then. BytePlus doc 2607688 lists the wording it looks for.
                       Note this is the exact OPPOSITE of Gemini Omni, whose input filter
                       REJECTS "연장/extend" — same word, two providers, opposite requirements. */}
-                  {!isHw && <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>이어붙인다는 뜻</b>이 드러나야 합니다 — "@Video 1 뒤를 이어서", "계속해서", "extend/continue". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>}
+                  {isMt && <p className="text-[10px] text-gray-500 leading-snug break-keep">결과는 <b>새로 만든 뒷부분만</b> 와요(앞 영상은 들어 있지 않아요). 고른 길이가 새로 만드는 길이예요. 프롬프트에는 앞 영상 다음에 일어날 일을 적으세요.</p>}
+                  {!isHw && !isMt && <p className="text-[10px] text-amber-600 leading-snug break-keep">프롬프트에 <b>이어붙인다는 뜻</b>이 드러나야 합니다 — "@Video 1 뒤를 이어서", "계속해서", "extend/continue". 없으면 모델이 다른 작업으로 분류해 전송 후 실패합니다.</p>}
                   {/* 2.5 연장은 영상 10개 · 이미지도 받는다(26.10.2801~ — 문서 예시 "@Video 1 을 연장하고 @Image 1 의 인물이 …"). */}
                   {extendCaps.image > 0 && renderUploadButton('이미지 추가', 'reference_image', 'image_url', 'image/*', true, assets.filter(a => a.type === 'image_url').length >= extendCaps.image)}
                   {renderUploadButton('비디오 추가', 'reference_video', 'video_url', 'video/mp4,video/quicktime,.mp4,.mov,.m4v,.webm', true, assets.filter(a => a.type === 'video_url').length >= extendCaps.video)}

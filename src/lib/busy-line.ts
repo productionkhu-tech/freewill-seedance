@@ -1,7 +1,7 @@
 // BytePlus 대기열이 꽉 차 거절된 요청을 차례대로 다시 보낸다(26.11.25~, 사용자 "주에 5천편 뽑는 경우도 있네" → 2번 '대기열 넘침을 자동으로 다시 보내기').
 // 동시 한도를 넘는 작업은 BytePlus 가 받아서 줄을 세우고(queued), 그 줄까지 차면 429 로 거절한다 — 작업이 안 만들어졌으니 과금이 없고, 다시 보내도 두 번 만들어지지 않는다.
 // 이 PC 의 줄은 회사마다 하나 — 맨 앞 카드 하나만 물어본다. 카드마다 따로 물으면 PC 여러 대가 계정의 분당 한도를 함께 먹는다.
-// 회사마다 줄을 나눈 까닭(26.12.25~ FLUX 도 동시 한도를 넘으면 429 로 거절한다): 한 줄이면 BytePlus 가 꽉 찬 동안 자리가 난 FLUX 카드까지 뒤에서 기다린다.
+// 회사마다 줄을 나눈 까닭(26.12.25~ FLUX 도 동시 한도를 넘으면 429 로 거절한다): 한 줄이면 BytePlus 가 꽉 찬 동안 자리가 난 FLUX 카드까지 뒤에서 기다린다. Muse Video 2(메타)의 429 는 분당 요청 한도 — 역시 자기 줄.
 // 화면 메모리에만 있다: 앱을 끄면 카드는 '기다리다 끊김'(store closeOrphanCards)으로 남고 재생성하면 된다. UI · 스토어를 들이지 말 것.
 export type LineResult = 'sent' | 'busy' | 'end';   // 나감 · 아직 꽉 참 · 더 기다릴 것 없음(다른 이유로 끝남)
 export type Waiter = {
@@ -27,7 +27,7 @@ export function isLineFull(status: number, data: any): boolean {
   return !/SetLimit|Overdue|arrear|balance|insufficient|free.?(tier|trial|quota)|trial/i.test(text);
 }
 
-export function joinLine(w: Waiter, lane: 'byteplus' | 'bfl' = 'byteplus'): void {
+export function joinLine(w: Waiter, lane: 'byteplus' | 'bfl' | 'meta' = 'byteplus'): void {
   const l = lineOf(lane);
   l.q.push({ w, tries: 0, since: Date.now() });
   void pump(l);

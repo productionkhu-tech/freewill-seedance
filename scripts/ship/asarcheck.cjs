@@ -49,7 +49,7 @@ for (const [name, rel, edition, pkgName, setup] of [
   const bad = need.filter((f) => el.includes(f)).map((f) => [f, syntaxOf(asar.extractFile(a, win(f)).toString())]).filter(([, s]) => s !== 'ok');
   ok(bad.length === 0, 'electron/ 문법' + (bad.length ? ' — ' + JSON.stringify(bad) : ''));
   const main = asar.extractFile(a, win('electron/main.cjs')).toString();
-  ok(main.includes('SEEDANCE_ASSETS_TEST_GATEWAY') && main.includes('SEEDANCE_KLING_BASE') && main.includes('SEEDANCE_BFL_BASE'), 'main: 설치본에서 시험용 주소 변수를 지움(에셋 · Kling · FLUX 가짜 서버)');
+  ok(main.includes('SEEDANCE_ASSETS_TEST_GATEWAY') && main.includes('SEEDANCE_KLING_BASE') && main.includes('SEEDANCE_BFL_BASE') && main.includes('SEEDANCE_META_BASE'), 'main: 설치본에서 시험용 주소 변수를 지움(에셋 · Kling · FLUX · Meta 가짜 서버)');
   const assets = list.filter((f) => f.startsWith('dist/assets/') && f.endsWith('.js'));
   const diff = assets.filter((f) => Buffer.compare(asar.extractFile(a, win(f)), fs.readFileSync(path.join(repo, f))) !== 0);
   ok(assets.length > 1 && diff.length === 0, `화면 묶음 ${assets.length}개 == dist` + (diff.length ? ' — 다름 ' + diff.join(',') : ''));

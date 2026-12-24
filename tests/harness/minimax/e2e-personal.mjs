@@ -60,6 +60,9 @@ try {
   // FLUX(26.12.25~) — 환경에 회사 키가 있어도(app-personal.cjs) 개인판이 지운다. 본인 키를 넣기 전에는 만들기도 안 나간다.
   const flT = (await j('/api/team')).j?.bfl, flP = await post('/api/bfl/tasks', { model: 'flux-3.1-video', prompt: 'x', resolution: 'hd', aspect_ratio: '16:9', duration: 5 });
   ok('0 FLUX 키 없음 — 회사 키를 지움(/api/team bfl false) · 만들기 409 no_bfl_key(내 키 안내) · BFL 에 0건', flT === false && flP.st === 409 && flP.j?.error?.code === 'no_bfl_key' && /내 키/.test(flP.j.error.message) && flP.j?.charged === 'none' && (await (await fetch(FAKE + '/__fl')).json()).seen.length === 0, { flT, flP });
+  // 메타(26.12.25~) — 같은 확인.
+  const mtT = (await j('/api/team')).j?.meta, mtP = await post('/api/meta/tasks', { model: 'muse-video-2.0', prompt: 'x', resolution: '720p', ratio: '16:9', duration: 5 });
+  ok('0 메타 키 없음 — 회사 키를 지움(/api/team meta false) · 만들기 409 no_meta_key(내 키 안내) · 메타에 0건', mtT === false && mtP.st === 409 && mtP.j?.error?.code === 'no_meta_key' && /내 키/.test(mtP.j.error.message) && mtP.j?.charged === 'none' && (await (await fetch(FAKE + '/__mt')).json()).seen.length === 0, { mtT, mtP });
 
   let main;
   for (let i = 0; i < 120 && !main; i++) { try { main = await connect(P.cdp, (t) => t.url.includes(`:${P.app}/`) && !t.url.includes('mini')); } catch { await sleep(1000); } }
@@ -198,6 +201,41 @@ try {
   await waitFor(() => S(`return S.getState().personalRoute === 'direct' && S.getState().bflOn === false;`), (v) => v === true, 15000);
   const w8b = await send('MMP-FLZ 키 없음');
   ok('8 키를 지움 → 숨음 · 보내면 "내 키 에서 …" · 안 나감', (await flAllowed()) === 'false,false' && w8b.some((m) => /FLUX 키가 없어요/.test(m) && /내 키/.test(m)) && (await flx()).seen.length === n8, w8b);
+
+  // ── 9. 메타 Muse Video 2(26.12.25~) — 내 키로: 틀린 키 거절 · 맞는 키 저장 → 보임 → 영상을 맞춰 보내기 → 재생 · 받기(키는 서버만) · Atlas 길이면 숨고 쉬는 키 · 키를 지우면 숨음
+  const MV = 'muse-video-2.0', mtx = async () => (await (await fetch(FAKE + '/__mt')).json());
+  const mtAllowed = () => S(`const st = S.getState(); return M.isModelAllowed('${MV}', { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects });`);
+  ok('9 키 없음 → Muse Video 2 숨음 · 목록 후보에는 있음', (await mtAllowed()) === false && await S(`return M.PICKABLE_MODELS.some((m) => m.id === '${MV}');`) === true);
+  const m1 = await post('/api/personal/keys', { meta: 'LLM_wrong_key_000000' });
+  ok('9 틀린 키(401) → 저장 안 함', m1.j?.results?.meta?.saved === false && /받지 않아요/.test(m1.j.results.meta.message) && (await j('/api/team')).j?.meta === false, m1.j?.results);
+  const m2 = await post('/api/personal/keys', { meta: 'mt-test-personal-0003' }), st9 = (await j('/api/personal/status')).j;
+  ok('9 맞는 키 → 작업 목록 조회로 확인 · 저장 · 끝 네 글자만 · 만들기 0건', m2.j?.results?.meta?.saved === true && /확인했어요/.test(m2.j.results.meta.message) && st9?.meta?.set === true && st9.meta.tail === '0003' && !JSON.stringify(st9).includes('mt-test') && (await mtx()).seen.length === 0 && (await mtx()).lists >= 1, { r: m2.j?.results?.meta, st: st9?.meta });
+  await refresh();
+  ok('9 화면 metaOn · 보임', await waitFor(() => S(`return S.getState().metaOn;`), (v) => v === true, 15000) === true && (await mtAllowed()) === true);
+  await fakeSet({ mtPendMs: 500, mtRunMs: 1200 });
+  await setS({ model: MV, resolution: '720p', ratio: '16:9', duration: 5 });
+  const w9 = await send('MMP-MTX 개인판 Muse'), c9 = (await settle('MMP-MTX'))[0], q9 = (await mtx()).seen.at(-1);
+  ok('9 원천 길: 가짜 메타에 만들기 1건 · 카드 성공 · 주소는 이 PC 서버', c9?.st === 'succeeded' && (await mtx()).seen.length === 1 && q9?.body?.model === MV && c9.video === `/api/media/${c9.task}?provider=meta&ext=.mp4`, { c9, w9, q9: q9?.body });
+  await S(`S.getState().setCurrentProjectId(${JSON.stringify(pid)}); return 1;`);
+  const vid9 = await waitFor(() => main.ev(`(() => { const c = document.getElementById('msg-${c9.id}'); if (!c) return ''; c.scrollIntoView({ block: 'center' }); const v = c.querySelector('video'); if (!v) c.querySelector('.aspect-video')?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementX: 6, movementY: 2 })); return JSON.stringify({ v: !!v, w: v ? v.videoWidth : 0, err: v && v.error ? v.error.code : 0 }); })()`), (v) => v && JSON.parse(v).w > 0, 25000, 700);
+  ok('9 카드에서 재생됨', !!vid9 && JSON.parse(vid9).w > 0 && !JSON.parse(vid9).err, vid9);
+  const md9 = await fetch(API + c9.video), len9 = md9.ok ? (await md9.arrayBuffer()).byteLength : 0;
+  ok('9 받기 · 결과는 키를 붙여 받음(키 없이 두드린 적 없음) · 화면 저장소에 키 없음', md9.status === 200 && len9 > 1000 && (await mtx()).hits.length > 0 && (await mtx()).hits.every((h) => h.st !== 401) && await S(`return /mt-test/.test(JSON.stringify(S.getState().projects));`) === false, { st: md9.status, len9 });
+  await main.ev(`(async () => { (await import('/src/lib/personal-keys.ts')).openPersonalKeys(); return 1; })()`);
+  const card9 = await waitFor(() => main.ev(`(() => { const c = document.querySelector('[data-personal-keys-dialog] [data-meta-card]'); return c ? c.textContent + (c.querySelector('[data-key-input="meta"]') ? ' [칸]' : '') : ''; })()`), (v) => /0003/.test(v), 10000);
+  ok('9 키 창(원천 길): Meta 칸 · 저장된 끝 네 글자', /Meta/.test(card9) && /••••0003/.test(card9) && /\[칸\]/.test(card9), card9);
+  await main.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1`);
+  await post('/api/personal/keys', { route: 'atlas' }); await refresh(); await waitFor(() => S(`return S.getState().personalRoute;`), (v) => v === 'atlas', 15000);
+  const n9 = (await mtx()).seen.length, g9 = await post('/api/meta/tasks', { model: MV, prompt: 'x', resolution: '720p', ratio: '16:9', duration: 5 }), why9 = await S(`return M.modelOnRoute('${MV}') + '|' + M.routeBlockReason('${MV}');`);
+  ok('9 Atlas 길 → 숨음 · 서버도 409 route_mismatch · 안 나감 · 이미 낸 카드 조회는 됨', why9.startsWith('false|') && g9.st === 409 && g9.j?.error?.code === 'route_mismatch' && g9.j?.charged === 'none' && (await mtx()).seen.length === n9 && (await j(`/api/meta/tasks/${c9.task}?model=${MV}`)).j?.status === 'succeeded', { why9, g9 });
+  await main.ev(`(async () => { (await import('/src/lib/personal-keys.ts')).openPersonalKeys(); return 1; })()`);
+  const rest9 = await waitFor(() => main.ev(`document.querySelector('[data-personal-keys-dialog] [data-resting-keys]')?.textContent || ''`), (v) => /Meta/.test(v), 10000);
+  ok('9 키 창(Atlas 길): Meta 키는 "쉬는 키"', /Meta ••••0003/.test(rest9), rest9);
+  await main.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1`);
+  await post('/api/personal/keys', { route: 'direct' }); await post('/api/personal/keys', { clear: ['meta'] }); await refresh();
+  await waitFor(() => S(`return S.getState().personalRoute === 'direct' && S.getState().metaOn === false;`), (v) => v === true, 15000);
+  const w9b = await send('MMP-MTZ 키 없음');
+  ok('9 키를 지움 → 숨음 · 보내면 "내 키 에서 …" · 안 나감', (await mtAllowed()) === false && w9b.some((m) => /Meta 키가 없어요/.test(m) && /내 키/.test(m)) && (await mtx()).seen.length === n9, w9b);
 
   const errs = await main.ev(`JSON.stringify(window.__errs || [])`);
   ok('화면 오류 없음', errs === '[]', errs);

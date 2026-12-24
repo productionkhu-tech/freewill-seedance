@@ -370,6 +370,16 @@ const running = new Set<string>();
 type SourceRefresher = (taskId: string, provider: string) => Promise<string>;
 let sourceRefresher: SourceRefresher | null = null;
 export function setSourceRefresher(fn: SourceRefresher) { sourceRefresher = fn; }
+// 받을 때 키가 필요한 결과 주소(26.12.25~ Muse Video 2 — 서명 주소가 아니다). 키는 server.ts 만 안다: 그런 주소면 fetch 를 server 것으로 하고,
+// 첫 장면은 ffmpeg 이 읽을 수 있는 이 PC 서버 주소로 바꾼다. 분당 한도가 작아(20) 나눠 받기도 하지 않는다. 그 밖의 주소는 예전 그대로.
+type SourceAccess = {
+  keyed: (url: string) => boolean;
+  fetch: (url: string, init: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>;
+  local: (taskId: string) => string;
+};
+let sourceAccess: SourceAccess | null = null;
+export function setSourceAccess(a: SourceAccess) { sourceAccess = a; }
+const isKeyed = (url: string): boolean => !!sourceAccess && sourceAccess.keyed(url);
 async function freshSource(job: Job): Promise<string> {
   if (!sourceRefresher) return '';
   try {
@@ -645,7 +655,7 @@ async function downloadOriginal(job: Job, local: string) {
   for (;;) {
     const have = fs.existsSync(part) ? fs.statSync(part).size : 0;
     const g = stallGuard(STALL_MS, '원본 다운로드');
-    const get = (u: string) => fetch(u, { signal: g.signal, ...(have > 0 ? { headers: { Range: `bytes=${have}-` } } : {}) });
+    const get = (u: string) => { const init = { signal: g.signal, ...(have > 0 ? { headers: { Range: `bytes=${have}-` } } : {}) }; return isKeyed(u) ? sourceAccess!.fetch(u, init) : fetch(u, init); };
     let r: Response;
     try {
       r = await get(src);
@@ -670,7 +680,8 @@ async function downloadOriginal(job: Job, local: string) {
       if (++resumes > RESUME_MAX) throw new Error(`이어받기 자리가 맞지 않습니다 (HTTP ${r.status})`);
       continue;
     }
-    if (!r.ok || !r.body) { g.done(); throw deadError(r.status); }
+    // 키를 붙여 받는 원본(메타)의 429 는 팀이 같이 쓰는 분당 한도다 — 파일은 그대로 있으니 실패로 세지 않고 다음 차례에 다시(held).
+    if (!r.ok || !r.body) { g.done(); throw Object.assign(deadError(r.status), { held: r.status === 429 && isKeyed(src) }); }
     const append = have > 0 && r.status === 206;
     if (have > 0 && !append) console.log(`[NCP] ${job.taskId} 원본 서버가 이어받기를 안 받아 처음부터 (HTTP ${r.status})`);
     const total = append
@@ -682,7 +693,7 @@ async function downloadOriginal(job: Job, local: string) {
     const from = append ? have : 0;
     let split = false;
     let seen = 0;
-    const meter = !noSplit && total > 0 && (r.status === 206 || /\bbytes\b/i.test(r.headers.get('accept-ranges') || ''))
+    const meter = !noSplit && !isKeyed(src) && total > 0 && (r.status === 206 || /\bbytes\b/i.test(r.headers.get('accept-ranges') || ''))
       ? setInterval(() => {
         const moved = g.moved, rate = (moved - seen) * 1000 / SPLIT_WINDOW_MS;
         seen = moved;
@@ -746,6 +757,7 @@ async function ensureLocalCopy(job: Job): Promise<string> {
 
 // 실패 처리 — 회사판(NCP 업로드) · 개인판(로컬 사본) 같은 규칙.
 function failArchive(job: Job, label: string, e: any) {
+    if (e?.held) { console.warn(`[NCP] 보관 미룸 ${label} — 요청 한도라 다음 차례에 다시`); saveQueue(); return; }
     job.tries++;
     console.warn(`[NCP] 보관 실패 ${label} (${job.tries}회): ${e?.message || e}`);
     // 로컬 사본이 있으면 원본 URL 이 죽은 뒤에도 언젠가 성공할 수 있으므로 포기시키지
@@ -778,7 +790,7 @@ async function keepPosterOnly(job: Job) {
   const safeName = String(job.taskId).replace(/[^A-Za-z0-9._-]/g, '') || 'unknown';
   const out = path.join(CACHE_DIR, `${safeName}.poster.webp`);
   try {
-    let made = await makePoster(src, out);
+    let made = await makePoster(isKeyed(src) ? sourceAccess!.local(job.taskId) : src, out);
     // 링크가 죽었을 수 있다(MiniMax — 시간 제한 주소) — 새 주소를 받을 수 있으면 한 번 더.
     if (!made && src === job.sourceUrl) { const fresh = await freshSource(job); if (fresh) made = await makePoster(fresh, out); }
     if (!made) throw new Error('썸네일을 만들지 못했습니다');
