@@ -38,6 +38,7 @@ const fresh = async (hold = false) => {
   await waitFor(() => main.ev(`!window.__old && !!document.querySelector('[data-mini-toggle]')`), Boolean, 120000, 500);
   await main.ev(`(() => { const f = window.fetch.bind(window); window.__gate = null; window.__held = 0;
     window.fetch = async (u, o) => { const s = String(u?.url || u); if (window.__gate && /\\/v\\/|\\/api\\/media\\/[^/?]+(\\/preview)?(\\?|$)/.test(s) && (o?.method || 'GET') === 'GET') { window.__held++; await window.__gate.p; } return f(u, o); };
+    navigator.clipboard.write = async () => {};   // 4번 — 사람의 클립보드를 시험 그림으로 덮지 않는다
     window.__hold = () => { let r; const p = new Promise((x) => { r = x; }); window.__gate = { p, r }; };
     window.__free = () => { const g = window.__gate; window.__gate = null; g?.r(); }; })(); 1`);
   if (hold) await main.ev(`window.__hold(); 1`);
@@ -79,6 +80,11 @@ for (const [no, how, back] of [['2', '/minimize', '최소화'], ['3', '/close', 
   ok(`${no} 받는 중이던 영상 — ${back}한 뒤 다 받아져도 돌지 않음`, held > 0 && v?.rs >= 2 && on === 0, { held, on, v });
   await hook('/show'); await sleep(600);
   ok(`${no} 펴도 저절로 돌지 않음`, (await playing()) === 0);
+  // 커서는 그 카드 위에 그대로 있었다 — 떠났다 오지 않고 움직이기만 해도 돈다(첫 움직임은 5번 규칙으로 버려진다)
+  const at = await box(B);
+  for (const d of [30, 15, 0]) { await main.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x + d, y: at.y + d }); await sleep(40); }
+  const p0 = await plays(B);
+  ok(`${no} 카드 위에 있던 커서를 움직이면 돈다`, !!p0?.on, p0?.on ? undefined : await why(B));
   await hover(A); await hover(B);
   const p2 = await plays(B);
   ok(`${no} 커서를 다시 대면 돈다`, !!p2?.on, p2?.on ? undefined : await why(B));
