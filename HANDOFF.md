@@ -1518,7 +1518,7 @@ FLUX(§5-14)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 그
 - **과금 판정** `mtCreateCharged`: 4xx(408 빼고) = none · 5xx · 408 · 번호 없는 200 = unknown. **실패 · 검수에 걸린 작업을 청구하는지는 문서에 없다** → `charged` 를 싣지 않고 '과금 없음' 이라고 말하지 않는다.
   조회는 작업 번호가 같은 답만 믿는다(`mtIsJob`). 취소 API 가 없다 → 409 `MetaNoCancel`.
 - **시트**: `usage_sec` 길, `provider:'meta'` · 만든 초(답의 `seconds`) · 넣은 영상의 초(맞춘 뒤 잰 값). 단가가 그 둘뿐이라 더 싣는 칸이 없다. ★ **트래커(GAS)가 `meta` 를 받도록 먼저 바꾼 뒤 배포한다**(§5-14 와 같은 까닭). 같은 `task_id` 는 거를 것.
-- **키**: 게이트웨이 `PC_SEEDANCE_META_KEY[__<팀>]` → PC 의 `SEEDANCE_META_KEY`. 넣는 스크립트 `worker/setup-meta-keys.mjs`(**아직 안 돌렸다**). 키가 있는 팀에만 보인다(`/api/team` 의 `meta` → `metaOn`).
+- **키**: 게이트웨이 `PC_SEEDANCE_META_KEY[__<팀>]` → PC 의 `SEEDANCE_META_KEY`. 넣는 스크립트 `worker/setup-meta-keys.mjs`(**26.12.25 에 15팀 넣음** — AFX · T10 은 키가 없다. 영상 목록 조회로 15개 모두 200). 키가 있는 팀에만 보인다(`/api/team` 의 `meta` → `metaOn`).
   `SEEDANCE_META_BASE` 는 시험의 `http://127.0.0.1:<포트>` 만 받고 설치본은 지운다.
 - **개인판**: 회사 키를 지우고 '내 키' 의 본인 Meta 키만. 넣을 때 만든 영상 목록을 하나 조회해 확인한다(만들지 않음). 원천 길에서만 — Atlas 길이면 숨고 서버도 막는다. 영상은 30일 안이면 언제든 서버가 받아 준다.
 - **약관(쓰기 전에 확인)**: 18세 이상 · 워터마크와 출처 표시를 지우지 않음 · 막힌 지역 있음 · **외부에 모델을 되파는 용도 금지**(허가 필요). 이 앱은 회사 안에서 쓰는 도구라 넣었다.
@@ -2597,7 +2597,7 @@ F:\시댄스\                                ← 키 배포 (윈도우 전용, s
   | HappyWan 팀 키 · 주소(26.12.08~) | `PC_SEEDANCE_HAPPYWAN_KEY__<팀>` · `PC_SEEDANCE_HAPPYWAN_BASE` — `worker/setup-happywan-keys.mjs` 로만(알리바바 값 · 시크릿 · 관리자 기록이 같이 바뀐다, §5-9) | 다음 실행 |
   | MiniMax 키(26.12.12~, 아직 안 넣음) | 모든 팀 같은 키 `PC_SEEDANCE_MINIMAX_KEY` 또는 팀마다 `PC_SEEDANCE_MINIMAX_KEY__<팀>` — `worker/setup-minimax-keys.mjs`(넣기 전 무료 확인 · `--list` · `--remove`, §5-11). 주소는 앱에 박힘(`https://api.minimax.io`) | 다음 실행 |
   | FLUX 키(26.12.25~, 아직 안 넣음) | `PC_SEEDANCE_BFL_KEY` 또는 팀마다 `PC_SEEDANCE_BFL_KEY__<팀>` — `worker/setup-bfl-keys.mjs`(넣기 전 무료 확인 · `--list` · `--remove`, §5-14). **트래커가 `bfl` 을 받은 뒤에** 넣는다 | 다음 실행 |
-  | Meta 키(26.12.25~, 아직 안 넣음) | `PC_SEEDANCE_META_KEY` 또는 팀마다 `PC_SEEDANCE_META_KEY__<팀>` — `worker/setup-meta-keys.mjs`(같은 방법, §5-15). 분당 한도는 팀마다 나눠도 늘지 않는다. **트래커가 `meta` 를 받은 뒤에** 넣는다 | 다음 실행 |
+  | Meta 키(26.12.25 에 15팀 넣음 — AFX · T10 없음) | `PC_SEEDANCE_META_KEY` 또는 팀마다 `PC_SEEDANCE_META_KEY__<팀>` — `worker/setup-meta-keys.mjs`(같은 방법, §5-15). 분당 한도는 팀마다 나눠도 늘지 않는다. **트래커가 `meta` 를 받은 뒤에** 넣는다 | 다음 실행 |
   | 게이트웨이 이사 | 옛 게이트웨이에 `GATEWAY_URL` = 새 주소 → PC 가 기억하고 다음 실행부터 새 주소 | 다음 다음 실행 |
   | 앞으로 생길 값 | `PC_<이름>` (한 팀만: `PC_<이름>__<팀>`) → PC 의 `<이름>` (앱이 읽어야 쓰인다) | 다음 실행 |
   | PC 한 대 끊기 | 관리 화면(`/admin`) '끊기' — 보관본 · bat 키 모두 안 쓰고 안내 창 후 종료. '되살리기' 가능 | 다음 실행 / 뒤에서 받는 즉시 |
@@ -2624,7 +2624,8 @@ F:\시댄스\                                ← 키 배포 (윈도우 전용, s
   값 없이 보여 준다: 환경변수의 시댄스 키가 어느 팀 키인지(입장권으로 `/v1/ticket` 에 물음, 지문 = 관리 화면 '키 지문') · R2 ·
   나노 키 · 옛 키, 앱 버전, 앱이 지금 쓰는 팀(앱이 남기는 값 없는 `userData/key-status.json`), 암호 파일. bat 은 ASCII 만(한국어
   윈도우에서 bat 속 한글은 명령째 깨진다) — `"%~dpn0.ps1"` 로 같은 이름의 ps1 을 부르고, ps1 은 **UTF-8 BOM** 으로 저장(없으면
-  PowerShell 5.1 이 한글을 깨뜨려 문법 오류).
+  PowerShell 5.1 이 한글을 깨뜨려 문법 오류). 26.12.25: 회사별 키(HappyWan · MiniMax · Kling · FLUX · Muse) 다섯 줄 — 켜진 앱의 `/api/team`,
+  꺼져 있으면 `key-status.json`. 새 회사는 ps1 의 `$vendors` 에 한 줄 더하고 두 폴더에 다시 복사한다(F 판이 10월 것으로 남아 있던 적이 있다).
 - **팀 이름**: TEAM_LABELS > 앱 v1 표(키 해시) > 코드 모양(`T6` → 6팀, `AFX_1` → AFX_1팀). 등록 때 출입증에 박힌다.
   코드는 `setup-secrets.mjs` 가 키 해시로 정한다: T1~T10 · AFX · AFX_1~3 · TA · Special · AIP (17개, 왕복 시험).
 - **안전장치**: 게이트웨이가 줄 수 있는 이름은 `SEEDANCE_*` · `R2_*` 넷뿐(`NODE_OPTIONS` 등 버림, `SEEDANCE_PORT` ·

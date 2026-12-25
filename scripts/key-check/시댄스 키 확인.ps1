@@ -1,6 +1,7 @@
-﻿# 시댄스 키 확인 — 이 PC 에 깔린 시댄스 · HappyWan(알리바바) 관련 키를 '값 없이' 보여 준다. 아무것도 바꾸지 않는다(읽기만).
-#   - HappyWan(26.12.08~)은 팀 bat 이 없다 — 게이트웨이가 팀마다 준다. 받았는지는 key-status.json 의 happywan(참 · 거짓)과
-#     켜져 있는 앱의 /api/team(127.0.0.1:3000) 으로 본다.
+﻿# 시댄스 키 확인 — 이 PC 에 깔린 시댄스 앱의 키를 '값 없이' 보여 준다. 아무것도 바꾸지 않는다(읽기만).
+#   - HappyWan · MiniMax · Kling · FLUX · Muse 는 팀 bat 이 없다 — 게이트웨이가 팀마다 준다. 받았는지는 key-status.json 의
+#     happywan · minimax · kling · bfl · meta(참 · 거짓)와 켜져 있는 앱의 /api/team(127.0.0.1:3000) 으로 본다.
+#   - 새 회사가 생기면 아래 $vendors 에 한 줄만 더한다(id = 두 곳에서 쓰는 칸 이름).
 # 같은 폴더의 '시댄스 키 확인.bat' 을 두 번 눌러 실행한다. 원본: 앱 저장소 scripts/key-check/
 #   - 키 값은 화면에 절대 안 찍는다. 시댄스 키는 '어느 팀 키인지' 만 게이트웨이에 물어 보여 준다
 #     (보내는 건 입장권 = HMAC(키, 'seedance-ticket-v1') — 키 원문이 아니다). 지문은 관리 화면 '키 지문' 과 같은 sha256 앞 8자.
@@ -51,7 +52,7 @@ function When($t) { try { return ([datetime]$t).ToString('yyyy-MM-dd HH:mm') } c
 $who = "$env:USERNAME@$env:COMPUTERNAME"
 Write-Host ''
 Write-Host '  ==========================================================' -ForegroundColor DarkGray
-Write-Host '   시댄스 · HappyWan 키 확인   (키 값은 화면에 나오지 않습니다)' -ForegroundColor White
+Write-Host '   시댄스 앱 키 확인   (키 값은 화면에 나오지 않습니다)' -ForegroundColor White
 Write-Host '  ==========================================================' -ForegroundColor DarkGray
 Write-Host "  PC          : $who" -NoNewline
 Write-Host '   <- 관리 화면의 PC 이름' -ForegroundColor DarkGray
@@ -72,6 +73,7 @@ if (Test-Path $exe) {
 }
 $ud = Join-Path $env:APPDATA 'freewill-seedance'
 $statusFile = Join-Path $ud 'key-status.json'
+$st = $null
 if (Test-Path $statusFile) {
   $st = Get-Content $statusFile -Raw -Encoding UTF8 | ConvertFrom-Json
   switch ($st.mode) {
@@ -93,21 +95,36 @@ $vault = Join-Path $ud 'secrets.bin'
 if (Test-Path $vault) { Show '암호 파일' "있음 (마지막 저장 $(When (Get-Item $vault).LastWriteTime))" 'Green' }
 else { Show '암호 파일' '없음 — 앱 26.10.802 이상을 켜면 생깁니다' 'DarkGray' }
 
-# ── HappyWan (알리바바) ─────────────────────────────────────────────
+# ── 회사별 키 (bat 없이 게이트웨이가 팀마다 준다) ─────────────────────
 Write-Host ''
-Write-Host '[HappyWan (알리바바 영상)]' -ForegroundColor Cyan
-$hwGot = $null
-if (Test-Path $statusFile) { $hwGot = $st.happywan }
-if ($hwGot -eq $true) { Show 'HappyWan 키' "받음 — 게이트웨이가 이 팀 키를 줌 ($(When $st.at))" 'Green' }
-elseif ($hwGot -eq $false) { Show 'HappyWan 키' '없음 — 이 팀에 아직 안 나눠 줬거나, 앱을 켠 뒤 아직 못 받음' 'Yellow' }
-else { Show 'HappyWan 키' '알 수 없음 — HappyWan 이 들어간 앱 버전을 한 번 켜면 보입니다' 'DarkGray' }
-# 켜져 있는 앱에 직접 묻는다(참 · 거짓만) — 모델 목록에 HappyWan 이 보이는지와 같은 답이다
-try {
-  $tm = Invoke-RestMethod -Uri 'http://127.0.0.1:3000/api/team' -TimeoutSec 3
-  if ($null -eq $tm.happywan) { Show '앱에서 쓸 수 있나' '이 앱 버전은 HappyWan 을 모름 — 업데이트가 필요합니다' 'Yellow' }
-  elseif ($tm.happywan) { Show '앱에서 쓸 수 있나' '예 — 모델 목록에 HappyWan 이 보입니다' 'Green' }
-  else { Show '앱에서 쓸 수 있나' '아니오 — 키를 못 받음 (앱을 완전히 껐다 켜 보세요)' 'Yellow' }
-} catch { Show '앱에서 쓸 수 있나' '앱이 꺼져 있어 못 물어봄 — 앱을 켠 뒤 다시 실행' 'DarkGray' }
+Write-Host '[회사별 키 — 게이트웨이가 팀마다 줌]' -ForegroundColor Cyan
+$vendors = @(
+  @{ id = 'happywan'; name = 'HappyWan (알리바바)' },
+  @{ id = 'minimax';  name = 'MiniMax H3' },
+  @{ id = 'kling';    name = 'Kling'; open = 'klingOpen' },
+  @{ id = 'bfl';      name = 'FLUX 3.1 (BFL)' },
+  @{ id = 'meta';     name = 'Muse Video 2 (Meta)' }
+)
+# 켜져 있는 앱의 답(참 · 거짓만)이 가장 새 상태다 — 모델 목록에 보이는지와 같은 답. 꺼져 있으면 마지막으로 켰을 때 남긴 파일로 본다.
+$tm = $null
+try { $tm = Invoke-RestMethod -Uri 'http://127.0.0.1:3000/api/team' -TimeoutSec 3 } catch {}
+$live = ($null -ne $tm) -and ($null -ne $tm.team)
+$missing = @()
+foreach ($v in $vendors) {
+  if ($live) { $got = $tm.($v.id) } elseif ($st) { $got = $st.($v.id) } else { $got = $null }
+  $locked = $live -and $v.open -and ($tm.($v.open) -eq $false)
+  if ($null -eq $got) {
+    if ($live -or $st) { Show $v.name '이 앱 버전에는 없는 모델 — 업데이트한 뒤 다시 확인' 'DarkGray' }
+    else { Show $v.name '알 수 없음 — 앱을 한 번 켜면 보입니다' 'DarkGray' }
+  } elseif (-not $got) {
+    $missing += $v.name
+    Show $v.name '키 없음 — 모델 목록에 안 보입니다' 'Yellow'
+  } elseif ($locked) { Show $v.name '키 받음 — 아직 출시 예정이라 잠겨 있습니다' 'Gray' }
+  elseif ($live) { Show $v.name '키 받음 — 모델 목록에 보입니다' 'Green' }
+  else { Show $v.name '키 받음' 'Green' }
+}
+if ($live) { Write-Host '  (켜져 있는 앱에 물어본 결과)' -ForegroundColor DarkGray }
+elseif ($st) { Write-Host "  (앱이 꺼져 있어 마지막으로 켰을 때 기록으로 봄: $(When $st.at))" -ForegroundColor DarkGray }
 
 # ── 환경변수 ───────────────────────────────────────────────────────
 Write-Host ''
@@ -151,5 +168,8 @@ if ($sd) {
   Write-Host '  · 시댄스 키가 없습니다 — 팀 bat 을 실행한 뒤 시작 메뉴에서 앱을 켜세요.' -ForegroundColor Yellow
 }
 Write-Host '  · 팀을 바꾸려면: 그 팀 bat 실행 → 앱을 완전히 끄고 다시 켜기. 관리자가 키를 바꾸면 앱을 켤 때 저절로 받습니다.' -ForegroundColor DarkGray
-Write-Host '  · HappyWan 키는 bat 없이 게이트웨이가 팀마다 줍니다. "없음" 이면 앱을 완전히 껐다 켜고, 그래도 없으면 관리자에게.' -ForegroundColor DarkGray
+if ($missing.Count -gt 0) {
+  Write-Host ('  · 키 없음: ' + ($missing -join ', ') + ' — 앱을 완전히 껐다 켜고, 그래도 없으면 관리자에게 이 팀 키가 있는지 물어보세요.') -ForegroundColor Yellow
+}
+Write-Host '  · 회사별 키는 bat 이 필요 없습니다. 새 키는 앱을 완전히 껐다 켤 때 저절로 받습니다.' -ForegroundColor DarkGray
 Write-Host ''
