@@ -875,7 +875,8 @@ export function flushPersist(): Promise<void> {
 //   최소화해도 'visible' 그대로다(실측: 이벤트 0개) — 앱에서는 main 이 창 이벤트로 알려 준다(onFlushRequest:
 //   숨김 · 최소화 · 절전 · 화면 잠금 · 윈도우 종료, 26.10.701~).
 if (typeof window !== 'undefined') {
-  const flushAll = () => { void flushPersist(); void flushElements(); flushBackup(); };
+  // 창이 안 보이게 됨을 화면에도 알린다(영상 멈춤 — ChatArea). 저장은 기록이 크면 화면을 잠깐 붙잡으므로 그보다 먼저.
+  const flushAll = () => { window.dispatchEvent(new Event('seedance:hidden')); void flushPersist(); void flushElements(); flushBackup(); };
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushAll();
   });

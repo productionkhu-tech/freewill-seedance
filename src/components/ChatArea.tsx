@@ -73,12 +73,23 @@ const autoPause = (v: HTMLVideoElement) => {
 };
 // 마지막으로 커서를 댄 플레이어. 아직 안 붙은 카드에 커서를 댔다가 다른 카드로 옮기면, 앞 카드가 다 받은 뒤 끼어들어 돌지 않게.
 let lastHovered: object | null = null;
-// 창이 안 보이게 됨. 화면의 visibilitychange 는 앱(backgroundThrottling:false)에서 안 와서 main 이 알려 주는 것을 쓴다
-// (store.ts flushAll 과 같은 신호 — 숨김 · 최소화 · 절전 · 화면 잠금). 브라우저 실행은 visibilitychange 로.
+// 창이 안 보이게 됨(숨김 · 최소화 · 절전 · 화면 잠금) — store.ts flushAll 이 저장보다 먼저 알린다.
+// 지금 도는 것만 멈추면 모자란다(26.12.25, 사용자 "접어도 재생됐던 영상이 계속 틀어지던데"). 접힌 뒤에 새로 돌기 시작하는 길이 둘 있었다:
+//   · 받는 중이던 카드 — 접기 단추로 가며 커서가 지나간 카드가 다 받아지면 onLoadedData 가 튼다. lastHovered 를 비워 거둔다.
+//   · 장면 캡처 — 0.5초 뒤 이어 튼다. 그 사이 접혔는지 hiddenSeq 로 본다.
+// 시험: tests/harness/cases/hide-pause.mjs
+let hiddenSeq = 0;
+// 창을 다시 펴면 윈도우가 가만히 있는 커서의 자리를 '움직임' 으로 한 번 알린다(접힌 사이 커서가 딴 데로 갔으면 움직인 양도 0 이 아니다 — 실측 12/25).
+// 접힌 뒤 첫 움직임은 '댄 것' 으로 치지 않는다 — 안 그러면 펴는 순간 커서 밑의 카드가 저절로 돈다. null = 첫 움직임을 기다리는 중.
+let firstMove: Event | null | undefined;
 if (typeof window !== 'undefined') {
-  const hidden = () => { if (playingVideo) autoPause(playingVideo); };
-  (window as any).electronAPI?.onFlushRequest?.(hidden);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hidden(); });
+  window.addEventListener('seedance:hidden', () => {
+    hiddenSeq++;
+    lastHovered = null;
+    firstMove = null;
+    document.querySelectorAll('video').forEach(autoPause);   // 막 튼 것(onPlay 가 아직 안 옴)까지
+  });
+  window.addEventListener('mousemove', (e) => { if (firstMove === null) firstMove = e; }, true);
 }
 // 목록(스크롤 영역). 없으면 null — IntersectionObserver 는 그때 화면 전체를 뿌리로 쓴다.
 const scrollParentOf = (el: HTMLElement): HTMLElement | null => {
@@ -479,11 +490,13 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
   //   오는데, 그걸 받으면 스크롤로 되돌아온 영상이 저절로 다시 돌고(사용자: "스크롤을 다시 올린다고 다시 재생되면 안 됨")
   //   지나가는 카드마다 돌기 시작한다(실측 2026-10-29). 그래서 움직임이 있는 mousemove 로 받고, 카드에 들어와 한 번만 —
   //   떠나거나 저절로 멈추면 다시 받는다(캡처의 잠깐 멈춤은 빼고 — 누르며 손이 떨려도 바로 다시 돌지 않게).
-  const hoverDoneRef = useRef(false);
+  // 값은 그때의 hiddenSeq(안 댔으면 -1) — 창을 접으면 모든 카드가 '안 댐' 으로 돌아간다. 받는 중에 접은 카드는 돈 적이 없어 onPause 도
+  // 안 오고, 커서 밑의 '불러오는 중' 이 영상으로 바뀌며 mouseleave 도 안 와서, 펴고 처음 댄 커서가 먹지 않았다(26.12.25).
+  const hoverDoneRef = useRef(-1);
   const capturingRef = useRef(false);
-  const handleMouseMove = (e: { movementX: number; movementY: number }) => {
-    if ((!e.movementX && !e.movementY) || hoverDoneRef.current) return;
-    hoverDoneRef.current = true;
+  const handleMouseMove = (e: { movementX: number; movementY: number; nativeEvent: Event }) => {
+    if ((!e.movementX && !e.movementY) || e.nativeEvent === firstMove || hoverDoneRef.current === hiddenSeq) return;
+    hoverDoneRef.current = hiddenSeq;
     lastHovered = selfRef.current;
     if (userPausedRef.current) return;
     wantPlayRef.current = true;   // 아직 안 붙었으면 붙는 즉시(onLoadedData)
@@ -499,7 +512,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
     const toast = (msg: string, ok: boolean) => window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg, ok } }));
     if (v.readyState < 2) { toast('영상을 아직 불러오는 중입니다', false); return; }
     const wasPlaying = !v.paused;
-    const started = Date.now();
+    const started = Date.now(), seq = hiddenSeq;
     autoPause(v);
     capturingRef.current = true;
     setCapturing(to); setFlash(n => n + 1);
@@ -543,9 +556,9 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
       capturingRef.current = false;
       setCapturing(null);
       // 잠깐 멈췄다가 이어서 돈다(사용자 "캡처하면 잠시 멈추면서"). 그 사이 정지 버튼을 눌렀거나 · 다른 영상이 돌기 시작했거나 ·
-      // 화면에서 벗어났으면 그대로 둔다.
+      // 화면에서 벗어났거나 · 창을 접었으면 그대로 둔다.
       if (wasPlaying) window.setTimeout(() => {
-        if (videoRef.current === v && v.paused && !userPausedRef.current && visibleRef.current
+        if (videoRef.current === v && v.paused && !userPausedRef.current && visibleRef.current && seq === hiddenSeq
           && !(playingVideo && playingVideo !== v && !playingVideo.paused)) startPlay(v);
       }, Math.max(0, 500 - (Date.now() - started)));
     }
@@ -632,7 +645,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
     <div
       ref={containerRef}
       onMouseMove={handleMouseMove}
-      onMouseLeave={() => { hoverDoneRef.current = false; }}
+      onMouseLeave={() => { hoverDoneRef.current = -1; }}
       // Capture phase: the native controls swallow pointerdown, so a bubbling listener
       // would never see the click on the fullscreen button.
       onPointerDownCapture={rememberScroll}
@@ -815,7 +828,7 @@ export function VideoPlayer({ sources, className, eager, is4k, poster, posterOf,
           onPause={(e) => {
             const v = e.currentTarget;
             if (playingVideo === v) playingVideo = null;
-            if (autoPaused.has(v)) { autoPaused.delete(v); if (!capturingRef.current) hoverDoneRef.current = false; }
+            if (autoPaused.has(v)) { autoPaused.delete(v); if (!capturingRef.current) hoverDoneRef.current = -1; }
             else userPausedRef.current = true;   // 정지 버튼(영상 누르기 · 스페이스 포함)
           }}
           controls

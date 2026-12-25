@@ -126,7 +126,7 @@ let sha = mustGit('rev-parse', 'HEAD');
 if (GO) {
   bump(REPO);
   mustGit('add', '--', 'package.json', 'HANDOFF.md');
-  const msg = `${ver} — ${next.title}\n\nscripts/ship/ship.mjs --go 가 만든 배포 커밋(버전 · HANDOFF 첫 줄만).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n`;
+  const msg = `${ver} — ${next.title}\n\nscripts/ship/ship.mjs --go 가 만든 배포 커밋(버전 · HANDOFF 첫 줄만).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n`;
   const mf = path.join(os.tmpdir(), `seedance-ship-msg-${ver}.txt`);
   fs.writeFileSync(mf, msg);
   mustGit('commit', '-q', '-F', mf, '--', 'package.json', 'HANDOFF.md');

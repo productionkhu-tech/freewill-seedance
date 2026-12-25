@@ -74,9 +74,10 @@ require('http').createServer((req, res) => {
   const main = wins.find((w) => !w.isDestroyed() && !w.webContents.getURL().includes('mini=1'));
   const mini = wins.find((w) => !w.isDestroyed() && w.webContents.getURL().includes('mini=1'));
   if (req.url === '/close' && main) main.close();
-  if (req.url === '/show' && main) { main.show(); main.focus(); }
+  if (req.url === '/show' && main) { if (main.isMinimized()) main.restore(); main.show(); main.focus(); }
   if (req.url === '/crash' && main) main.webContents.forcefullyCrashRenderer();   // 본창 화면이 죽음(메모리 부족 같은)
   if (req.url === '/minimize' && main) main.minimize();
+  if (req.url === '/no-mouse' && main) main.setIgnoreMouseEvents(true);   // 사람의 진짜 커서가 시험 창 위를 지나가도 안 섞이게(CDP 입력은 그대로 간다)
   const mv = /^\/mini-move\?x=(-?\d+)&y=(-?\d+)$/.exec(req.url);   // 사용자가 미니 창을 끌어다 놓음
   if (mv && mini) { mini.setPosition(+mv[1] + 8, +mv[2] + 8); mini.emit('moved'); }   // 시험 좌표는 '카드 + 8' 가상 창(11/16~ 실제 창 = 카드)
   const dg = /^\/mini-drag\?x=(-?\d+)&y=(-?\d+)$/.exec(req.url);   // 끄는 도중(아직 안 놓음) — 손으로 옮길 때만 오는 will-move 와 함께

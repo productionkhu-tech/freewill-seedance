@@ -1,7 +1,7 @@
 {
   "_": "다음 배포 한 판의 설명 — ship.mjs 가 읽는다. 배포가 끝나면 다음 판을 준비할 때 이 파일을 고친다(title · handoff · probe · markers). keep 은 늘 남아 있어야 할 지난 판 표지.",
-  "title": "회사판 · 개인판: FLUX 3.1 Video · Muse Video 2 추가 · 태그가 옆 글자와 섞이던 것 고침",
-  "handoff": "회사판 · 개인판 — **FLUX 3.1 Video · Fast**(BFL · 글 · 첫 프레임 · 레퍼런스 · 편집 · 5~20초 · 4K 까지 누구나 · 만료된 작업 닫기, §5-14) · **Muse Video 2**(Meta · 글 · 레퍼런스 · 편집 · 이어 만들기 · 720p · 4~30초, §5-15) · 태그가 옆 글자와 섞이던 것 고침(§5-16) · 목록에서 HappyWan Prime 을 HappyWan 위로 · Kling 은 출시 예정 잠금 그대로.",
+  "title": "회사판 · 개인판: 창을 접으면 영상이 모두 멈추게",
+  "handoff": "회사판 · 개인판 — **창을 접으면(최소화 · 트레이) 영상이 모두 멈춤**: 접힌 뒤에 새로 돌기 시작하던 길 셋(받는 중이던 카드 · 장면 캡처 직후 · 펴는 순간의 커서 자리) 막음(§6 재생 규칙, 시험 `cases/hide-pause.mjs`) · 배포 스크립트의 일시 오류 재시도.",
   "probe": {
     "models": [
       {
@@ -20,15 +20,9 @@
   },
   "markers": {
     "screen": [
-      "flux-3.1-video-fast",
-      "muse-video-2.0",
-      "fl_lost"
+      "seedance:hidden"
     ],
-    "server": [
-      "/api/bfl/tasks",
-      "/api/meta/tasks",
-      "fl_lost"
-    ]
+    "server": []
   },
   "keep": {
     "screen": [
@@ -44,7 +38,10 @@
       "2개 모델로 생성",
       "data-model-switch-note",
       "출시 예정",
-      "/api/cache/stats?fresh=1"
+      "/api/cache/stats?fresh=1",
+      "flux-3.1-video-fast",
+      "muse-video-2.0",
+      "fl_lost"
     ],
     "server": [
       "personal_edition",
@@ -58,7 +55,10 @@
       "SEEDANCE_KLING_OPEN",
       "pair_id",
       "cacheStatsMemo",
-      "eachLimited"
+      "eachLimited",
+      "/api/bfl/tasks",
+      "/api/meta/tasks",
+      "fl_lost"
     ]
   }
 }

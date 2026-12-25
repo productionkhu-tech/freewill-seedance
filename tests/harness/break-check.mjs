@@ -74,6 +74,12 @@ const BREAKS = [
   ['메타가 딴 곳으로 넘기면 키까지 보냄', 'meta', 'server.ts', "    r = await fetch(next, { ...init, redirect: 'manual' });", "    r = await fetch(next, { ...init, redirect: 'manual', headers: { ...(init.headers || {}), Authorization: `Bearer ${mtKey()}` } });"],
   ['메타 앞단의 일시 오류를 작업 실패로 닫음(과금된 영상을 잃음)', 'meta', 'server.ts', "if (!r.ok || (!mtIsJob(j, taskId) && String(j?.id ?? '') !== taskId)) {", 'if (!j) {'],
   ['메타 실패 작업에 과금 없음이라고 적음(문서에 없음)', 'meta', 'src/lib/meta.ts', '    // 실패 · 검수에 걸린 작업을 청구하는지는', "    out.charged = 'none';\n    // 실패 · 검수에 걸린 작업을 청구하는지는"],
+  // 창 접기(26.12.25~)
+  ['받는 중에 접은 영상이 접힌 채 돌기 시작함', 'hide-pause', 'src/components/ChatArea.tsx', '    hiddenSeq++;\n    lastHovered = null;\n', '    hiddenSeq++;\n'],
+  ['장면 캡처 도중에 접으면 접힌 채 다시 돎', 'hide-pause', 'src/components/ChatArea.tsx', ' && seq === hiddenSeq', ''],
+  ['접었다 편 뒤 처음 댄 커서가 안 먹음', 'hide-pause', 'src/components/ChatArea.tsx', 'hoverDoneRef.current === hiddenSeq) return;', 'hoverDoneRef.current !== -1) return;'],
+  ['펴는 순간 커서 밑의 카드가 저절로 돎', 'hide-pause', 'src/components/ChatArea.tsx', ' || e.nativeEvent === firstMove', ''],
+  ['창을 접어도 화면에 안 알림', 'hide-pause', 'src/store.ts', "window.dispatchEvent(new Event('seedance:hidden')); ", ''],
 ];
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1] || true; };
 const list = BREAKS.filter(([name, c]) => !arg('only', '') || String(arg('only')).split(',').some((x) => name.includes(x) || c === x));
