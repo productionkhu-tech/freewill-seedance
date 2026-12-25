@@ -111,7 +111,7 @@ const us = await waitFor(hw, (h) => ids.every((id) => h.usage.some((u) => u.task
 const rowOf = (id) => us.usage.find((u) => u.task_id === id);
 ok('3 성공한 작업마다 usage_sec 한 줄(겹침 없음)', ids.length === 6 && ids.every((id) => us.usage.filter((u) => u.task_id === id).length === 1), ids.map((id) => us.usage.filter((u) => u.task_id === id).length));
 const a = rowOf(ends['FL-T1 ']?.task), b = rowOf(ends['FL-R1']?.task), c = rowOf(ends['FL-E1']?.task);
-ok('3 글→영상 줄: provider bfl · 모델 · 4k · 나온 20초 · 넣은 0초 · 레퍼런스 0 · 크레딧 = 끝난 뒤의 cost(접수 값 999 가 아님)', a?.provider === 'bfl' && a.model === FQ && a.resolution === '4k' && a.output_video_sec === 20 && !Number(a.input_video_sec) && a.ref_count === 0 && a.credits === 20.5, a);
+ok('3 글→영상 줄: provider bfl · 모델 · 4k · 나온 20초 · 넣은 0초 · 레퍼런스 0 · 크레딧 = 접수 때 받은 cost(끝난 뒤 답에는 없다)', a?.provider === 'bfl' && a.model === FQ && a.resolution === '4k' && a.output_video_sec === 20 && !Number(a.input_video_sec) && a.ref_count === 0 && a.credits === 20.5, a);
 ok('3 레퍼런스 줄: 레퍼런스 4 · 넣은 영상 7.38초 · 10초', b?.ref_count === 4 && Math.abs(Number(b.input_video_sec) - 7.38) < 0.06 && b.output_video_sec === 10, b);
 ok('3 편집 줄: fast 모델 · 1080p · 8초 · 레퍼런스 2', c?.model === FF && c.resolution === '1080p' && c.output_video_sec === 8 && c.ref_count === 2, c);
 ok('3 다른 회사 줄에는 ref_count · credits 가 없다(여기선 줄 전체가 FLUX — 칸 이름만 확인)', us.usage.every((u) => u.provider === 'bfl' || (!('ref_count' in u) && !('credits' in u))));
@@ -189,8 +189,9 @@ ok('6-12 이 PC 가 모르는 · 없는 작업 → expired', unk.status === 200 
 await fakeSet({ refuse: 50, fl429: 1 });
 await setS({ model: S20, mode: 'text_to_video', resolution: '720p', duration: 5 }); await send('BPBUSY 시댄스 줄이 꽉 참');
 const bpc = await waitFor(() => cards('BPBUSY'), (x) => x[0]?.kind === 'busy', 15000);
-await setS({}); await send('FL-Q1 동시 한도'); const q1 = (await cards('FL-Q1'))[0];
-const banner = await main.ev(`[...document.querySelectorAll('[data-bp-fix="busy"]')].map((x) => x.textContent).join(' || ')`);
+await setS({}); await send('FL-Q1 동시 한도'); const q1 = (await waitFor(() => cards('FL-Q1'), (x) => x[0]?.kind === 'busy', 15000))[0];
+// 안내는 카드 값이 바뀐 다음 그려진다 — 여러 시험이 같이 돌아 PC 가 바쁘면 늦어서, 보일 때까지 기다렸다 읽는다(12/25).
+const banner = await waitFor(() => main.ev(`[...document.querySelectorAll('[data-bp-fix="busy"]')].map((x) => x.textContent).join(' || ')`), (t) => /FLUX/.test(t), 10000);
 ok('7 429 → 카드가 실패하지 않고 줄에 섬 · 안내에 FLUX(BytePlus 라고 하지 않음)', q1?.st === 'queued' && q1.kind === 'busy' && /FLUX 동시 작업이 꽉 참/.test(q1.content) && /FLUX/.test(banner), { q1, banner: banner.slice(0, 300) });
 const q1b = await waitFor(() => cards('FL-Q1'), (x) => !!x[0]?.task, 60000, 500), bpStill = (await cards('BPBUSY'))[0];
 const marks = (await fl()).marks.filter((m) => m.text.includes('FL-Q1')).map((m) => m.what);

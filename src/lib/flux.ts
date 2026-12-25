@@ -1,6 +1,6 @@
 // ─── FLUX 3.1 Video(Black Forest Labs, 26.12.25~) — 여섯 번째 제공처. 요청 몸통 · 응답 바꾸기 · 오류 ───────────────────────────────
 // 화면(send-request) · 서버(server.ts) · 시험(tests/harness)이 같이 쓴다 — React · 스토어를 들이지 말 것(minimax.ts 와 같은 까닭).
-// 문서(docs.bfl.ai · OpenAPI, 2026-12-25 읽음). 진짜 키로 한 편도 안 만들었다 — '실측' 은 돈 안 드는 호출로 본 것만.
+// 문서(docs.bfl.ai · OpenAPI, 2026-12-25 읽음). '실측' 은 26.12.25 에 진짜 키로 만든 720p 네 편(글 · 첫 프레임 · 레퍼런스 · 편집)과 돈 안 드는 호출로 본 것.
 //   주소 https://api.bfl.ai · 헤더 x-key: <키>.
 //   만들기 POST /v1/flux-3.1-video { prompt(꼭), mode 'quality'(기본)|'fast', start_frame(사진 주소 하나), references[1~8]{ type image|video|audio, url },
 //          aspect_ratio 'auto'(기본)|'21:9'|'2:1'|'16:9'|'4:3'|'1:1'|'3:4'|'9:16'|'9:21', duration 5~20(정수)|'auto'(기본), resolution 'hd'(기본)|'fhd'|'qhd'|'uhd',
@@ -106,7 +106,7 @@ export function flPayload(s: Settings, content: any[], videoSecs: number[] = [])
 }
 
 // 시트 · 조회에 필요한데 조회 답에는 없는 것 — 만들 때 디스크(task-project.json)에 남긴다. poll 은 만들기 답의 polling_url.
-export type FlReq = { res: string; dur: number; ratio: string; refs: number; inSec: number; poll?: string };
+export type FlReq = { res: string; dur: number; ratio: string; refs: number; inSec: number; poll?: string; cost?: number };
 
 /** 서버 — 화면이 보낸 몸통에서 문서에 있는 칸만 골라 다시 짠다(모르는 칸은 422). 품질(mode)은 모델이 정한다. 길이가 정수가 아니면 보내지 않는다 —
  *  'auto' 는 나온 초를 알려 주지 않아 시트에 적을 수 없고 접수할 때 20초치를 잡는다. */
@@ -190,9 +190,11 @@ export function flNormalize(j: any, model: string, req?: FlReq): any {
   }
   if (req?.res) out.resolution = req.res;
   if (known === 'succeeded' && req && req.dur > 0) {
-    const cost = Number(j?.cost);
+    // 진짜 답(26.12.25 네 편 시험)에는 끝난 뒤의 cost 가 없다 — 접수할 때 준 cost 가 실제로 빠진 크레딧과 같았다(길이를 늘 숫자로 보내므로).
+    // 끝난 뒤 값이 오면 그것을, 없으면 접수 값(req.cost)을 적는다.
+    const said = j?.cost ?? req.cost, cost = Number(said);
     out.hw = { model, resolution: req.res, ratio: req.ratio, inSec: req.inSec, outSec: req.dur, endAt: 0, refs: req.refs,
-      ...(j?.cost !== undefined && j?.cost !== null && Number.isFinite(cost) && cost >= 0 ? { credits: cost } : {}) } as FlUsage;
+      ...(said !== undefined && said !== null && Number.isFinite(cost) && cost >= 0 ? { credits: cost } : {}) } as FlUsage;
   }
   return out;
 }

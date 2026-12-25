@@ -133,6 +133,8 @@ const r1 = N({ id: 'a', status: 'Ready', cost: 12.5, result: { sample: 'https://
 ok(r1.status === 'succeeded' && r1.content?.video_url === 'https://delivery.eu.bfl.ai/x.mp4?sig=1' && r1.resolution === '1080p', 'Ready → 성공 · 주소', r1);
 ok(r1.hw?.outSec === 8 && r1.hw?.inSec === 4.5 && r1.hw?.refs === 3 && r1.hw?.credits === 12.5 && r1.hw?.resolution === '1080p' && r1.hw?.endAt === 0, '시트 값(끝난 시각은 서버가 채움)', r1.hw);
 ok(!('credits' in (N({ id: 'a', status: 'Ready', result: { sample: 'https://delivery.eu.bfl.ai/x.mp4' } }).hw || {})) && N({ id: 'a', status: 'Ready', cost: 0, result: { sample: 'https://delivery.eu.bfl.ai/x.mp4' } }).hw?.credits === 0, 'cost 없음 → 칸 없음 · 0 은 0');
+ok(N({ id: 'a', status: 'Ready', result: { sample: 'https://delivery.isr.bfl.ai/x.mp4' } }, { ...req, cost: 37.5 }).hw?.credits === 37.5 && N({ id: 'a', status: 'Ready', cost: 12.5, result: { sample: 'https://delivery.isr.bfl.ai/x.mp4' } }, { ...req, cost: 37.5 }).hw?.credits === 12.5,
+  '끝난 답에 cost 가 없으면 접수 값, 있으면 그 값');
 ok(!('credits' in (N({ id: 'a', status: 'Ready', cost: 'x', result: { sample: 'https://d.bfl.ai/x.mp4' } }).hw || {})), 'cost 가 숫자가 아니면 안 적음');
 ok(!N({ id: 'a', status: 'Ready', result: { sample: 'https://delivery.eu.bfl.ai/x.mp4' } }, null).hw, '보낸 값을 모르면 시트 줄을 안 만듦');
 { const r = N({ id: 'a', status: 'Ready', result: {} }); ok(r.status === 'running' && r.no_url === true && r.hw?.outSec === 8 && r.hw?.refs === 3, 'Ready 인데 주소 없음 → 카드는 진행 중 · 시트 값은 있음(청구됨)', r); }

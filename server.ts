@@ -599,7 +599,7 @@ function loadTaskProjects() {
         inSec: Number(v.kl.inSec) || 0, ...(typeof v.kl.ratio === 'string' && v.kl.ratio ? { ratio: v.kl.ratio } : {}) } : undefined;
       // 조회 주소는 키가 나가는 곳이라 디스크에서 읽을 때도 다시 본다(flPollUrlOk) — 아니면 버리고 기본 조회 주소로.
       const fl = v.fl && typeof v.fl === 'object' ? { res: String(v.fl.res || ''), dur: Number(v.fl.dur) || 0, ratio: String(v.fl.ratio || ''), refs: Number(v.fl.refs) || 0,
-        inSec: Number(v.fl.inSec) || 0, ...(flPollUrlOk(v.fl.poll, flTestBase()) ? { poll: String(v.fl.poll) } : {}) } : undefined;
+        inSec: Number(v.fl.inSec) || 0, ...(flPollUrlOk(v.fl.poll, flTestBase()) ? { poll: String(v.fl.poll) } : {}), ...(typeof v.fl.cost === 'number' && v.fl.cost >= 0 ? { cost: v.fl.cost } : {}) } : undefined;
       const mt = v.mt && typeof v.mt === 'object' ? { dur: Number(v.mt.dur) || 0, ratio: String(v.mt.ratio || ''), refs: Number(v.mt.refs) || 0, inSec: Number(v.mt.inSec) || 0 } : undefined;
       taskToProject.set(id, { project: String(v.project || ''), projectId: typeof v.projectId === 'string' ? v.projectId : '',
         ...(v.reported ? { reported: true } : {}), ...(v.done ? { done: true } : {}), ...(v.sweep ? { sweep: true } : {}),
@@ -799,7 +799,7 @@ async function flQuery(taskId: string, timeoutMs: number, modelHint = ''): Promi
       if (!flEndLogged.has(taskId)) {
         flEndLogged.add(taskId);
         let host = ''; try { host = new URL(String(data.content?.video_url || '')).host; } catch { /* 주소 없음 */ }
-        console.log(`[FLUX] 끝 ${taskId} · ${model} · ${tp?.fl ? `${tp.fl.res} · ${tp.fl.dur}초 · 레퍼런스 ${tp.fl.refs}` : '보낸 값 모름'} · 정산 크레딧 ${j?.cost ?? '없음'} · 주소 ${host || '없음'}`);
+        console.log(`[FLUX] 끝 ${taskId} · ${model} · ${tp?.fl ? `${tp.fl.res} · ${tp.fl.dur}초 · 레퍼런스 ${tp.fl.refs}` : '보낸 값 모름'} · 크레딧 ${data.hw?.credits ?? '없음'} · 주소 ${host || '없음'}`);
       }
     }
     if (data.no_url && (!madeAt || Date.now() - madeAt > FL_KEEP_MS)) { data.status = 'expired'; data.error = { code: 'MediaExpired', message: 'FLUX 가 성공이라고 했지만 결과 주소를 주지 않아요.' }; }
@@ -4775,7 +4775,7 @@ async function startServer() {
       }
       // 보낸 값 · 조회 주소를 답하기 전에 디스크로 — 조회 답에는 해상도 · 길이가 없어 이것이 없으면 시트에 적을 수 없다.
       { const pair = pairOf(req);
-        taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'bfl', model, fl: { ...fl, ...(poll ? { poll } : {}) }, ...(pair ? { pair } : {}) }); }
+        taskToProject.set(taskId, { project: typeof billingProject === 'string' ? billingProject : '', projectId: billingProjectId, sweep: !PERSONAL, provider: 'bfl', model, fl: { ...fl, ...(poll ? { poll } : {}), ...(typeof j?.cost === 'number' && j.cost >= 0 ? { cost: j.cost } : {}) }, ...(pair ? { pair } : {}) }); }
       taskProjectAt.set(taskId, Date.now());
       saveTaskProjects();
       console.log(`[FLUX] 만듦 ${taskId} (${model} · ${fl.res} · ${fl.dur}초 · 레퍼런스 ${fl.refs} · 접수 크레딧 ${j?.cost ?? '-'} · 프로젝트 "${billingProject || ''}"${keys.length ? ` · R2 ${keys.length}` : ''})`);

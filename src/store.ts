@@ -1753,7 +1753,7 @@ const KLING_SHAPE_3 = { image: { minPx: 300, maxPx: 20000, maxRatio: 2.5 }, vide
 const KLING = { provider: 'kling' as const, noLastFrame: true, audMax: 0, editVidMax: 1, editRefVideoMinSec: 3 };
 
 // ── FLUX 3.1 Video · Fast (Black Forest Labs, 26.12.25~) — 여섯 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────
-// 요청 · 응답 · 미확인은 src/lib/flux.ts 머리 주석이 원본. 진짜 키로 한 편도 안 만들었다.
+// 요청 · 응답 · 미확인은 src/lib/flux.ts 머리 주석이 원본.
 //   모드: 글→영상 · 첫 프레임 · 레퍼런스(이미지 · 영상 · 오디오 합쳐 8개) · 편집(영상 하나 + 레퍼런스, 역시 합쳐 8개 — refTotalEdit). 끝 프레임 · 연장 · 초안 · 마지막 프레임 반환 없음.
 //   해상도 hd · fhd · qhd · uhd → 앱 값 720p · 1080p · 2k · 4k(4K 권한은 묻지 않는다 — HappyWan Prime 과 같게) · 길이 5~20초 정수(자동 없음) · 소리는 늘 들어간다.
 //   편집 길이는 원본에 맞춘다(autoDurationOnly — 보낼 때 flEditSec 이 원본 초를 재서 정수로 적는다). 그래서 원본은 4.5초부터 받는다(가장 짧은 길이가 5초).
@@ -1771,7 +1771,7 @@ const FLUX = {
   defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
 };
 // ── Muse Video 2 (Meta, 26.12.25~) — 일곱 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────────────────────
-// 요청 · 응답 · 미확인은 src/lib/meta.ts 머리 주석이 원본. 진짜 키로 한 편도 안 만들었다.
+// 요청 · 응답 · 미확인은 src/lib/meta.ts 머리 주석이 원본.
 //   모드: 글→영상 · 레퍼런스(이미지 20 · 영상 5 · 오디오 5) · 편집(영상 하나) · 이어 만들기(앞 영상 하나 — 결과는 새로 만든 부분만). 첫 · 끝 프레임 · 초안 · 마지막 프레임 반환 없음.
 //   720p 하나 · 길이 4~30초 정수(자동 없음) · 비율 여섯(adaptive 없음) · 소리는 늘 들어간다.
 //   편집은 길이 · 비율을, 이어 만들기는 비율을 넣은 영상에 맞춘다(autoDurationOnly · adaptiveOnly — 길이는 mtEditSec, 비율은 서버가 영상을 보고 적는다).

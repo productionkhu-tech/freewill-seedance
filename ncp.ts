@@ -1051,8 +1051,8 @@ export async function backfillPosters(): Promise<{ had: number; got: number; mad
   return out;
 }
 
-// NCP 보관은 30일 수명 주기로 지워진다. 하루 여유를 두고, 그보다 오래된 보관본은 영상이 이미 없다.
-const POSTER_RESCUE_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
+// NCP 보관은 60일 수명 주기로 지워진다(26.12.25 콘솔에서 확인 — 그 전 기록은 30일). 하루 여유를 두고, 그보다 오래된 보관본은 영상이 이미 없다.
+const POSTER_RESCUE_WINDOW_MS = 61 * 24 * 60 * 60 * 1000;
 
 /**
  * 썸네일 없는 보관본 하나에 썸네일을 만든다. 다른 PC(같은 영상을 연 팀원)나 지난 실행이 이미

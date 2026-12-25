@@ -1,6 +1,6 @@
 // ─── Muse Video 2(Meta, 26.12.25~) — 일곱 번째 제공처. 요청 몸통 · 응답 바꾸기 · 오류 ───────────────────────────────
 // 화면(send-request) · 서버(server.ts) · 시험(tests/harness)이 같이 쓴다 — React · 스토어를 들이지 말 것(flux.ts 와 같은 까닭).
-// 문서(dev.meta.ai/docs, 2026-12-25 읽음). 진짜 키로 한 편도 안 만들었다.
+// 문서(dev.meta.ai/docs, 2026-12-25 읽음). 26.12.25 에 진짜 키로 720p 세 편(글 · 레퍼런스 · 이어 만들기)을 만들어 봤다 — 편집은 아직.
 //   주소 https://api.meta.ai · 헤더 Authorization: Bearer <키>.
 //   만들기 POST /v1/videos (JSON) { model(꼭), prompt(꼭 · 32,000자), reference_images[~20]{ image_url }, reference_videos[~5]{ video_url }, reference_audios[~5]{ audio_url },
 //          previous_video{ video_url }, duration 4~30(정수 · 기본 10), ratio '16:9'(기본)|'9:16'|'4:3'|'3:4'|'1:1'|'21:9', resolution '720p'(하나뿐), safety_identifier(앱은 안 보냄) }

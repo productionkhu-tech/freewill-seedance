@@ -51,8 +51,8 @@ export function fluxRoute({ req, res, u, body, state, send, clips, serveFile, fs
     if (state.flDrop > 0) { state.flDrop--; req.socket.destroy(); return true; }
     let poll = `http://127.0.0.1:${FAKE_PORT}/flregion/v1/get_result?id=${id}`;
     if (state.flBadPoll > 0) { state.flBadPoll--; poll = `https://api.bfl.ai.fw-evil.invalid/v1/get_result?id=${id}`; }
-    // 접수 때의 cost 는 잡아 두는 값(정산은 Ready 의 cost) — 앱이 접수 값을 시트에 적으면 안 된다(그래서 둘이 다르다).
-    return send(res, 200, { id, polling_url: poll, cost: 999, input_mp: 0, output_mp: 0 }), true;
+    // 진짜(26.12.25)처럼 cost 는 접수 때만 준다 — 끝난 뒤 답에는 없다. 시험용 숫자(진짜 단가 아님): 길이로만 정해 시트 줄과 대 본다.
+    return send(res, 200, { id, polling_url: poll, cost: Number(p.duration) + 0.5, input_mp: 0, output_mp: 0 }), true;
   }
   if (isPoll && req.method === 'GET') {
     const id = u.searchParams.get('id') || '', t = state.tasks[id];
@@ -65,11 +65,10 @@ export function fluxRoute({ req, res, u, body, state, send, clips, serveFile, fs
     if (age < t.pend + t.run) return send(res, 200, { ...empty, status: t.odd ? 'Upsampling' : 'Generating', progress: Math.min(0.99, (age - t.pend) / t.run) }), true;
     if (t.end === 'Error') return send(res, 503, { ...empty, status: 'Error', details: { error: 'generation failed' } }), true;
     if (t.end !== 'Ready') return send(res, 200, { ...empty, status: t.end, details: { 'Moderation Reasons': ['Derivative Works Filter'] } }), true;
-    if (state.flNoUrl > 0) { state.flNoUrl--; (state.flNoUrlTo ||= []).push(id); return send(res, 200, { ...empty, status: 'Ready', cost: Number(t.p.duration) + 0.5, result: {} }), true; }
+    if (state.flNoUrl > 0) { state.flNoUrl--; (state.flNoUrlTo ||= []).push(id); return send(res, 200, { ...empty, status: 'Ready', result: {} }), true; }
     const exp = state.flExpireAll || (t.expireFirst && !t.gaveUrl) ? Date.now() - 1000 : Date.now() + (state.flUrlTtlMs ?? 60000);
     t.gaveUrl = true;
-    // cost 는 시험용 숫자(진짜 단가 아님) — 길이로만 정해 시트 줄과 대 본다.
-    return send(res, 200, { ...empty, status: 'Ready', progress: 1, cost: Number(t.p.duration) + 0.5, result: { sample: `http://127.0.0.1:${FAKE_PORT}/flv/${id}.mp4?exp=${exp}&sig=fake`, prompt: t.p.prompt, upsampled_prompt: null } }), true;
+    return send(res, 200, { ...empty, status: 'Ready', result: { sample: `http://127.0.0.1:${FAKE_PORT}/flv/${id}.mp4?exp=${exp}&sig=fake`, prompt: t.p.prompt, upsampled_prompt: null } }), true;
   }
   return send(res, 405, { detail: 'Method Not Allowed' }), true;
 }
