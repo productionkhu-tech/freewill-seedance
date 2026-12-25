@@ -167,6 +167,7 @@ ok('6-7 200 인데 작업 번호 없음 → 실패 · charged unknown · 한 번
 ok('6 실패한 작업은 시트에 안 올라감', !(await Promise.all([e1, e2, e3].map((e) => usageHas(e.x?.task)))).some(Boolean));
 await fakeSet({ flBadPoll: 1 }); await send('FL-X8 딴 곳 조회 주소'); const e8 = (await settle('FL-X8'))[0], p8 = (await fl()).polls.filter((p) => p.id === e8?.task);
 ok('6-8 조회 주소가 딴 호스트면 쓰지 않고 기본 조회 주소로(키가 안 나감) · 성공', e8?.st === 'succeeded' && p8.length > 0 && p8.every((p) => p.via === 'default'), { e8: e8?.st, err: e8?.err, p8: p8.slice(0, 2) });
+await send('FL-XL FLLOST 앱을 끈 사이 결과가 지워짐'); const lost0 = (await waitFor(() => cards('FL-XL'), (x) => x[0]?.task, 20000))[0], lostAt = Date.now();   // 6-14 에서 본다(기다리는 동안 다른 시험)
 await send('FL-X9 FLODD 처음 보는 상태'); const o9 = (await settle('FL-X9'))[0];
 ok('6-9 문서에 없는 상태가 와도 닫지 않고 기다려 성공', o9?.st === 'succeeded', o9);
 await fakeSet({ flNoUrl: 999 }); await send('FL-XA 성공인데 주소가 늦음'); const oA0 = (await waitFor(() => cards('FL-XA'), (x) => x[0]?.task, 20000))[0];
@@ -184,6 +185,16 @@ await send('FL-XB FLGONE 막 만든 작업이 안 보임'); await sleep(9000); c
 ok('6-11 막 만든 작업이 "없는 작업" 이라 해도 닫지 않음(하루 안)', oB?.task && oB.st !== 'failed', oB);
 const unk = await fetch(`${API}/api/bfl/tasks/${crypto.randomUUID()}?model=${FQ}`), unkJ = await unk.json().catch(() => null);
 ok('6-12 이 PC 가 모르는 · 없는 작업 → expired', unk.status === 200 && unkJ?.status === 'expired' && unkJ.error?.code === 'TaskNotFound', { st: unk.status, unkJ });
+
+await sleep(Math.max(0, lostAt + 20000 - Date.now())); const lost1 = Date.now() - lostAt < 36000 ? (await cards('FL-XL'))[0] : null;
+ok("6-14 '생성 중' 이라는 답은 정한 나이(시험 40초 · 진짜 2시간)까지 믿고 기다림", !lost1 || (lost1.st !== 'failed' && lost1.st !== 'succeeded'), lost1);
+const lost2 = (await settle('FL-XL'))[0], lostRaw = await (await fetch(`${API}/api/bfl/tasks/${lost0?.task}`)).json();
+ok('6-14 그 뒤에도 "생성 중" 이면 끝없이 돌지 않고 닫음 — 까닭 · 과금 확인 안내 · 과금 없음이라고 하지 않음', lost2?.st === 'failed' && lostRaw.status === 'expired' && lostRaw.error?.code === 'fl_lost' && lostRaw.charged === undefined && /fl_lost/.test(lost2.err || ''), { lost2, lostRaw });
+ok('6-14 시트에는 안 올라감(끝났는지 모름)', !(await usageHas(lost0?.task)));
+// 서버가 이미 받아 둔 영상이면 실패로 닫지 않고 그 영상으로 끝낸다.
+await fakeSet({ flLost: [ids[0]] }); const keptJ = await (await fetch(`${API}/api/bfl/tasks/${ids[0]}`)).json(), keptV = await fetch(API + (keptJ.content?.video_url || '/x'), { headers: { Range: 'bytes=0-99' } });
+ok('6-14 BFL 에서는 지워졌지만 보관된 영상 → 성공 · 보관본 주소 · 실제로 받아짐', keptJ.status === 'succeeded' && keptJ.content?.video_url === `/api/media/${ids[0]}` && (keptV.status === 200 || keptV.status === 206), { keptJ, st: keptV.status });
+await fakeSet({ flLost: [] });
 
 // ── 7. 동시 한도(429) — FLUX 줄에 서서 저절로 · BytePlus 줄이 막혀 있어도 따로 나감 ──
 await fakeSet({ refuse: 50, fl429: 1 });

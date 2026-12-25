@@ -22,7 +22,7 @@ import { PERSONAL_BILLING } from './src/lib/edition';
 import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
 import { MM_MODEL_RE, MM_TASK_RE, MM_KEEP_MS, mmNormalize, mmErrorOf, mmNotFound, mmCreateCharged, mmResultHostOk, type MmUsage } from './src/lib/minimax';
 import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, KL_SOON_TEXT, klOpenFrom, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
-import { FL_MODEL_RE, FL_TASK_RE, FL_BASE_DEFAULT, FL_PATH, FL_KEEP_MS, FL_URL_MS, flHostOk, flPollUrlOk, flSendBody, flNormalize, flHasStatus, flNotFound, flFailTrusted, flErrorMessage, flKeyBad, flCreateCharged, type FlReq } from './src/lib/flux';
+import { FL_MODEL_RE, FL_TASK_RE, FL_BASE_DEFAULT, FL_PATH, FL_KEEP_MS, FL_URL_MS, flHostOk, flPollUrlOk, flSendBody, flNormalize, flHasStatus, flNotFound, flLost, FL_STALE_MS, flFailTrusted, flErrorMessage, flKeyBad, flCreateCharged, type FlReq } from './src/lib/flux';
 import { MT_MODEL_RE, MT_TASK_RE, MT_BASE_DEFAULT, MT_PATH, MT_KEEP_MS, MT_SIZE, MT_FPS, MT_IN_MIN_SEC, MT_IN_SUM_SEC, MT_IN_MAX_BYTES, MT_SHAPE_WHY, mtRatioFor, mtSendBody, mtFinish, mtIsJob, mtNormalize, mtContentUrl, mtContentUrlOk, mtErrorMessage, mtErrorCode, mtKeyBad, mtCreateCharged, type MtReq } from './src/lib/meta';
 import { stripSettingsBoxes } from './src/lib/settings-box-strip';
 import { assetImageProblem, ASSET_SPEC_HEAD_BYTES } from './src/lib/asset-image-spec';
@@ -747,13 +747,26 @@ async function klFreshUrl(taskId: string, force = false): Promise<string> {
   return url;
 }
 // ── FLUX 조회 · 새 결과 주소 (26.12.25~, src/lib/flux.ts) — MiniMax 와 같은 짜임. 결과 주소는 1시간 뒤 만료(문서) — 처음 성공을 본 순간 NCP 로 옮기므로(handleTaskStatus)
-// 평소엔 상관없고, 앱을 꺼 둔 사이 끝나 1시간이 지난 것만 다시 묻는다(새 주소를 주는지는 미확인).
+// 평소엔 상관없다. 완성 30분쯤 뒤부터는 다시 물어도 주소를 주지 않고 'Generating' 이라고만 답한다(실측 12/25) — flLostData 가 나이로 갈라 닫는다.
 // 조회는 만들기가 준 polling_url 로(문서 — 지역 서버가 갈린다). 없거나 못 쓰는 주소면 /v1/get_result?id= 로.
 let flRefreshAt = 0;
 const flUrlTask = new Map<string, string>();   // 결과 주소(쿼리 뺌) → 작업 번호(이 실행 안) — 자동 다운로드가 죽은 주소를 받을 때
 const flEndLogged = new Set<string>();
 const flOddAt = new Map<string, number>();     // 이 작업의 답이 아닌 'error' 를 처음 본 때(이 실행 안)
 const flSeenAt = new Map<string, number>();    // 성공을 처음 본 때(이 실행 안) — BFL 은 끝난 시각을 안 준다
+const flAskedAt = new Map<string, number>();   // 만든 때를 모르는 작업을 처음 물은 때(이 실행 안)
+// 격리 시험(가짜 서버)만 기다리는 시간을 줄일 수 있다.
+const flStaleMs = () => (flTestBase() && Number(process.env.SEEDANCE_FL_STALE_MS)) || FL_STALE_MS;
+/** 결과가 사라진 작업이면 닫는 답, 아니면 null. */
+function flLostData(taskId: string, j: any, model: string): any {
+  let from = taskProjectAt.get(taskId) || flAskedAt.get(taskId) || 0;
+  if (!from) flAskedAt.set(taskId, from = Date.now());
+  if (!flLost(j, Date.now() - from, flStaleMs())) return null;
+  const fl = taskToProject.get(taskId)?.fl;
+  // 끝났는지 · 값이 나갔는지 이제 알 수 없다 — 사람이 BFL 사용 내역과 맞춰 볼 수 있게 보낸 값을 남긴다.
+  if (!flEndLogged.has(taskId)) { flEndLogged.add(taskId); console.warn(`[FLUX] 결과가 사라진 작업 ${taskId} · ${model} · ${fl ? `${fl.res} · ${fl.dur}초 · 레퍼런스 ${fl.refs} · 접수 크레딧 ${fl.cost ?? '모름'}` : '보낸 값 모름'} · 만든 지 ${Math.round((Date.now() - from) / 60_000)}분`); }
+  return { id: taskId, model, status: 'expired', provider: 'bfl', raw_status: 'lost', error: { code: 'fl_lost', message: 'FLUX 결과를 받지 못했어요(완성된 영상을 30분쯤만 내줘요).' } };
+}
 const isFlTask = (id: string, hint?: unknown) => FL_TASK_RE.test(id) && (taskToProject.get(id)?.provider === 'bfl' || hint === 'bfl');
 async function flQuery(taskId: string, timeoutMs: number, modelHint = ''): Promise<MmQ> {
   const ac = new AbortController();
@@ -768,7 +781,7 @@ async function flQuery(taskId: string, timeoutMs: number, modelHint = ''): Promi
     // ★ HTTP 보다 몸통의 status 가 먼저다 — 실패한 작업이 503 으로 온다(문서). 없는 작업은 404 + 'Task not found'(실측 12/25).
     if (!flHasStatus(j)) {
       const message = flErrorMessage(j);
-      if (r.ok && j && typeof j === 'object' && j.status) return { ok: true, data: flNormalize(j, model, tp?.fl) };   // 모르는 상태 — 진행 중으로
+      if (r.ok && j && typeof j === 'object' && j.status) return { ok: true, data: flLostData(taskId, j, model) || flNormalize(j, model, tp?.fl) };   // 모르는 상태 — 진행 중으로(하루까지)
       if (flKeyBad(r.status, message) && Date.now() - flRefreshAt > 10 * 60_000) { flRefreshAt = Date.now(); refreshKeys(`FLUX ${r.status}`).catch(() => {}); }
       return { ok: false, status: r.status >= 400 ? r.status : 502, error: { code: `fl_${r.status}`, message } };
     }
@@ -788,6 +801,8 @@ async function flQuery(taskId: string, timeoutMs: number, modelHint = ''): Promi
       return { ok: true, data: { id: taskId, model, status: 'expired', provider: 'bfl', raw_status: 'not_found',
         error: { code: 'TaskNotFound', message: 'FLUX(BFL)에서 이 작업을 더는 찾을 수 없어요(작업 기록이 지워졌거나 다른 계정 키).' } } };
     }
+    const lost = flLostData(taskId, j, model);
+    if (lost) return { ok: true, data: lost };
     const data = flNormalize(j, model, tp?.fl);
     if (!data.id) data.id = taskId;
     const madeAt = taskProjectAt.get(taskId) || 0;
@@ -4801,6 +4816,11 @@ async function startServer() {
     if (seen && Date.now() - seen.at < 15_000) return res.json(seen.data);
     const q = await flQuery(id, 7000, typeof req.query.model === 'string' ? req.query.model : '');
     if (!q.ok) return res.status(q.status && q.status >= 400 ? q.status : 502).json({ error: q.error });
+    // BFL 에서는 사라졌지만 서버가 먼저 받아 둔(또는 받고 있는) 영상 — 화면이 묻지 않던 사이 끝난 것. 실패로 닫지 않고 그 영상으로 끝낸다.
+    if (q.data.raw_status === 'lost' && (PERSONAL ? fs.existsSync(path.join(CACHE_DIR, `${id}.mp4`)) : ['archived', 'running', 'queued'].includes(archiveState(id)))) {
+      flSeen.delete(id);
+      return res.json({ id, model: q.data.model, status: 'succeeded', provider: 'bfl', content: { video_url: `/api/media/${encodeURIComponent(id)}` } });
+    }
     handleTaskStatus(id, q.data);
     const { hw: _hw, no_url: _nu, ...forClient } = q.data;
     if (PERSONAL && forClient.status === 'succeeded') void keepLocalCopy(id, String(forClient.content?.video_url || ''));

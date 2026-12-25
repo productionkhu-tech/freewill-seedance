@@ -17,7 +17,8 @@
 //   동시 한도를 넘으면 429 로 거절(줄을 세우지 않는다 — 작업이 안 생김). 402 = 크레딧 부족.
 //   실측(12/25): 없는 작업 = HTTP 404 { status:'Task not found' } · 모양이 틀린 키 = HTTP 422 { detail:'Invalid API key format' }.
 //   해상도: 1080p · 2k · 4k 는 BFL 의 업스케일러로 마무리한 결과다(OpenAPI resolution 설명 — 'finished by the video upsampler') — 고르는 칸은 resolution 하나뿐.
-// 미확인: 만료 뒤 다시 물으면 새 주소를 주는지 · 작업 기록을 얼마나 두는지 · 이 모델의 동시 한도.
+//   완성 30분쯤 뒤부터는 다시 물어도 주소를 주지 않고 'Generating' 이라고만 답한다(실측 12/25 — 이미 받은 주소는 1시간 산다) — flLost 가 나이로 가른다.
+// 미확인: 이 모델의 동시 한도.
 
 import { swapTags } from './prompt-tags';
 
@@ -40,6 +41,9 @@ export const FL_REF_MAX = 8;
 export const FL_URL_MS = 3600_000;
 // '없는 작업' 이라는 답을 믿기까지 — 기록을 얼마나 두는지는 문서에 없다. 만든 지 이만큼 지나야 닫는다(그 전엔 다른 까닭일 수 있어 계속 묻는다).
 export const FL_KEEP_MS = 24 * 3600_000;
+// '생성 중' 이라는 답을 믿는 나이 — BFL 은 결과를 지운 작업(완성 30분쯤 뒤 — 이미 받은 주소는 1시간 산다)을 'Task not found' 가 아니라 'Generating' 이라고 답한다(실측 12/25, 네 편 모두 · 새 주소도 안 줌).
+// 그대로 믿으면 앱을 껐다 켠 카드가 끝없이 돈다. 진짜 생성은 1~2분(4K 82초)이고 BFL 은 줄을 세우지 않으므로(꽉 차면 429) 두 시간이면 넉넉하다.
+export const FL_STALE_MS = 2 * 3600_000;
 // 결과 · 조회 주소 호스트 — bfl.ai 와 그 아래만(점 경계). 조회 주소로는 키가 나가므로 https 만.
 export const flHostOk = (h: string) => { const x = String(h || '').toLowerCase(); return x === 'bfl.ai' || x.endsWith('.bfl.ai'); };
 /** 만들기 답의 polling_url 을 써도 되나 — https · bfl.ai 아래만. testBase(격리 시험의 가짜 서버)와 같은 곳이면 받는다. */
@@ -162,6 +166,12 @@ const rawStatus = (j: any): string => String(j && typeof j === 'object' ? j.stat
 /** 이 답이 작업 상태를 말하나 — HTTP 가 503 · 404 여도 몸통에 아는 status 가 있으면 그것을 믿는다(문서). */
 export const flHasStatus = (j: any): boolean => rawStatus(j) in STATUS;
 export const flNotFound = (j: any): boolean => STATUS[rawStatus(j)] === 'missing';
+/** 아직 안 끝났다는데 결과가 이미 사라진 작업인가(FL_STALE_MS). 대기 · 모르는 상태는 하루까지 기다린다 — 사라진 작업이 그렇게 답하는 것은 본 적이 없다. */
+export const flLost = (j: any, ageMs: number, staleMs: number = FL_STALE_MS): boolean => {
+  const raw = rawStatus(j), known = STATUS[raw];
+  if (!raw || (known && known !== 'queued' && known !== 'running')) return false;
+  return ageMs > (raw === 'generating' ? staleMs : FL_KEEP_MS);
+};
 /** 실패라는 답을 이 작업의 끝으로 믿어도 되나 — 'error' · 'failed' 는 앞단(프록시)의 일시 오류 몸통에도 흔한 말이라({"status":"error"}) 작업 번호가 같을 때만.
  *  잘못 닫으면 과금된 영상과 시트 줄을 함께 잃는다(12/25 검수). 검수 상태('… moderated')는 BFL 만의 말이라 그대로 믿는다. */
 export const flFailTrusted = (j: any, taskId: string): boolean => !['error', 'failed'].includes(rawStatus(j)) || String(j?.id ?? '') === taskId;

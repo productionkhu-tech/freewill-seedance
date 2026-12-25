@@ -5,6 +5,7 @@
 //   키는 'fl-test…' 만: 모양이 틀리면 422 { detail:'Invalid API key format' }(실측 12/25) · 'fl-wrong…' 은 403 { detail:'Not authenticated' }.
 //   프롬프트: FLFAIL → 'Error' 를 HTTP 503 으로(문서 — 실패한 작업은 503 일 수 있음) · FLMODIN → 'Request Moderated' · FLMODOUT → 'Content Moderated'(details 의 Moderation Reasons) ·
 //        FLPEND → 2분 Pending · FLODD → 문서에 없는 상태를 한동안 · FLGONE → 늘 'Task not found'(404).
+//        FLLOST · state.flLost([작업 번호]) → 결과가 지워진 작업: 200 'Generating' 만(progress 없음) — 진짜가 완성 30분쯤 뒤부터 이렇게 답한다(실측 12/25). 진짜는 만료 뒤 새 주소를 주지 않는다(flExpireFirst 는 앱의 대비 길을 보는 것).
 //   오류 넣기(남은 수만큼): state.fl429(동시 한도) · fl402(크레딧 부족) · fl500 · flDrop(작업은 만들고 답 없이 끊음) · flNoId(200 인데 번호 없음) · flBadPoll(polling_url 이 딴 호스트).
 //   state.flCap: 끝나지 않은 작업이 이만큼이면 429. state.flExpireFirst: 그 작업의 첫 결과 주소는 이미 죽어 있다. state.flExpireAll: 새로 준 주소도 죽어 있다. state.flEdge: 조회를 앞단(프록시)이 대신 답함 — 503 {"status":"error"}(작업 번호 없음). state.flNoUrl: Ready 인데 주소 없음(남은 조회 수만큼).
 //   GET /v1/credits → { credits }(OpenAPI CreditsResponse) — 개인판 '내 키' 가 키를 확인하는 길(만들지 않음).
@@ -45,7 +46,7 @@ export function fluxRoute({ req, res, u, body, state, send, clips, serveFile, fs
     if (state.flNoId > 0) { state.flNoId--; mark('noid', p.prompt); return send(res, 200, { polling_url: '' }), true; }
     const id = crypto.randomUUID(), text = String(p.prompt), list = clips();
     state.tasks[id] = { fl: true, p, clip: list[(++state.n - 1) % list.length], at: Date.now(), delay: 0, pend: text.includes('FLPEND') ? 120000 : (state.flPendMs ?? 1200), run: state.flRunMs ?? 2000,
-      end: text.includes('FLFAIL') ? 'Error' : text.includes('FLMODIN') ? 'Request Moderated' : text.includes('FLMODOUT') ? 'Content Moderated' : 'Ready', odd: text.includes('FLODD'), gone: text.includes('FLGONE'),
+      end: text.includes('FLFAIL') ? 'Error' : text.includes('FLMODIN') ? 'Request Moderated' : text.includes('FLMODOUT') ? 'Content Moderated' : 'Ready', odd: text.includes('FLODD'), gone: text.includes('FLGONE'), lost: text.includes('FLLOST'),
       expireFirst: !!state.flExpireFirst, gaveUrl: false };
     mark('in', text);
     if (state.flDrop > 0) { state.flDrop--; req.socket.destroy(); return true; }
@@ -60,6 +61,7 @@ export function fluxRoute({ req, res, u, body, state, send, clips, serveFile, fs
     if (state.flEdge > 0) { state.flEdge--; return send(res, 503, { status: 'error', message: 'upstream unavailable' }), true; }
     const empty = { id, result: null, progress: null, details: null, preview: null };
     if (!t || !t.fl || t.gone) return send(res, 404, { ...empty, status: 'Task not found' }), true;
+    if (t.lost || (state.flLost || []).includes(id)) return send(res, 200, { ...empty, status: 'Generating' }), true;
     const age = Date.now() - t.at;
     if (age < t.pend) return send(res, 200, { ...empty, status: 'Pending' }), true;
     if (age < t.pend + t.run) return send(res, 200, { ...empty, status: t.odd ? 'Upsampling' : 'Generating', progress: Math.min(0.99, (age - t.pend) / t.run) }), true;

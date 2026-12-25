@@ -292,7 +292,7 @@ export function klErrorText(error: string, personal: boolean = PERSONAL): string
 // ── FLUX(26.12.25~) 오류 — MiniMax · Kling 과 같은 짜임. BFL 은 오류 코드가 없어 HTTP 번호와 원문 글로 가른다 ──
 //   fl_<HTTP>: 글        만들기 · 조회 거절(detail) — 만들기 4xx(408 빼고)면 작업이 안 생겼다.
 //   fltask_input_moderated · output_moderated · failed: 글   작업은 생겼고 끝이 실패 — 실패 · 검수에 걸린 작업은 청구하지 않는다(bfl.ai/pricing).
-//   앱 코드: no_bfl_key · TaskNotFound · MediaExpired · fl_url_expired · FluxNoCancel · bad_model · bad_request …(서버가 한국어 글을 같이 싣는다).
+//   앱 코드: no_bfl_key · TaskNotFound · MediaExpired · fl_lost · fl_url_expired · FluxNoCancel · bad_model · bad_request …(서버가 한국어 글을 같이 싣는다).
 const FL_BILL_NONE = '만들기 전에 거절 — 과금 없음';
 const FL_BILL_ASK = '과금 여부는 BFL 사용 내역으로 확인';
 export function flErrorText(error: string, personal: boolean = PERSONAL): string {
@@ -301,6 +301,7 @@ export function flErrorText(error: string, personal: boolean = PERSONAL): string
   if (/no_bfl_key/.test(e)) return personal ? 'FLUX 키가 없어요 — 설정 › 내 키 에서 본인 FLUX(BFL) 키를 넣어 주세요(보내지 않아 과금 없음).' : '이 팀에는 FLUX 키가 아직 없어요 — 관리자에게 알려 주세요(보내지 않아 과금 없음).';
   if (/^TaskNotFound\b/.test(e)) return `FLUX 에서 이 작업을 더는 찾을 수 없어요 — 작업 기록이 지워졌거나 키가 다른 계정으로 바뀌었어요. 그 안에 끝났다면 과금됐을 수 있어요(${FL_BILL_ASK}).`;
   if (/^MediaExpired\b/.test(e)) return `${e.replace(/^\w+: /, '')} — 성공한 작업이라 과금됐을 수 있어요(${FL_BILL_ASK}).`;
+  if (/^fl_lost\b/.test(e)) return `FLUX 결과를 받지 못했어요 — FLUX 는 완성된 영상을 30분쯤만 내주는데, 그동안 앱이 꺼져 있었거나 인터넷이 끊겨 있었어요.\n완성됐다면 과금됐을 수 있어요(${FL_BILL_ASK}).`;
   if (/^fl_url_expired\b/.test(e)) return e.replace(/^fl_url_expired: ?/, '') || 'FLUX 결과 주소가 만료됐고 새 주소를 받지 못했어요.';
   const app = /^(route_mismatch|keys_pending|bad_model|bad_request|powershell_object|too_large|wrong_provider|bad_id|Flux\w*): ([\s\S]+)$/.exec(e);
   if (app) return app[2];

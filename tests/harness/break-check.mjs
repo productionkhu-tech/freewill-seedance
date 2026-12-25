@@ -62,6 +62,8 @@ const BREAKS = [
   ['FLUX 앞단의 일시 오류를 작업 실패로 닫음(과금된 영상을 잃음)', 'flux', 'src/lib/flux.ts', "!['error', 'failed'].includes(rawStatus(j)) ||", 'true ||'],
   ['FLUX 주소 없이 끝난 작업을 먼저 시트에 적음(서버가 더 안 물어 영상을 잃음)', 'flux', 'server.ts', "(data?.no_url && data?.hw && data?.status === 'expired')", '(data?.no_url && data?.hw)'],
   ['FLUX 접수 크레딧을 안 남김(시트의 크레딧 칸이 늘 빔)', 'flux', 'server.ts', "...(typeof j?.cost === 'number' && j.cost >= 0 ? { cost: j.cost } : {})", '...{}'],
+  ['FLUX 결과가 지워진 작업을 끝없이 생성 중으로 둠', 'flux', 'src/lib/flux.ts', "return ageMs > (raw === 'generating' ? staleMs : FL_KEEP_MS);", 'return false;'],
+  ['FLUX 보관된 영상을 실패로 닫음', 'flux', 'server.ts', "if (q.data.raw_status === 'lost' && (PERSONAL", "if (false && (PERSONAL"],
   ['FLUX 카드를 BytePlus 줄에 같이 세움', 'flux', S, "}, isFl ? 'bfl' : isMt ? 'meta' : 'byteplus');", "}, 'byteplus');"],
   ['FLUX 편집 동시 생성을 길이로 막음', 'flux', 'src/store.ts', 'const srcLen = !nextOmni && !!nm?.noAutoDuration && durationLockedFor(model, next.mode);', 'const srcLen = false;'],
   // Muse Video 2(26.12.25~)

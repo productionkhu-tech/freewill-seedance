@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flPayload, flSendBody, flPromptText, flEditSec, flNormalize, flErrorMessage, flCreateCharged, flKeyBad, flPollUrlOk, flHostOk, flHasStatus, flNotFound, flFailTrusted, flModeOf, FL_MODELS, FL_MODEL_RE, FL_TASK_RE } from '../../../src/lib/flux';
+import { flPayload, flSendBody, flPromptText, flEditSec, flNormalize, flErrorMessage, flCreateCharged, flKeyBad, flPollUrlOk, flHostOk, flHasStatus, flNotFound, flLost, flFailTrusted, flModeOf, FL_MODELS, FL_MODEL_RE, FL_TASK_RE } from '../../../src/lib/flux';
 import { translateError } from '../../../src/lib/translate-error';
 // @ts-ignore — 가짜 서버와 같은 규칙(JS)
 import { flxInvalid } from '../fakes/flux-rules.mjs';
@@ -145,6 +145,9 @@ for (const s of ['Error', 'Failed', 'Request Moderated', 'Content Moderated', 'N
 ok(N({ id: 'a', status: 'Request Moderated' }).error.code === 'fltask_input_moderated', '입력 검수 구분');
 ok(N({ id: 'a', status: '처음 보는 상태' }).status === 'running' && !flHasStatus({ status: '처음 보는 상태' }), '모르는 상태 → 진행 중');
 ok(flNotFound({ status: 'Task not found' }) && N({ id: 'a', status: 'Task not found' }).status === 'running' && !flHasStatus(null) && !flHasStatus({ detail: 'x' }), '없는 작업은 서버가 나이로 정함');
+{ const H = 3600_000, L = (s: string, h: number) => flLost({ id: 'a', status: s }, h * H);
+  ok(!L('Generating', 1.9) && L('Generating', 2.1) && !L('Pending', 23) && L('Pending', 25) && !L('처음 보는 상태', 23) && L('처음 보는 상태', 25), "결과가 지워진 작업은 'Generating' 이라고 답한다 — 2시간 뒤 닫음 · 대기 · 모르는 상태는 하루");
+  ok(['Ready', 'Error', 'Request Moderated', 'Content Moderated', 'No Card Generated', 'Task not found', ''].every((s) => !L(s, 999)) && !flLost(null, 999 * H), '끝난 상태 · 빈 답은 나이로 닫지 않음'); }
 
 // ── ⑤ 오류 · 과금 · 주소 ──
 ok(flErrorMessage({ detail: 'Insufficient credits' }) === 'Insufficient credits' && /references: List should/.test(flErrorMessage({ detail: [{ loc: ['body', 'references'], msg: 'List should have at most 8 items' }] })), '오류 글 읽기');
