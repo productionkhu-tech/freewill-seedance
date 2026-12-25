@@ -50,7 +50,12 @@ const runLogged = (label, cmd, args, o) => {
   if (code) stop(`${label} 실패 — ${o.log} 끝부분을 볼 것`);
 };
 const gh = async (p) => {
-  const r = await fetch('https://api.github.com' + p, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'seedance-ship', ...(TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}) } });
+  // 읽기만 하는 길 — 패키징 몇 분 동안 놀던 연결이 끊겨 첫 요청이 실패한다(ECONNABORTED, 12/20 · 12/25 둘 다 푸시 직후). 네 번까지 다시.
+  let r;
+  for (let i = 0; ; i++) {
+    try { r = await fetch('https://api.github.com' + p, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'seedance-ship', ...(TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}) } }); break; }
+    catch (e) { if (i >= 3) throw e; await new Promise((ok) => setTimeout(ok, 1500)); }
+  }
   return { status: r.status, json: await r.json().catch(() => null) };
 };
 const num = (v) => String(v).split('.').map(Number);
