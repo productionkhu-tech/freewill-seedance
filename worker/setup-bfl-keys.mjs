@@ -1,4 +1,4 @@
-// FLUX 3.1 Video(BFL, 26.12.25~) API 키 → 게이트웨이 비밀값. setup-minimax-keys.mjs 와 같은 짜임(아직 안 돌렸다).
+// FLUX 3.1 Video(BFL, 26.12.25~) API 키 → 게이트웨이 비밀값. setup-minimax-keys.mjs 와 같은 짜임(26.12.25 에 --teams 로 15팀 넣음 — AFX · T10 은 키가 없다).
 //
 //   cd worker
 //   node setup-bfl-keys.mjs --all "<키 파일>"                ← 모든 팀이 같은 키: 비밀값 PC_SEEDANCE_BFL_KEY (키 파일 첫 줄 끝 단어)

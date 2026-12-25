@@ -1486,7 +1486,7 @@ MiniMax(§5-11) · Kling(§5-12)과 같은 짜임이다 — 화면은 시댄스 
   먼저 적으면 서버 확인이 '보고 끝' 으로 보고 더 묻지 않아 뒤늦게 나온 주소를 보관하지 못한다.
   트래커는 같은 `task_id` 를 두 번 받으면 거를 것 — 답이 늦으면 앱이 같은 줄을 다시 보낸다(`retryUncertain`, 다른 회사와 같음).
   ★ **트래커(GAS)가 `bfl` 을 받도록 먼저 바꾼 뒤 배포한다** — 모르는 provider 는 `{ok:false}` 라 앱이 계속 다시 보내고 줄이 안 쌓인다.
-- **키**: 게이트웨이 `PC_SEEDANCE_BFL_KEY[__<팀>]` → PC 의 `SEEDANCE_BFL_KEY`. 넣는 스크립트 `worker/setup-bfl-keys.mjs`(**아직 안 돌렸다**). 키가 있는 팀에만 두 줄이 보인다(`/api/team` 의 `bfl` → `bflOn`).
+- **키**: 게이트웨이 `PC_SEEDANCE_BFL_KEY[__<팀>]` → PC 의 `SEEDANCE_BFL_KEY`. 넣는 스크립트 `worker/setup-bfl-keys.mjs`(**26.12.25 에 15팀 넣음** — AFX · T10 은 키가 없다. 잔액 조회로 15개 모두 200). 키가 있는 팀에만 두 줄이 보인다(`/api/team` 의 `bfl` → `bflOn`).
   `SEEDANCE_BFL_BASE` 는 시험의 `http://127.0.0.1:<포트>` 만 받고 설치본은 지운다.
 - **개인판**: 켤 때 회사 키를 지우고 '내 키' 의 본인 BFL 키만 쓴다(`personal-keys.bin` 의 `bfl`). 넣을 때 `GET /v1/credits` 로 확인한다(만들지 않아 과금 없음). 원천 길에서만 —
   Atlas 에 FLUX 가 없어 Atlas 길이면 숨고, 서버도 409 `route_mismatch` 로 막는다. 결과 주소가 1시간이면 죽는데 개인판에는 보관함이 없으므로, 성공을 본 순간 이 PC 의
@@ -2596,7 +2596,7 @@ F:\시댄스\                                ← 키 배포 (윈도우 전용, s
   | 옴니 키 | `GEMINI_KEY` | 다음 실행 |
   | HappyWan 팀 키 · 주소(26.12.08~) | `PC_SEEDANCE_HAPPYWAN_KEY__<팀>` · `PC_SEEDANCE_HAPPYWAN_BASE` — `worker/setup-happywan-keys.mjs` 로만(알리바바 값 · 시크릿 · 관리자 기록이 같이 바뀐다, §5-9) | 다음 실행 |
   | MiniMax 키(26.12.12~, 아직 안 넣음) | 모든 팀 같은 키 `PC_SEEDANCE_MINIMAX_KEY` 또는 팀마다 `PC_SEEDANCE_MINIMAX_KEY__<팀>` — `worker/setup-minimax-keys.mjs`(넣기 전 무료 확인 · `--list` · `--remove`, §5-11). 주소는 앱에 박힘(`https://api.minimax.io`) | 다음 실행 |
-  | FLUX 키(26.12.25~, 아직 안 넣음) | `PC_SEEDANCE_BFL_KEY` 또는 팀마다 `PC_SEEDANCE_BFL_KEY__<팀>` — `worker/setup-bfl-keys.mjs`(넣기 전 무료 확인 · `--list` · `--remove`, §5-14). **트래커가 `bfl` 을 받은 뒤에** 넣는다 | 다음 실행 |
+  | FLUX 키(26.12.25~, 26.12.25 에 15팀 넣음 — AFX · T10 없음) | `PC_SEEDANCE_BFL_KEY` 또는 팀마다 `PC_SEEDANCE_BFL_KEY__<팀>` — `worker/setup-bfl-keys.mjs`(넣기 전 무료 확인 · `--list` · `--remove`, §5-14). **트래커가 `bfl` 을 받은 뒤에** 넣는다 | 다음 실행 |
   | Meta 키(26.12.25 에 15팀 넣음 — AFX · T10 없음) | `PC_SEEDANCE_META_KEY` 또는 팀마다 `PC_SEEDANCE_META_KEY__<팀>` — `worker/setup-meta-keys.mjs`(같은 방법, §5-15). 분당 한도는 팀마다 나눠도 늘지 않는다. **트래커가 `meta` 를 받은 뒤에** 넣는다 | 다음 실행 |
   | 게이트웨이 이사 | 옛 게이트웨이에 `GATEWAY_URL` = 새 주소 → PC 가 기억하고 다음 실행부터 새 주소 | 다음 다음 실행 |
   | 앞으로 생길 값 | `PC_<이름>` (한 팀만: `PC_<이름>__<팀>`) → PC 의 `<이름>` (앱이 읽어야 쓰인다) | 다음 실행 |
