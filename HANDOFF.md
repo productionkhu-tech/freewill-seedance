@@ -1500,6 +1500,10 @@ MiniMax(§5-11) · Kling(§5-12)과 같은 짜임이다 — 화면은 시댄스 
 - **진짜 시험(26.12.25, 사용자 승인 · TA 키 · 시트에는 안 보냄)**: 720p 5초 네 편(글 · 첫 프레임 · 레퍼런스 사진+영상+소리 · 편집) 모두 성공, 23~50초. 결과는 H.264 1280×704 24fps · AAC 모노 · 5.04초, NCP `bfl/` 보관 됨.
   R2 서명 주소를 받아 간다. 결과 주소 호스트는 `delivery.isr.bfl.ai` · `delivery.us10.bfl.ai`(그때그때 다름), Range 됨. 살아 있는 동안 다시 물으면 같은 주소가 온다. 편집 비율 `auto` 는 원본과 같게 나왔다.
   ★ **크레딧은 팀 키마다가 아니라 회사 하나가 같이 쓴다** — TA 키로 만들자 다른 팀 키의 잔액도 똑같이 줄었다. 바닥나면 모든 팀이 같이 402 를 받는다.
+- **4K 는 누구나**(사용자 결정 26.12.25 "플럭스 4k도 걍 열어") — `FOUR_K_GRANTS` 에 넣지 않는다. 1080p · 2k · 4k 는 BFL 이 업스케일러로 마무리한 결과다(문서).
+- **화질 값 점검(26.12.25, 최신 공식 문서와 대조)**: FLUX 는 모델 줄이 `mode`(quality · fast)를, 고른 해상도가 `resolution` 을 그대로 정한다 — 앱이 몰래 낮추는 값 없음. 안 보내는 칸은 `safety_tolerance`(기본 2) · `version` · `user` · webhook 뿐.
+  Muse 는 화질 칸이 없다(720p 하나). HappyWan · 시댄스 · MiniMax H3 도 화질을 낮추는 자동 값 없음(시댄스 `service_tier` 안 보냄 = 기본 online · MiniMax `extra.prompt_expansion_mode` 는 H3 Max 계열만 받는 칸).
+  Omni 는 `thinking_level: 'high'`. Interactions API 목록에 그 위 `xhigh` 가 있지만 Omni 가 받는지는 문서에 없어 그대로 둠.
 - **미확인**: 만료(1시간) 뒤 새 주소를 주는지 · 작업 기록을 두는 기간 · 동시 한도 · 2k · 4K 결과.
 
 ### 5-15. Muse Video 2 (Meta · 일곱 번째 제공처 · 회사판 · 개인판, 26.12.25~ — 가지 `flux-3.1` · **배포 안 함**)

@@ -17,7 +17,7 @@
 //   값: 만든 초 + 넣은 영상의 초(사진 · 소리는 따로 없음). 실패 · 검수에 걸린 작업을 청구하는지는 문서에 없다 → '과금 없음' 이라고 말하지 않는다.
 //   한도: 팀에 분당 20요청(모든 키가 같이 쓴다). 넘으면 429(작업이 안 생김). 조회는 10~20초마다. 취소 API 없음 · 같은 요청 거르기 없음.
 //   오류: { error{ message, type, param, code } } — 401 invalid_api_key · 402 billing_not_configured · 403 · 404 · 429 rate_limit_exceeded · 5xx.
-// 미확인: 작업 번호 모양 · R2 서명 주소를 받아 가는지 · /content 의 Range 지원 · 실패 과금 · 진짜 걸리는 시간(문서 1~4분).
+// 미확인: 실패 과금 · 편집 모드의 진짜 결과. (실측 12/25: 작업 번호 video_ + 16진수 · R2 주소 받아 감 · /content 는 Range 를 무시하고 통째로 200 · 29~62초.)
 
 import { swapTags } from './prompt-tags';
 

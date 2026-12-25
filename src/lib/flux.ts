@@ -16,7 +16,8 @@
 //   실패 · 검수에 걸린 작업은 청구하지 않는다(bfl.ai/pricing). 취소 API 없음 · 같은 요청 거르기(idempotency) 없음.
 //   동시 한도를 넘으면 429 로 거절(줄을 세우지 않는다 — 작업이 안 생김). 402 = 크레딧 부족.
 //   실측(12/25): 없는 작업 = HTTP 404 { status:'Task not found' } · 모양이 틀린 키 = HTTP 422 { detail:'Invalid API key format' }.
-// 미확인: cost 의 진짜 값 · 만료 뒤 다시 물으면 새 주소를 주는지 · 작업 기록을 얼마나 두는지 · R2 서명 주소를 받아 가는지 · 이 모델의 동시 한도.
+//   해상도: 1080p · 2k · 4k 는 BFL 의 업스케일러로 마무리한 결과다(OpenAPI resolution 설명 — 'finished by the video upsampler') — 고르는 칸은 resolution 하나뿐.
+// 미확인: 만료 뒤 다시 물으면 새 주소를 주는지 · 작업 기록을 얼마나 두는지 · 이 모델의 동시 한도.
 
 import { swapTags } from './prompt-tags';
 
