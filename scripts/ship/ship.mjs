@@ -39,13 +39,14 @@ const HELPER = ['-c', 'credential.helper=', '-c', 'credential.helper=!f() { echo
 const gitNet = (...a) => run('git', [...(TOKEN ? HELPER : []), ...a], { env: { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } });
 // 긴 일(npm ci · 빌드 · 패키징)은 출력을 통째로 파일로 — 파이프 · 체이닝 없이 단독 실행(HANDOFF §2-3 electron-builder 주의).
 const runLogged = (label, cmd, args, o) => {
-  const t0 = Date.now();
+  const t0 = Date.now(), left = (o.tries || 1) - 1;
   fs.appendFileSync(o.log, `\n== ${label} ${new Date().toISOString()}\n`);
   const fd = fs.openSync(o.log, 'a');
   const r = spawnSync(cmd, args, { cwd: o.cwd, stdio: ['ignore', fd, fd], shell: !!o.shell, env: { ...process.env, ...(o.env || {}) }, windowsHide: true });
   fs.closeSync(fd);
   const code = r.status ?? 1;
   say(`${code ? '✗' : '✓'} ${label} (${Math.round((Date.now() - t0) / 1000)}초)${code ? ` — 종료 코드 ${code}, 기록 ${o.log}` : ''}`);
+  if (code && left > 0) { say(`  다시 해 봄(남은 횟수 ${left})`); return runLogged(label, cmd, args, { ...o, tries: left }); }
   if (code) stop(`${label} 실패 — ${o.log} 끝부분을 볼 것`);
 };
 const gh = async (p) => {
@@ -141,7 +142,8 @@ if (run('git', ['-C', work, 'rev-parse', 'HEAD']).out.trim() !== sha) stop('사�
 if (!GO) bump(work);   // 리허설은 사본에서만 버전을 올린다(저장소 · 커밋 그대로)
 say(`✓ 사본 ${work} (커밋 ${sha.slice(0, 7)}${GO ? '' : ' + 사본에서만 버전'})`);
 const blog = LOG.replace(/\.log$/, '-build.log');
-runLogged('npm ci', 'npm', ['ci', '--no-audit', '--no-fund'], { cwd: work, log: blog, shell: true });
+// 가끔 윈도우가 막 푼 설치 스크립트를 못 띄운다(spawn EPERM — 12/20 · 12/25, 다시 돌리면 됨). npm ci 는 매번 node_modules 를 비우고 시작하므로 다시 해도 같은 결과다.
+runLogged('npm ci', 'npm', ['ci', '--no-audit', '--no-fund'], { cwd: work, log: blog, shell: true, tries: 3 });
 runLogged('화면 · 서버 빌드', process.execPath, ['scripts/build.cjs'], { cwd: work, log: blog, env: { SEEDANCE_API_KEY: 'test' } });
 runLogged('회사판 패키징', process.execPath, ['node_modules/electron-builder/cli.js', '--win', '--publish', 'never'], { cwd: work, log: blog });
 runLogged('개인판 패키징', process.execPath, ['node_modules/electron-builder/cli.js', '--win', '--config', 'electron-builder.personal.yml', '--publish', 'never'], { cwd: work, log: blog });
