@@ -4,7 +4,7 @@
 //      만든 요청은 문서를 지켜야 하고, 앱이 막은 것은 '사람이 고른 그대로 보낸 요청'(naive)도 문서가 막아야 한다(앱이 괜히 막지 않게).
 //   ② 고른 값이 그대로 나갔나(해상도 · 길이 · 소리 · 멀티샷 · 비율) ③ 프롬프트 태그 ④ 응답 바꾸기 · 시트 값 ⑤ 오류 코드 · 과금 문구.
 // 실행: node_modules/.bin/tsx tests/harness/kling/payload-check.ts  (verify.mjs 의 units kl-payload 가 부른다)
-import { klPayload, klPromptText, klNormalize, klErrorOf, klCreateCharged, klKindOf, klResultHostOk, KL_SPEC, klHasOf, klAudioProblem, klMultiShotProblem, isKlingModel, klOpenFrom, KL_PERSONAL_OPEN, KL_SOON_TEXT } from '../../../src/lib/kling';
+import { klPayload, klPromptText, klNormalize, klErrorOf, klCreateCharged, klKindOf, klResultHostOk, KL_SPEC, klHasOf, klAudioProblem, klMultiShotProblem, isKlingModel, klOpenFrom, KL_PERSONAL_OPEN, KL_SOON_TEXT, KL_SOON_MODELS, KL_MODELS, klSoonName, klSoonText } from '../../../src/lib/kling';
 import { klErrorText } from '../../../src/lib/translate-error';
 // @ts-ignore — 문서 규칙(JS)
 import { klDocInvalid } from '../fakes/kling-rules.mjs';
@@ -254,7 +254,11 @@ ok(!/과금 없음/.test(klErrorText('kltask_failed: x', false)), '생성 실패
 for (const [env, personal, want] of [[{}, false, false], [{ SEEDANCE_KLING_OPEN: '1' }, false, true], [{ SEEDANCE_KLING_OPEN: ' 1 ' }, false, true], [{ SEEDANCE_KLING_OPEN: '0' }, false, false],
   [{ SEEDANCE_KLING_OPEN: 'true' }, false, false], [{ SEEDANCE_KLING_OPEN: '' }, false, false], [{ SEEDANCE_KLING_OPEN: '1' }, true, KL_PERSONAL_OPEN], [{}, true, KL_PERSONAL_OPEN]] as [Record<string, string>, boolean, boolean][])
   ok(klOpenFrom(env, personal) === want, `잠금: ${JSON.stringify(env)} ${personal ? '개인판' : '회사판'} → ${want ? '열림' : '닫힘'}`);
-ok(KL_PERSONAL_OPEN === false, '잠금: 개인판은 아직 닫힘(26.12.17 — 열 때 이 줄도 고친다)');
+ok(KL_PERSONAL_OPEN === true, '잠금: 개인판도 열림(26.12.30 — 닫을 때 이 줄도 고친다)');
+// 4.0 계열은 3.0 이 열려도 늘 출시 예정(26.12.30~) — 보낼 수 있는 모델과 겹치지 않고, 거절 글이 그 모델 이름을 말한다.
+ok(KL_SOON_MODELS.map((m) => m.id).join() === 'kling-4.0,kling-4.0-flash', '출시 예정 줄은 4.0 · 4.0 Flash 둘');
+ok(KL_SOON_MODELS.every((m) => !isKlingModel(m.id) && !(m.id in KL_SPEC)) && KL_MODELS.every((m) => !klSoonName(m)), '출시 예정 모델은 규칙표에 없고 · 3.0 둘은 출시 예정이 아님');
+ok(/^Kling 4\.0 은\(는\) 출시 예정.*과금 없음/.test(klSoonText('kling-4.0')) && /^Kling 4\.0 Flash 은\(는\) 출시 예정/.test(klSoonText('kling-4.0-flash')) && klSoonText('kling-3.0') === KL_SOON_TEXT, '출시 예정 거절 글에 모델 이름', klSoonText('kling-4.0'));
 ok(/출시 예정/.test(KL_SOON_TEXT) && /과금 없음/.test(KL_SOON_TEXT), '잠금: 거절 글에 출시 예정 · 과금 없음');
 
 console.log(`Kling 문서 규칙 대조 — 만든 요청 ${made} · 거절 ${refused} · 에이전트만 거절 ${strictRefused} · 통과 ${pass} 실패 ${fail}`);

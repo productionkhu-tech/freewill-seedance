@@ -74,6 +74,12 @@ const BREAKS = [
   ['메타가 딴 곳으로 넘기면 키까지 보냄', 'meta', 'server.ts', "    r = await fetch(next, { ...init, redirect: 'manual' });", "    r = await fetch(next, { ...init, redirect: 'manual', headers: { ...(init.headers || {}), Authorization: `Bearer ${mtKey()}` } });"],
   ['메타 앞단의 일시 오류를 작업 실패로 닫음(과금된 영상을 잃음)', 'meta', 'server.ts', "if (!r.ok || (!mtIsJob(j, taskId) && String(j?.id ?? '') !== taskId)) {", 'if (!j) {'],
   ['메타 실패 작업에 과금 없음이라고 적음(문서에 없음)', 'meta', 'src/lib/meta.ts', '    // 실패 · 검수에 걸린 작업을 청구하는지는', "    out.charged = 'none';\n    // 실패 · 검수에 걸린 작업을 청구하는지는"],
+  // Kling 열기 · 4.0 출시 예정(26.12.30~)
+  ['3.0 을 열면 4.0 도 보내짐(출시 예정이 풀림)', 'kling', 'src/store.ts', "return !!klSoonName(model) || (modelProvider(model)", "return (modelProvider(model)"],
+  ['4.0 줄이 목록에서 사라짐', 'kling', 'src/components/SettingsPanel.tsx', "pickRows.some(m => m.provider === 'kling') ?", "(false as boolean) ?"],
+  ['Kling 키가 없는 팀에 4.0 줄만 남음', 'kling', 'src/components/SettingsPanel.tsx', "pickRows.some(m => m.provider === 'kling') ?", "(true as boolean) ?"],
+  ['4.0 을 서버에 바로 보내면 까닭이 딴 말', 'kling', 'server.ts', "if (klSoonName(model)) return res", "if (false as boolean) return res"],
+  ['열려 있어도 3.0 이 계속 잠김', 'kling', 'src/store.ts', "(useAppStore.getState() as any).klingOpen !== true);", "true);"],
   // 창 접기(26.12.25~)
   ['받는 중에 접은 영상이 접힌 채 돌기 시작함', 'hide-pause', 'src/components/ChatArea.tsx', '    hiddenSeq++;\n    lastHovered = null;\n', '    hiddenSeq++;\n'],
   ['장면 캡처 도중에 접으면 접힌 채 다시 돎', 'hide-pause', 'src/components/ChatArea.tsx', ' && seq === hiddenSeq', ''],

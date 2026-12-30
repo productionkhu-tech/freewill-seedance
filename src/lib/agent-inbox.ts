@@ -19,7 +19,7 @@ import { PICKABLE_MODELS, useAppStore, modelHdrAt, modelOutputFormatsAt, modelOn
 import { kindOf, isPowerShellObject, POWERSHELL_HINT, AGENT_LIMITS } from './agent-input';
 import { resolveModelId } from './model-access';
 import { API_LIMITS, videoPxLabel } from './utils';
-import { isKlingModel, klAudioChoices, klMultiShot } from './kling';
+import { isKlingModel, klAudioChoices, klMultiShot, klSoonName, klSoonText } from './kling';
 
 export const AGENT_MODES: GenerationMode[] = GENERATION_MODES.map(m => m.id);
 
@@ -51,6 +51,7 @@ export function agentSettings(req: Record<string, unknown>): { next?: Generation
   const modelList = `(있는 모델: ${PICKABLE_MODELS.map(x => x.id).join(', ')})`;
   if (!has('model')) return { error: `model 이 없습니다 — 앱의 설정을 따르지 않으므로 꼭 적어 주세요.\n${modelList}` };
   const model = resolveModelId(String(req.model));
+  if (klSoonName(model)) return { error: `${klSoonText(model)}\n${modelList}` };   // 4.0 계열(26.12.30~) — '없는 모델' 이 아니라 아직 안 연 모델
   if (!PICKABLE_MODELS.some(x => x.id === model)) return { error: `앱에 없는 모델입니다: ${req.model}\n${modelList}` };
   const omni = modelProvider(model) === 'gemini';
   if (has('mode') && !omni && !AGENT_MODES.includes(req.mode as GenerationMode)) return { error: `모르는 모드입니다: ${req.mode}\n(${AGENT_MODES.join(', ')})` };
@@ -232,7 +233,7 @@ const RULES = [
 const MM_RULE = 'MiniMax(MiniMax-H3 · MiniMax-H3-Highspeed)는 MiniMax 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 모드는 text_to_video · image_to_video_first · image_to_video_first_last · multimodal_reference 뿐(편집 · 연장 · 초안 · 마지막 프레임 반환 없음). 길이 4~15초(-1 자동 없음). text_to_video 는 비율을 꼭 정한다(adaptive 를 적으면 거절). 레퍼런스는 이미지 9 · 영상 3 · 오디오 3, 합쳐 12개까지. 프롬프트의 [Image N] · [Video N] · [Audio N] 은 앱이 reference image N 처럼 바꿔 보낸다 — 똑같이 쓰면 된다. BytePlus 에셋(asset://) · 실사 얼굴 자동 인증은 없다. 생성 중(running)인 작업은 취소할 수 없다(card.cancel 은 대기 중만). 실패한 작업의 과금은 MiniMax 문서에 없다 — charged 가 없으면 모르는 것으로 본다.';
 
 // Kling(26.12.15~) — 키가 있을 때만 설명서에 싣는다(모델 목록과 같은 기준).
-const KL_RULE = 'Kling(kling-3.0 · kling-3.0-omni)은 Kling 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 모델마다 모드가 다르다(표의 mode 만 — 3.0 Omni 는 글→영상이 없다). '
+const KL_RULE = 'Kling(kling-3.0 · kling-3.0-omni)은 Kling 키가 있을 때만 모델 목록 · allowedModels 에 나온다. 4.0 계열은 출시 예정이라 보내면 거절된다. 모델마다 모드가 다르다(표의 mode 만 — 3.0 Omni 는 글→영상이 없다). '
   + '비율: 글→영상 · 3.0 Omni 레퍼런스는 16:9 / 9:16 / 1:1 중 꼭 정한다(adaptive 안 됨) · 첫/끝 프레임 · 편집은 입력을 따른다(adaptive 고정). 길이 3~15초(자동 -1 없음). HDR 은 없다. '
   + '소리 기본 off(audio_mode native 로 켬 — 3.0 Omni 는 참고 영상이 있으면 off 만 · 편집이면 off 또는 original) · 멀티샷 기본 켬 — 컷을 직접 나누려면 프롬프트를 "shot 1, 4, 장면; shot 2, 6, 장면;"(최대 6컷 · 합 = 길이). '
   + '프롬프트의 [Image N] · [Video N] · [Start Frame] · [End Frame] 은 앱이 Kling 표기로 바꿔 보낸다 — 똑같이 쓰면 된다. 오디오 레퍼런스 · BytePlus 에셋(asset://) · 초안 · 마지막 프레임 반환은 없다. '

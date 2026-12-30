@@ -11,7 +11,7 @@ import { RevealSourceButton, REVEAL_ON_THUMB } from './RevealSource';
 import { findSourcePath, sourcePathOf } from '../lib/source-path';
 import { Send, Loader2, AlertCircle, Play, UploadCloud, Video, Music, Image as ImageIcon, Download, RefreshCw, X, Trash2, Search, LayoutGrid, ArrowUp, ArrowDown, Eye, ChevronDown, ChevronUp, Copy, Check, FolderOpen, Sparkles, Star, ArrowLeftRight, ClipboardCopy, ImageDown, ShieldCheck, Hourglass } from 'lucide-react';
 import { PICKABLE_MODELS, modelExtendAddRange, modelMediaShape } from '../store';
-import { dualFit, dualPickable, modelHdrAt, dualPickFromSent, durationLockedFor, ratioLockedFor, providerKeyOn, providerKeySig } from '../store';
+import { dualFit, dualPickable, modelHdrAt, dualPickFromSent, durationLockedFor, ratioLockedFor, modelComingSoon, providerKeyOn, providerKeySig } from '../store';
 import type { DualPick } from '../store';
 import { getAssetNames, getPlainText, OMNI_TASK_LABELS, sendRequest, attachFilesTo, projectAssetSink, memoryAssetSink, attachAssetRefTo } from '../lib/send-request';
 import { sendDual, WAIT_CANCELED_TEXT } from '../lib/send-request';
@@ -3237,7 +3237,7 @@ export function ChatArea({ projectId, slot = 0, split = false, active = true }: 
     const model = st.projects.find(p => p.id === pid)?.settings.model;
     const bill = projectBilling(st, pid);
     if (model && !modelOnRoute(model)) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 지금 보내는 길(${sendRoute() === 'atlas' ? 'Atlas Cloud' : '원천 API'})로는 못 보냄(설정 › 내 키)`); return; }
-    if (model && sendRoute() === 'direct' && modelProvider(model) === 'kling' && !st.klingOpen) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 출시 예정(아직 보낼 수 없음)`); return; }
+    if (model && sendRoute() === 'direct' && modelComingSoon(model)) { sink.missing.push(`${MODELS.find(m => m.id === model)?.name || model} — 출시 예정(아직 보낼 수 없음)`); return; }
     if (model && sendRoute() === 'direct' && !providerKeyOn(model)) { sink.missing.push(PERSONAL ? `${MODELS.find(m => m.id === model)?.name || model} 키 없음(설정 › 내 키)` : `이 팀에 ${MODELS.find(m => m.id === model)?.name || model} 키 없음(관리자에게)`); return; }
     if (model && bill && !isModelAllowed(model, { billingProjectKey: bill.key, billingProjects: st.billingProjects })) {
       sink.missing.push(`프로젝트 코드 '${bill.project}' 에 ${MODELS.find(m => m.id === model)?.name || model} 권한 없음`);

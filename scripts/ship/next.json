@@ -1,7 +1,7 @@
 {
   "_": "다음 배포 한 판의 설명 — ship.mjs 가 읽는다. 배포가 끝나면 다음 판을 준비할 때 이 파일을 고친다(title · handoff · probe · markers). keep 은 늘 남아 있어야 할 지난 판 표지.",
-  "title": "회사판 · 개인판: 창을 접으면 영상이 모두 멈추게",
-  "handoff": "회사판 · 개인판 — **창을 접으면(최소화 · 트레이) 영상이 모두 멈춤**: 접힌 뒤에 새로 돌기 시작하던 길 셋(받는 중이던 카드 · 장면 캡처 직후 · 펴는 순간의 커서 자리) 막음(§6 재생 규칙, 시험 `cases/hide-pause.mjs`) · 배포 스크립트의 일시 오류 재시도.",
+  "title": "회사판 · 개인판: Kling 3.0 · 3.0 Omni 열기 · 4.0 계열은 출시 예정",
+  "handoff": "회사판 · 개인판 — **Kling 3.0 · 3.0 Omni 엶**(회사판은 게이트웨이 값 · 개인판은 앱 판) · **4.0 · 4.0 Flash 는 목록에 출시 예정 줄**(어느 길로도 안 나감) · 리소스 팩이 없을 때의 카드 글(§5-12, 시험 `cases/kling.mjs` 0-3).",
   "probe": {
     "models": [
       {
@@ -20,9 +20,11 @@
   },
   "markers": {
     "screen": [
-      "seedance:hidden"
+      "kling-4.0-flash"
     ],
-    "server": []
+    "server": [
+      "kling-4.0-flash"
+    ]
   },
   "keep": {
     "screen": [
@@ -41,7 +43,8 @@
       "/api/cache/stats?fresh=1",
       "flux-3.1-video-fast",
       "muse-video-2.0",
-      "fl_lost"
+      "fl_lost",
+      "seedance:hidden"
     ],
     "server": [
       "personal_edition",

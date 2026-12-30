@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, modelRatios4k, ratioFitsAt, ratioLabelAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn, modelRefTotalFor, modelRefSumSec } from '../store';
-import { fileBaseName, modelAudioAlways, modelNoAdaptive, providerKeySig } from '../store';
+import { fileBaseName, modelAudioAlways, modelComingSoon, modelNoAdaptive, providerKeySig } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { settingsForModel, refFit, ensureAssetMeta, type GenerationSettings } from '../store';
 import { dualFit, dualCommon, applyTaskConstraints } from '../store';
@@ -11,7 +11,7 @@ import { certifyPhoto, certifyVideo, subscribeVideoBp, videoBpState } from '../l
 import { sameVersion, subscribeSame } from '../lib/same-pixels';
 import { normalizeAssetRef } from '../lib/byteplus-asset';
 import { PersonalKeysCard } from './PersonalKeys';
-import { klHasOf, klAudioChoices, klAudioFor, klMultiShot, klMultiShotFor, type KlAudio } from '../lib/kling';
+import { klHasOf, klAudioChoices, klAudioFor, klMultiShot, klMultiShotFor, KL_SOON_MODELS, klSoonName, type KlAudio } from '../lib/kling';
 import { MiniToggle } from './MiniToggle';
 import { Crown } from 'lucide-react';
 import { groupModelsByCompany, isSotaModel } from '../lib/model-groups';
@@ -765,7 +765,7 @@ export function SettingsPanel() {
   // Model-level grant (2.5). Derived every render like allow4k, so a sheet flip lands as
   // soon as the 60s poll updates billingProjects — no second copy of the truth to sync.
   const modelAllowed = isModelAllowed(settings.model, { billingProjectKey, billingProjects });
-  const modelLabel = MODELS.find(m => m.id === settings.model)?.name || '이 모델';
+  const modelLabel = MODELS.find(m => m.id === settings.model)?.name || klSoonName(settings.model) || '이 모델';
   // Models you can actually pick. A model this project isn't granted is FILTERED OUT, the
   // same treatment 4k gets in allowedResolutions() — a tier you don't have shouldn't be
   // selectable and then refused. Derived every render, so a sheet flip lands with the 60s poll.
@@ -784,7 +784,9 @@ export function SettingsPanel() {
   const selectableModels = PICKABLE_MODELS.filter(m => modelOnRoute(m.id) && !keyOff(m.id) && (!billingProjectKey || isModelAllowed(m.id, { billingProjectKey, billingProjects })));
   // 출시 예정(26.12.17~): Kling 은 잠금이 닫혀 있으면 키 · 권한과 상관없이 목록에 흐리게만 보인다(누를 수 없음). 순서는 PICKABLE_MODELS 그대로.
   const soonIds = new Set(PICKABLE_MODELS.filter(m => !klingOpen && m.provider === 'kling' && modelOnRoute(m.id)).map(m => m.id));
-  const modelOptions = PICKABLE_MODELS.filter(m => soonIds.has(m.id) || selectableModels.includes(m)).map(m => soonIds.has(m.id) ? { ...m, soon: true } : m);
+  const pickRows: { id: string, name: string, provider?: string, soon?: boolean }[] = PICKABLE_MODELS.filter(m => soonIds.has(m.id) || selectableModels.includes(m)).map(m => soonIds.has(m.id) ? { ...m, soon: true } : m);
+  // Kling 4.0 계열(26.12.30~) — 3.0 이 보이는 자리에서만 그 아래 '출시 예정' 줄로(키가 없는 팀 · Atlas 길에 4.0 줄만 덩그러니 남지 않게).
+  const modelOptions = pickRows.some(m => m.provider === 'kling') ? [...pickRows, ...KL_SOON_MODELS.map(m => ({ ...m, provider: 'kling', soon: true }))] : pickRows;
   // Shown when the stored model isn't in the list above, so the control reads as "not
   // available to you" instead of silently displaying the first option as if it were picked.
   // Formats this model offers, and which one is in effect right now.
@@ -798,7 +800,7 @@ export function SettingsPanel() {
   const modelPlaceholder = selectableModels.some(m => m.id === settings.model)
     ? undefined
     : !modelOnRoute(settings.model) ? `${modelLabel} (${routeBlockReason(settings.model)})`
-    : soonIds.has(settings.model) || (modelProvider(settings.model) === 'kling' && !klingOpen) ? `${modelLabel} (출시 예정)`
+    : modelComingSoon(settings.model) ? `${modelLabel} (출시 예정)`
     : keyOff(settings.model) ? `${modelLabel} (${PERSONAL ? '키 없음' : '팀 키 없음'})` : `${modelLabel} (권한 없음)`;
   // ── 동시 생성(26.12.18~) — 둘째 모델(project.dualModel)로 같은 프롬프트 · 레퍼런스를 한 번에 보낸다(send-request sendDual) ──
   // 후보 = 위 Model 목록(권한 · 길 · 키) − 첫 모델 − Omni − 출시 예정. 같이 못 보내는 후보는 까닭(dualFit 첫 줄)과 함께 흐리게.
@@ -812,7 +814,7 @@ export function SettingsPanel() {
   };
   const dualShown = !!dualModel || (!isOmni && dualPicking);
   const dualOptions = dualShown && !isOmni
-    ? modelOptions.filter(m => !('soon' in m && m.soon) && m.id !== settings.model && modelProvider(m.id) !== 'gemini')
+    ? modelOptions.filter(m => !m.soon && m.id !== settings.model && modelProvider(m.id) !== 'gemini')
         .map(m => ({ id: m.id, name: m.name, provider: m.provider, blocked: tryDualFit(m.id).reasons[0] || undefined }))
     : [];
   const dualName = dualModel ? (MODELS.find(m => m.id === dualModel)?.name || dualModel) : '';
@@ -1533,6 +1535,8 @@ export function SettingsPanel() {
             <p className="text-[11px] text-amber-600 leading-snug -mt-1">
               {!modelOnRoute(settings.model)
                 ? (personalRoute === 'atlas' ? `${modelLabel} 은(는) Atlas Cloud 에 없어요 — 설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꾸면 쓸 수 있어요.` : `${modelLabel} 은(는) Atlas Cloud 로만 보낼 수 있어요 — 설정 › 내 키 에서 보내는 길을 'Atlas Cloud' 로 바꿔 주세요.`)
+                : modelComingSoon(settings.model)
+                ? `${modelLabel} 은(는) 출시 예정이에요 — 지금은 다른 모델을 골라 주세요.`
                 : keyOff(settings.model)
                 ? (PERSONAL ? `${modelLabel} 키가 없어요 — 설정 › 내 키 에서 본인 ${isMm ? 'MiniMax' : isKl ? 'Kling' : isFl ? 'FLUX' : isMt ? 'Meta' : isHw ? '알리바바' : 'BytePlus'} 키를 넣으면 쓸 수 있어요.` : `이 팀에는 ${modelLabel} 키가 없거나 아직 확인 전이에요 — 프로젝트 코드와 상관없어요. 관리자에게 알려 주세요.`)
                 : !billingProjectKey

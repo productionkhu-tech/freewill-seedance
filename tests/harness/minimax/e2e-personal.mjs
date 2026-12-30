@@ -103,6 +103,28 @@ try {
   ok('3 받기(/api/media — 개인판은 보관본이 없다) → MiniMax 에 다시 물어 새 주소로 200', md.status === 200 && mdLen > 1000, { st: md.status, mdLen });
   ok('3 개인판 받기는 /api/media 로(7일 안) — 링크가 죽어도', await S(`const C = await import('/src/components/ChatArea.tsx'); return C.mmMaybeAlive({ startTime: Date.now() - 3 * 86400e3 }) && !C.mmMaybeAlive({ startTime: Date.now() - 8 * 86400e3 });`));
 
+  // ── 3-1. Kling(26.12.30 개인판도 엶) — 키가 없으면 묶음이 없고, 본인 키를 넣으면 3.0 둘은 고를 수 있고 4.0 둘은 출시 예정 · 끝까지 만들어짐 ──
+  const klSeen = async () => (await (await fetch(FAKE + '/__kl')).json()).seen;
+  const klRows = () => main.ev(`(async () => { const w = (ms) => new Promise(r => setTimeout(r, ms)); document.querySelector('[data-model-select]').click(); await w(400);
+    const g = [...document.querySelectorAll('[data-model-group="kling"] [data-model-option]')].map(e => e.dataset.modelOption + (e.tagName === 'BUTTON' ? '' : (e.textContent || '').includes('출시 예정') ? ' 출시예정' : ' 막힘'));
+    document.querySelector('.fixed.inset-0.z-40')?.click(); await w(300); return JSON.stringify(g); })()`).then(JSON.parse);
+  await S(`S.getState().setCurrentProjectId(${JSON.stringify(pid)}); return 1;`); await sleep(600);
+  const klB = { model: 'kling-3.0', kind: 'text-to-video', prompt: 'KLP-SRV', settings: { resolution: '720p', aspect_ratio: '16:9', duration: 5, audio: 'off', multi_shot: true } };
+  const kl0 = { team: (await j('/api/team')).j, rows: await klRows(), srv: await post('/api/kling/tasks', klB) };
+  ok('3-1 Kling 키 없음 — 회사 키를 지움 · 열림 · 목록에 Kling 묶음 없음 · 만들기 409 no_kling_key · Kling 에 0건', kl0.team?.kling === false && kl0.team?.klingOpen === true && kl0.rows.length === 0 && kl0.srv.st === 409 && kl0.srv.j?.error?.code === 'no_kling_key' && (await klSeen()).length === 0, { kling: kl0.team?.kling, open: kl0.team?.klingOpen, rows: kl0.rows, srv: kl0.srv });
+  const klK = await post('/api/personal/keys', { kling: 'kl-test-personal-0001' });
+  await S(`await (await import('/src/lib/personal-keys.ts')).refreshPersonalKeyStatus(); return 1;`);
+  await waitFor(() => S(`return S.getState().klingOn;`), (v) => v === true, 15000); await sleep(400);
+  const klR = await klRows();
+  ok('3-1 본인 Kling 키 → 3.0 · 3.0 Omni 는 고를 수 있음 · 4.0 · 4.0 Flash 는 출시 예정', klK.j?.results?.kling?.saved === true && JSON.stringify(klR) === JSON.stringify(['kling-3.0', 'kling-3.0-omni', 'kling-4.0 출시예정', 'kling-4.0-flash 출시예정']), { k: klK.j?.results?.kling, klR });
+  await setS({ model: 'kling-3.0', resolution: '720p', audio_mode: 'off', multi_shot: true });
+  const wK = await send('KLP-T2V 개인판 Kling');
+  const cK = (await settle('KLP-T2V'))[0], qK = (await klSeen()).filter((x) => JSON.stringify(x.body).includes('KLP-T2V'));
+  ok('3-1 개인판 Kling 3.0 보내기 → 만들기 1건(문서 규칙 통과) · 카드 성공', qK.length === 1 && !qK[0].why && /text-to-video\/kling-3\.0$/.test(qK[0].path) && cK?.st === 'succeeded', { wK, cK, q: qK.map((x) => [x.path, x.why]) });
+  const kl4 = await post('/api/kling/tasks', { ...klB, model: 'kling-4.0' });
+  ok('3-1 개인판도 4.0 은 서버가 막음(409 kling_coming_soon · 과금 없음)', kl4.st === 409 && kl4.j?.error?.code === 'kling_coming_soon' && kl4.j?.charged === 'none', kl4);
+  await setS({});
+
   // ── 4. 같은 순간 Enter 두 번 → 요청 1건 · 카드 1장(개인판은 보내기 앞에서 서버에 길을 묻는다 — 그 사이 두 번째가 지나가면 안 된다) ──
   await S(`S.getState().setCurrentProjectId(${JSON.stringify(pid)}); return 1;`);
   await sleep(800);
@@ -122,6 +144,7 @@ try {
   ok('5 Atlas 길에서 /api/minimax/tasks 만들기 → 409 route_mismatch · 청구 없음 · MiniMax 에 안 나감', g5.st === 409 && g5.j?.error?.code === 'route_mismatch' && g5.j?.charged === 'none' && (await mm()).seen.length === n5, g5);
   const q5 = await j(`/api/minimax/tasks/${c3?.task}`);
   ok('5 Atlas 길에서도 이미 낸 MiniMax 카드 조회는 됨', q5.st === 200 && q5.j?.status === 'succeeded', { st: q5.st, status: q5.j?.status });
+  ok('5 Atlas 길 → Kling 묶음 없음(4.0 출시 예정 줄도 안 남음)', (await klRows()).length === 0);
   const w5 = await send('MMP-ATLAS Atlas 길에서 보내기');
   ok('5 화면 보내기: MiniMax 직통으로 안 나감 · Atlas 키가 없어 이유를 말하고 멈춤', w5.some((m) => /Atlas Cloud 키가 없어요/.test(m)) && (await reqs('MMP-ATLAS')).length === 0, w5);
   await main.ev(`(async () => { (await import('/src/lib/personal-keys.ts')).openPersonalKeys(); return 1; })()`);

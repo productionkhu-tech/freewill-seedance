@@ -31,6 +31,10 @@ Object.assign(process.env, {
   // 메타(26.12.25~) — 같은 확인.
   SEEDANCE_META_KEY: 'mt-test-company',
   SEEDANCE_META_BASE: FAKE,
+  // Kling(26.12.30 개인판도 엶) — 회사 키 · 회사 잠금 값이 남아 있어도 개인판은 안 본다(잠금은 앱 판 KL_PERSONAL_OPEN).
+  SEEDANCE_KLING_KEY: 'kl-test-company',
+  SEEDANCE_KLING_OPEN: '0',
+  SEEDANCE_KLING_BASE: FAKE,
   // 원천 길 시험용(개인판이 회사 키로 보지 않게 — 키는 '내 키' 파일에서만 올라간다)
   SEEDANCE_BP_BASE: FAKE,
   // 회사 키인지 묻는 게이트웨이 — 닫힌 포트(못 물어봄 = 지우지 않음). 가짜 서버로 두면 POST 에 ok 를 줘서 시험 키를 회사 키로 보고 지운다.

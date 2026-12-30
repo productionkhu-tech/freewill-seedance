@@ -86,7 +86,7 @@ ok('0-2 화면 klingOpen 켜짐', await waitFor(() => S(`return S.getState().kli
     const still = !!document.querySelector('[data-model-soon]'); if (still) document.querySelector('.fixed.inset-0.z-40')?.click(); await new Promise(r => setTimeout(r, 300));
     return JSON.stringify({ soon, still }); })()`).then(JSON.parse);
   const afterClick = await S(`return S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).settings.model;`);
-  ok('0-2 닫힘 → 목록에 Kling 둘이 출시 예정(누를 수 없는 줄) · 눌러도 모델이 안 바뀜', JSON.stringify(list.soon) === JSON.stringify([[K3, 'DIV', true], [KO, 'DIV', true]]) && afterClick === 'MiniMax-H3', { list, afterClick });
+  ok('0-2 닫힘 → 목록에 Kling 3.0 둘 · 4.0 둘이 출시 예정(누를 수 없는 줄) · 눌러도 모델이 안 바뀜', JSON.stringify(list.soon) === JSON.stringify([K3, KO, ...GONE].map((m) => [m, 'DIV', true])) && afterClick === 'MiniMax-H3', { list, afterClick });
   // 저장값이 Kling 인 프로젝트에서 보내기 → 안 나감 · 출시 예정 이유
   await setS({ model: K3, mode: 'text_to_video' });
   await sleep(300);
@@ -98,6 +98,30 @@ ok('0-2 화면 klingOpen 켜짐', await waitFor(() => S(`return S.getState().kli
   await sleep(2500);
   ok('0-2 닫힘 → 에이전트가 Kling 을 시켜도 안 나감', (await kl()).seen.filter((q) => textOf(q.body).includes('KL-AGSOON')).length === 0, { st: agSoon.st, err: String(agSoon.j?.error || '').slice(0, 200) });
   await S(`S.getState().setKlingOpen(true); return 1;`);
+  // ── 0-3. 열린 모습(26.12.30~ — 사용자 "3.0이랑 3.0 옴니 … 미리 열자" · "4는 출시예정으로 막는 거 알지") — 3.0 둘은 누르면 골라지고, 4.0 둘은 그 아래 출시 예정 줄 ──
+  await setS({ model: 'MiniMax-H3', mode: 'text_to_video', resolution: '768p', duration: 6 });
+  await sleep(400);
+  const rows = async (click) => main.ev(`(async () => { const w = (ms) => new Promise(r => setTimeout(r, ms)); document.querySelector('[data-model-select]').click(); await w(400);
+    const g = [...document.querySelectorAll('[data-model-group="kling"] [data-model-option]')].map(e => [e.dataset.modelOption, e.tagName, (e.textContent || '').includes('출시 예정')]);
+    const k = document.querySelector('[data-model-option="${click}"]'); if (k) k.click(); await w(400);
+    if (document.querySelector('[data-model-option]')) { document.querySelector('.fixed.inset-0.z-40')?.click(); await w(300); } return JSON.stringify(g); })()`).then(JSON.parse);
+  const modelNow = () => S(`return S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).settings.model;`);
+  const g4 = await rows(GONE[0]), m4 = await modelNow();
+  ok('0-3 열림 → Kling 묶음 = 3.0 · 3.0 Omni(누를 수 있음) + 4.0 · 4.0 Flash(출시 예정) · 4.0 을 눌러도 안 바뀜',
+    JSON.stringify(g4) === JSON.stringify([[K3, 'BUTTON', false], [KO, 'BUTTON', false], [GONE[0], 'DIV', true], [GONE[1], 'DIV', true]]) && m4 === 'MiniMax-H3', { g4, m4 });
+  await rows(KO); const mo = await modelNow();
+  await setS({ model: 'MiniMax-H3', mode: 'text_to_video', resolution: '768p', duration: 6 }); await sleep(300);
+  await rows(K3); const m3 = await modelNow();
+  ok('0-3 열림 → 3.0 Omni · 3.0 은 누르면 골라짐', mo === KO && m3 === K3, { mo, m3 });
+  // 4.0 은 서버도 막는다(화면을 거치지 않은 요청) · 3.0 이 열려 있어도 · 키가 없는 팀에는 4.0 줄만 남지 않는다
+  const srv4 = [];
+  for (const m of GONE) srv4.push(await post('/api/kling/tasks', { model: m, kind: 'text-to-video', prompt: 'KL-SRV4 직접', settings: { resolution: '720p', aspect_ratio: '16:9', duration: 5 } }));
+  ok('0-3 서버에 4.0 을 바로 보내도 409 kling_coming_soon · 과금 없음 · Kling 에 안 나감', srv4.every((r) => r.st === 409 && r.j?.error?.code === 'kling_coming_soon' && r.j?.charged === 'none' && /4\.0/.test(r.j?.error?.message || '')) && (await reqs('KL-SRV4')).length === 0, srv4.map((r) => [r.st, r.j]));
+  await setS({ model: 'MiniMax-H3', mode: 'text_to_video', resolution: '768p', duration: 6 });
+  await S(`S.getState().setKlingOn(false); return 1;`); await sleep(300);
+  const gNo = await rows('none');
+  await S(`S.getState().setKlingOn(true); return 1;`);
+  ok('0-3 키가 없는 팀 → Kling 묶음이 아예 없음(4.0 줄만 남지 않음)', gNo.length === 0, gNo);
   await setS({});
 }
 
@@ -339,8 +363,8 @@ await panelClear(); await setS({});
 const ag = await S(`const A = await import('/src/lib/agent-inbox.ts'); const r = (q) => A.agentSettings(q).error || 'OK';
   return JSON.stringify([r({ model: '${K3}', mode: 'text_to_video', ratio: 'adaptive' }), r({ model: '${K3}', mode: 'multimodal_reference' }), r({ model: '${GONE[0]}', mode: 'text_to_video' }), r({ model: '${GONE[1]}', resolution: '720p' }), r({ model: 'dreamina-seedance-2-0-260128', multi_shot: true }),
     r({ model: '${K3}', mode: 'text_to_video', resolution: '4k', ratio: '9:16', duration: 15 }), r({ model: '${K3}', mode: 'text_to_video', multi_shot: true, audio_mode: 'native', duration: 15 }), r({ model: '${KO}', mode: 'multimodal_reference', ratio: '1:1', audio_mode: 'off' })]);`).then(JSON.parse);
-ok('9 에이전트: 3.0 글→영상 adaptive · 3.0 레퍼런스 · 4.0 · 4.0 Flash(앱에 없는 모델) · 시댄스에 multi_shot 은 거절 / 3.0 4K 9:16 15초 · 3.0 멀티샷 소리 · 3.0 Omni 레퍼런스는 받음',
-  ag.slice(0, 5).every((x) => x !== 'OK') && /앱에 없는 모델/.test(ag[2]) && /앱에 없는 모델/.test(ag[3]) && ag.slice(5).every((x) => x === 'OK'), ag);
+ok('9 에이전트: 3.0 글→영상 adaptive · 3.0 레퍼런스 · 4.0 · 4.0 Flash(출시 예정) · 시댄스에 multi_shot 은 거절 / 3.0 4K 9:16 15초 · 3.0 멀티샷 소리 · 3.0 Omni 레퍼런스는 받음',
+  ag.slice(0, 5).every((x) => x !== 'OK') && /Kling 4\.0 은\(는\) 출시 예정/.test(ag[2]) && /Kling 4\.0 Flash 은\(는\) 출시 예정/.test(ag[3]) && ag.slice(5).every((x) => x === 'OK'), ag);
 const job = async (id) => (await (await fetch(API + '/api/agent/jobs/' + id)).json());
 const jobEnd = (id, ms = 90000) => waitFor(() => job(id), (s) => s.status === 'done' || s.status === 'failed', ms, 1000);
 const ag1 = await post('/api/agent/jobs', { manual, projectId: pid, prompt: 'KL-AG1 [Image 1] 의 사람이 [Video 1] 처럼 걷는다',
@@ -370,13 +394,14 @@ ok('10 키 없음 → Kling 에 안 나감 · 이유', w10.some((m) => /Kling/.t
 const inManualOn = await S(`const A = await import('/src/lib/agent-inbox.ts'); return JSON.stringify(A.buildAgentManual('t3').manual.models.map(y => y.id).filter(i => i.startsWith('kling')));`).then(JSON.parse);
 ok('10 키 있음 → 설명서의 Kling 은 3.0 · 3.0 Omni 둘(4.0 계열 없음)', JSON.stringify(inManualOn) === JSON.stringify([K3, KO]), inManualOn);
 
-// ── 10-1. 4.0 으로 저장돼 있던 프로젝트(12/15 시험판) — 보내도 Kling 에 안 나간다(뺀 모델 · 과금 없음) ──
+// ── 10-1. 4.0 으로 저장돼 있던 프로젝트(12/15 시험판) — 보내도 Kling 에 안 나간다(12/30~ 출시 예정 · 과금 없음). 3.0 은 열려 있다 ──
 await panelClear(); await setS({ model: GONE[0], mode: 'text_to_video', resolution: '1080p', duration: 5 });
 const w101 = await send('KL-K4OLD 옛 4.0 프로젝트');
 await sleep(1500);
 const k4c = await cards('KL-K4OLD');
-ok('10-1 kling-4.0 으로 저장된 프로젝트에서 보내기 → Kling 에 안 나감 · 카드가 있으면 실패 · charged none', (await reqs('KL-K4OLD')).length === 0 && k4c.every((c) => c.st === 'failed' && c.charged === 'none'),
-  { warns: w101, cards: k4c.map((c) => [c.st, c.err, c.charged]) });
+const ph101 = await main.ev(`(document.querySelector('[data-model-select]')?.textContent || '')`);
+ok('10-1 kling-4.0 으로 저장된 프로젝트 → 칸에 Kling 4.0 (출시 예정) · 보내도 Kling 에 안 나감 · 카드 없음 · 까닭에 모델 이름', /Kling 4\.0 \(출시 예정\)/.test(ph101) && (await reqs('KL-K4OLD')).length === 0 && k4c.length === 0 && w101.some((m) => /Kling 4\.0 은\(는\) 출시 예정/.test(m)),
+  { ph101, warns: w101, cards: k4c.map((c) => [c.st, c.err, c.charged]) });
 await setS({});
 
 // ── 11. 화면 오류 0 ──

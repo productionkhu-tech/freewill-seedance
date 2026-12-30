@@ -8,6 +8,7 @@ import { isAssetUri } from './lib/byteplus-asset';
 import type { MediaShape } from './lib/utils';
 import { MODEL_GRANTS, FOUR_K_GRANTS, resolveModelId , brandOf } from './lib/model-access';
 import { PERSONAL, PERSONAL_BILLING, BACKUP_FOLDER } from './lib/edition';
+import { klSoonName } from './lib/kling';
 import { atlasHasModel, isAtlasTaskId, ATLAS_DRAFT_DAYS, ATLAS_MM } from './lib/atlas';
 import { createBackupClock } from './lib/backup-clock';
 import { buildSettingsPayload, type SettingsPayload } from './lib/settings-box';
@@ -2663,8 +2664,8 @@ export function providerKeyOn(model: string): boolean {
   if (p === 'minimax') return (useAppStore.getState() as any).minimaxOn === true;
   if (p === 'bfl') return (useAppStore.getState() as any).bflOn === true;
   if (p === 'meta') return (useAppStore.getState() as any).metaOn === true;
-  // Kling 은 키에 더해 출시 예정 잠금이 풀려야 한다(26.12.17~) — 닫혀 있으면 isModelAllowed · 설명서 · 보내기가 모두 막는다.
-  if (p === 'kling') return (useAppStore.getState() as any).klingOn === true && (useAppStore.getState() as any).klingOpen === true;
+  // Kling 은 키에 더해 출시 예정 잠금이 풀려야 한다(26.12.17~) — 닫혀 있으면 isModelAllowed · 설명서 · 보내기가 모두 막는다. 4.0 계열은 늘 닫힘(26.12.30~).
+  if (p === 'kling') return (useAppStore.getState() as any).klingOn === true && !modelComingSoon(model);
   // 개인판 시댄스(BytePlus)도 내 키가 있어야(12/20 — 개인판 점검). 예전엔 늘 true 라 MiniMax 키만 있는 사람이 시댄스 + H3 를 같이 보내면
   // H3 만 만들어지고(과금) 시댄스 카드는 서버에서 '키 없음' 으로 실패했다. 이제 목록 · 동시 생성 후보 · 보내기 · 짝 불러오기가 다 막는다.
   if (p === 'byteplus') return !PERSONAL || (useAppStore.getState() as any).byteplusOn !== false;
@@ -2672,9 +2673,9 @@ export function providerKeyOn(model: string): boolean {
 }
 // 위 판정이 보는 값을 한 줄로 — 화면 · 설명서 캐시가 이것 하나를 구독하면 키 · 길이 바뀔 때 다시 그린다(회사가 늘어도 여기만).
 export const providerKeySig = (s: AppState): string => [s.byteplusOn, s.happywanOn, s.minimaxOn, s.klingOn, s.klingOpen, s.bflOn, s.metaOn, s.personalRoute].join('|');
-// 출시 예정인 모델인가(26.12.17~) — 지금은 Kling 둘(잠금이 닫혀 있을 때). 목록엔 '출시 예정'으로 보이고 고를 수 없다.
+// 출시 예정인 모델인가(26.12.17~) — Kling 3.0 둘은 잠금이 닫혀 있을 때, 4.0 계열은 늘(26.12.30~, kling.ts KL_SOON_MODELS). 목록엔 '출시 예정'으로 보이고 고를 수 없다.
 export function modelComingSoon(model: string): boolean {
-  return modelProvider(model) === 'kling' && (useAppStore.getState() as any).klingOpen !== true;
+  return !!klSoonName(model) || (modelProvider(model) === 'kling' && (useAppStore.getState() as any).klingOpen !== true);
 }
 
 // ── 개인판 보내는 길(26.12.9~) — 원천 API(BytePlus · 알리바바 · Google 직통) / Atlas Cloud ──────────────────────

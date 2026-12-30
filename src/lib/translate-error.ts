@@ -228,7 +228,8 @@ export const KL_CODE_INFO: Record<string, { kind: KlKindE; what: string }> = {
   '1004': { kind: 'key', what: 'Kling 키가 만료됐어요' },
   '1100': { kind: 'money', what: 'Kling 계정에 문제가 있어요(계정 예외)' },
   '1101': { kind: 'money', what: 'Kling 계정이 미납 상태예요' },
-  '1102': { kind: 'money', what: 'Kling 리소스 팩을 다 썼거나 기간이 끝났어요' },
+  // 이 모델을 받는 팩이 아예 없을 때도 이 코드로 본다(팩은 모델 계열마다 따로 — 12/30 3.0 팩 충전 전에 열었다).
+  '1102': { kind: 'money', what: '지금 쓸 수 있는 Kling 리소스 팩이 없어요(아직 충전 전이거나, 다 썼거나, 기간이 끝남)' },
   '1103': { kind: 'perm', what: '이 키로는 이 Kling 기능 · 모델을 쓸 수 없어요(권한 없음)' },
   '1200': { kind: 'param', what: 'Kling 이 요청 값이 맞지 않는다고 거절했어요' },
   '1201': { kind: 'param', what: 'Kling 이 값이 맞지 않는다고 거절했어요' },

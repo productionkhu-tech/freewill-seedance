@@ -8,7 +8,7 @@
 //     POST /omni-video/{model}      { contents[prompt · first/middle/last_frame · refer_image · feature_video · base_video · element · voice], settings, options }
 //                                   — kling-3.0-omni(3.0 Omni 는 이 길 하나)
 //   ※ 4.0 · 4.0 Flash 는 12/16 뺐다(사용자 "패키지 따로 사야되더라" — 4.0 계열은 리소스 팩을 따로 사야 쓴다). 넣었던 판(규칙 · 패널 · HDR · 시험)은
-//     커밋 ff56bba — 다시 넣을 땐 거기서 가져온다.
+//     커밋 ff56bba — 다시 넣을 땐 거기서 가져온다. 12/30 부터 목록에 '출시 예정' 줄로만 보인다(아래 KL_SOON_MODELS).
 //     → { code:0, message, request_id, data:{ id(18자리 숫자 글자), status:'submitted', create_time(ms), update_time, external_id } }
 //   조회 GET /tasks?task_ids=a,b(쉼표로 여럿) → data[]{ id, status submitted|processing|succeeded|failed, message(실패 까닭), create_time, update_time(ms),
 //        outputs[]{ type:'video', id, url(도용 방지 · 30일 보관 · 주소는 만료될 수 있어 다시 물으면 새 주소), watermark_url, duration(실제 파일 초) },
@@ -315,7 +315,14 @@ export function klNormalize(t: any, model: string, req?: KlReq): any {
 // 팀 키(PC_SEEDANCE_KLING_KEY__<팀>)는 12/17 미리 넣어 두었다 — 열리면 키가 있는 팀부터 바로 쓴다.
 // 여는 법 — 회사판: 게이트웨이 비밀값 PC_SEEDANCE_KLING_OPEN = 1 (앱을 다시 내지 않는다 · 각 PC 는 다음 실행 때 받는다 · 닫기는 그 값을 지운다).
 //           개인판: 게이트웨이가 없어 앱 판으로만 — KL_PERSONAL_OPEN 을 true 로 바꿔 배포.
-export const KL_PERSONAL_OPEN = false;
+// 12/30 3.0 · 3.0 Omni 를 열었다(사용자 "크레딧팩 충전될 거임 미리 열자는 거임"). 팩이 채워지기 전에는 Kling 이 만들기 전에 거절한다(1102 — 과금 없음).
+export const KL_PERSONAL_OPEN: boolean = true;
 export const klOpenFrom = (env: Record<string, string | undefined>, personal: boolean): boolean =>
   personal ? KL_PERSONAL_OPEN : String(env.SEEDANCE_KLING_OPEN || '').trim() === '1';
 export const KL_SOON_TEXT = 'Kling 은 출시 예정이에요 — 아직 보낼 수 없어요(보내지 않음 · 과금 없음).';
+// 4.0 계열(26.12.30~ — 사용자 "4는 출시예정으로 막는 거 알지") — 위 잠금과 따로다: 3.0 이 열려도 늘 닫혀 있다. 목록에 흐린 줄로만 보이고(3.0 이 보이는 자리에서만)
+// 규칙표(KL_SPEC) · store MODELS 에는 없다 — 화면 · 에이전트 · 서버 어느 길로도 안 나간다(과금 없음). 열 땐 이 줄을 지우고 ff56bba 에서 규칙을 가져온다.
+export const KL_SOON_MODELS: { id: string; name: string }[] = [{ id: 'kling-4.0', name: 'Kling 4.0' }, { id: 'kling-4.0-flash', name: 'Kling 4.0 Flash' }];
+export const klSoonName = (model: string): string => KL_SOON_MODELS.find(m => m.id === model)?.name || '';
+/** 거절 글 — 4.0 계열이면 그 모델 이름으로, 아니면 Kling 전체. */
+export const klSoonText = (model: string): string => klSoonName(model) ? KL_SOON_TEXT.replace(/^Kling 은/, `${klSoonName(model)} 은(는)`) : KL_SOON_TEXT;

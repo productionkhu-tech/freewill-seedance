@@ -15,7 +15,7 @@ import { isLineFull, joinLine } from './busy-line';
 import { atlasPayload, atlasSpacedTags } from './atlas';
 import { mmPayload } from './minimax';
 import { hwPromptText } from './prompt-tags';
-import { klPayload, KL_SOON_TEXT } from './kling';
+import { klPayload, klSoonText } from './kling';
 import { flPayload } from './flux';
 import { mtPayload } from './meta';
 import { certifyPhoto, certifyVideo, videoAssetUrl, videoKnown, forgetVideoAsset } from './bp-certify';
@@ -28,7 +28,7 @@ import {
   taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
   sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute, modelRefTotalFor, modelRefSumSec,
 } from '../store';
-import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHdrAt, refFit } from '../store';
+import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHdrAt, modelComingSoon, refFit } from '../store';
 import {
   validateImageFile, validateImageDimensions, validateVideoFile, validateAudioFile, getMediaDurationSec, totalDurationError,
   createThumbnail, createVideoThumbnail, reuploadFromCache, reuploadFromPath, getFilePath, cacheFile, dataUrlToFile,
@@ -68,7 +68,7 @@ function recheckBeforePost(projectId: string, billingKey: string, model: string,
   const bo = billingOf(st, projectId);
   if (route !== 'atlas' && modelProvider(model) === 'alibaba' && !st.happywanOn) return PERSONAL ? '보내는 사이 HappyWan 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 HappyWan 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (route !== 'atlas' && modelProvider(model) === 'minimax' && !st.minimaxOn) return PERSONAL ? '보내는 사이 MiniMax 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 MiniMax 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
-  if (route !== 'atlas' && modelProvider(model) === 'kling' && st.klingOpen !== true) return KL_SOON_TEXT;
+  if (route !== 'atlas' && modelComingSoon(model)) return klSoonText(model);
   if (route !== 'atlas' && modelProvider(model) === 'kling' && !st.klingOn) return PERSONAL ? '보내는 사이 Kling 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 Kling 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (route !== 'atlas' && modelProvider(model) === 'bfl' && !st.bflOn) return PERSONAL ? '보내는 사이 FLUX 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 FLUX 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
   if (route !== 'atlas' && modelProvider(model) === 'meta' && !st.metaOn) return PERSONAL ? '보내는 사이 Meta 키가 빠져 보내지 않았습니다(설정 › 내 키).' : '보내는 사이 이 팀의 Meta 키를 확인하지 못해 보내지 않았습니다(키가 빠졌거나 아직 확인 전).';
@@ -596,9 +596,9 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
       : '이 팀에는 MiniMax 키가 없거나 아직 확인되지 않았어요 — 관리자에게 알려 주세요.\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
     return;
   }
-  // Kling 출시 예정 잠금(26.12.17~) — 키 이야기보다 먼저(열리기 전엔 키가 있어도 안 나간다).
-  if (!isAtlas && modelProvider(settings.model) === 'kling' && useAppStore.getState().klingOpen !== true) {
-    warn(KL_SOON_TEXT + '\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
+  // Kling 출시 예정 잠금(26.12.17~ · 4.0 계열은 늘 26.12.30~) — 키 이야기보다 먼저(열리기 전엔 키가 있어도 안 나간다).
+  if (!isAtlas && modelComingSoon(settings.model)) {
+    warn(klSoonText(settings.model) + '\n(다른 모델로 바꾸면 바로 생성할 수 있습니다.)');
     return;
   }
   // Kling(26.12.15~)도 같은 까닭으로 따로 말한다.

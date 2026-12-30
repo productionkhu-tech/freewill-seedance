@@ -21,7 +21,7 @@ import { AgentInputError, agentText, findPowerShellObject, kindOf, AGENT_LIMITS,
 import { PERSONAL_BILLING } from './src/lib/edition';
 import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
 import { MM_MODEL_RE, MM_TASK_RE, MM_KEEP_MS, mmNormalize, mmErrorOf, mmNotFound, mmCreateCharged, mmResultHostOk, type MmUsage } from './src/lib/minimax';
-import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, KL_SOON_TEXT, klOpenFrom, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
+import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, klSoonName, klSoonText, klOpenFrom, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
 import { FL_MODEL_RE, FL_TASK_RE, FL_BASE_DEFAULT, FL_PATH, FL_KEEP_MS, FL_URL_MS, flHostOk, flPollUrlOk, flSendBody, flNormalize, flHasStatus, flNotFound, flLost, FL_STALE_MS, flFailTrusted, flErrorMessage, flKeyBad, flCreateCharged, type FlReq } from './src/lib/flux';
 import { MT_MODEL_RE, MT_TASK_RE, MT_BASE_DEFAULT, MT_PATH, MT_KEEP_MS, MT_SIZE, MT_FPS, MT_IN_MIN_SEC, MT_IN_SUM_SEC, MT_IN_MAX_BYTES, MT_SHAPE_WHY, mtRatioFor, mtSendBody, mtFinish, mtIsJob, mtNormalize, mtContentUrl, mtContentUrlOk, mtErrorMessage, mtErrorCode, mtKeyBad, mtCreateCharged, type MtReq } from './src/lib/meta';
 import { stripSettingsBoxes } from './src/lib/settings-box-strip';
@@ -4602,11 +4602,13 @@ async function startServer() {
     const billingProjectId = typeof rawProjectId === 'string' ? rawProjectId.trim() : '';
     const model = String(body?.model || '');
     const kind = String(rawKind || '');
+    // 4.0 계열은 아직 안 연 모델(26.12.30~) — 아래 전체 잠금과 같은 답.
+    if (klSoonName(model)) return res.status(409).json({ error: { code: 'kling_coming_soon', message: klSoonText(model) }, charged: 'none' });
     if (!KL_MODEL_RE.test(model)) return res.status(400).json({ error: { code: 'bad_model', message: `Kling 모델이 아니에요(${model.slice(0, 40)})` }, charged: 'none' });
     if (!klKindOk(model, kind)) return res.status(400).json({ error: { code: 'bad_kind', message: `${model} 에는 이 길(${kind.slice(0, 30)})이 없어요.` }, charged: 'none' });
     { const rr = personalRouteRefusal('direct'); if (rr) return res.status(rr.status).json({ error: { code: rr.code, message: rr.message }, charged: 'none' }); }
     // 출시 예정 잠금(26.12.17~) — 화면 · 에이전트가 먼저 막지만 마지막 문은 여기다. 키 확인보다 앞(열리기 전엔 키가 있어도 안 나간다).
-    if (!klOpen()) return res.status(409).json({ error: { code: 'kling_coming_soon', message: KL_SOON_TEXT }, charged: 'none' });
+    if (!klOpen()) return res.status(409).json({ error: { code: 'kling_coming_soon', message: klSoonText(model) }, charged: 'none' });
     if (!klReady()) return res.status(409).json({ error: { code: 'no_kling_key', message: PERSONAL ? '설정 › 내 키 에서 본인 Kling API 키를 넣어 주세요.' : '이 팀에는 Kling 키가 아직 없어요 — 관리자에게 알려 주세요.' }, charged: 'none' });
     const st: Record<string, unknown> = body.settings && typeof body.settings === 'object' ? body.settings : {};
     const gate = await billingGate(billingProject, billingProjectId, model, String(st.resolution || '').toLowerCase());

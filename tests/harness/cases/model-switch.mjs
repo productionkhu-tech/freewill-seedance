@@ -445,7 +445,7 @@ const kl = await main.ev(`(async () => { const w = (ms) => new Promise(r => setT
   const still = !!document.querySelector('[data-model-soon]'); if (document.querySelector('[data-model-option]')) document.querySelector('.fixed.inset-0.z-40')?.click(); await w(300); return JSON.stringify({ soon, still }); })()`).then(JSON.parse);
 const after10 = await proj();
 const shut10 = await S(`return JSON.stringify({ open: S.getState().klingOpen, a: M.modelComingSoon(${J(K3)}), b: M.modelComingSoon(${J(KO)}) });`).then(JSON.parse);
-ok('10 Kling 3.0 · 3.0 Omni 는 출시 예정(누를 수 없는 줄 DIV) · 눌러도 모델 그대로(목록도 안 닫힘) · 안내 없음', J(kl.soon) === J([[K3, 'DIV', true], [KO, 'DIV', true]]) && kl.still && after10.s.model === before10 && (await note()) === null
+ok('10 Kling 3.0 · 3.0 Omni(잠갔을 때) · 4.0 둘은 출시 예정(누를 수 없는 줄 DIV) · 눌러도 모델 그대로(목록도 안 닫힘) · 안내 없음', J(kl.soon) === J([K3, KO, 'kling-4.0', 'kling-4.0-flash'].map((m) => [m, 'DIV', true])) && kl.still && after10.s.model === before10 && (await note()) === null
   && shut10.open === false && shut10.a && shut10.b, { kl, model: after10.s.model, shut10 });
 
 // ── 6-2. 초기화 → 안내 닫힘 ──
