@@ -119,7 +119,7 @@ const broken = new Set(), used = [];
 async function worker(n) {
   await new Promise((r) => setTimeout(r, n * 15_000));
   let slot = 0;
-  for (let s = Number(arg('from', 1)); s <= 12 && !slot; s++) if (!used.includes(s) && await slotFree(s)) { used.push(s); slot = s; }
+  for (let s = Number(arg('from', 1)); s <= 12 && !slot; s++) if (![9, 10].includes(s) /* 전체 시험의 개인판 둘(atlas-e2e · mm-personal) 자리 — 겹치면 서로 남의 앱을 본다 */ && !used.includes(s) && await slotFree(s)) { used.push(s); slot = s; }
   if (!slot) return;
   for (let q; (q = queue.shift());) {
     const dir = makeTree(`break-${slot}-${Date.now()}`);
