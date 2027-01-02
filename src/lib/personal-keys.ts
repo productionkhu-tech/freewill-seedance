@@ -8,7 +8,7 @@ export type PersonalKeyStatus = {
   r2: { set: boolean; bucket: string; host: string };
   /** HappyWan(알리바바 Model Studio, 26.12.801~) — 본인 키 · 워크스페이스 주소. 옛 서버엔 없다. */
   happywan?: { set: boolean; tail: string; host: string };
-  /** Atlas Cloud(올인원, 26.12.9~) — 본인 키 하나로 시댄스 · HappyWan · MAGI-2. 옛 서버엔 없다. */
+  /** Atlas Cloud(올인원, 26.12.9~) — 본인 키 하나로 시댄스 · HappyWan · MiniMax · Muse Video 2 · MAGI-2. 옛 서버엔 없다. */
   atlas?: { set: boolean; tail: string };
   /** MiniMax(26.12.12~) — 본인 키(원천 길에서만 — Atlas 길은 Atlas 키로 보낸다). 옛 서버엔 없다. */
   minimax?: { set: boolean; tail: string };

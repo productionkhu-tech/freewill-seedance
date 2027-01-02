@@ -8,7 +8,7 @@ const { app, shell } = require('electron');
 
 const ROOT = process.env.HARNESS_ROOT;
 const REPO = process.env.REPO;
-for (const d of ['user', 'docs', 'cache', 'lib']) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
+for (const d of ['user', 'docs', 'cache', 'lib', 'downloads']) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
 const FAKE = process.env.HARNESS_FAKE || 'http://127.0.0.1:3946';
 const KEYS = path.join(ROOT, 'user', 'personal-keys.bin');
 if (!fs.existsSync(KEYS)) fs.writeFileSync(KEYS, JSON.stringify({ r2: { endpoint: FAKE, bucket: 'fake', keyId: 'fake', secret: 'fake' } }));
@@ -43,6 +43,7 @@ Object.assign(process.env, {
 
 app.setPath('userData', path.join(ROOT, 'user'));
 app.setPath('documents', path.join(ROOT, 'docs'));
+app.setPath('downloads', path.join(ROOT, 'downloads'));   // 받기 시험이 이 PC 의 진짜 다운로드 폴더에 쌓이지 않게(27.1.2~)
 app.setPath('appData', path.join(ROOT, 'appdata'));
 app.commandLine.appendSwitch('remote-debugging-port', process.env.HARNESS_CDP_PORT || '9632');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');

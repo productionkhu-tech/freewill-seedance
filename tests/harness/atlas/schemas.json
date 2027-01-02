@@ -1,5 +1,5 @@
 {
- "source": "https://www.atlascloud.ai/models/<id> 페이지의 OpenAPI Input 스키마 (2026-12-09 받음 · minimax/h3 · minimax/h3-fast 는 2026-12-14 받음)",
+ "source": "https://www.atlascloud.ai/models/<id> 페이지의 OpenAPI Input 스키마 (2026-12-09 받음 · minimax/h3 · minimax/h3-fast 는 2026-12-14 · meta/muse-video-2 는 2027-01-02 받음)",
  "schemas": {
   "alibaba/happywan-prime/image-to-video": {
    "properties": {
@@ -4002,6 +4002,180 @@
     "duration",
     "ratio",
     "prompt_expansion"
+   ]
+  },
+  "meta/muse-video-2/text-to-video": {
+   "type": "object",
+   "required": [
+    "model",
+    "prompt"
+   ],
+   "properties": {
+    "model": {
+     "type": "string",
+     "default": "meta/muse-video-2/text-to-video",
+     "enum": [
+      "meta/muse-video-2/text-to-video"
+     ],
+     "description": "Model name."
+    },
+    "prompt": {
+     "type": "string",
+     "default": "A small orange cat walks across a sunlit wooden floor, slow tracking shot, soft ambient room sound.",
+     "minLength": 1,
+     "maxLength": 10000,
+     "description": "Description of the subject, action, scene, camera, style and sound, up to 10,000 characters. English and Chinese are supported.",
+     "x-ui-component": "textarea"
+    },
+    "duration": {
+     "type": "integer",
+     "default": 10,
+     "minimum": 4,
+     "maximum": 30,
+     "step": 1,
+     "description": "Length of the generated video in seconds, 4 to 30. Billed at $0.08 per requested second (audio included).",
+     "x-ui-component": "slider"
+    },
+    "aspect_ratio": {
+     "type": "string",
+     "default": "16:9",
+     "enum": [
+      "16:9",
+      "9:16",
+      "4:3",
+      "3:4",
+      "1:1",
+      "21:9"
+     ],
+     "description": "Aspect ratio of the output video. 720p sizes: 16:9 1280x720, 9:16 720x1280, 4:3 960x720, 3:4 720x960, 1:1 720x720, 21:9 1680x720.",
+     "x-ui-component": "select"
+    }
+   },
+   "x-order-properties": [
+    "model",
+    "prompt",
+    "duration",
+    "aspect_ratio"
+   ]
+  },
+  "meta/muse-video-2/reference-to-video": {
+   "type": "object",
+   "required": [
+    "model",
+    "prompt"
+   ],
+   "anyOf": [
+    {
+     "required": [
+      "reference_images"
+     ],
+     "properties": {
+      "reference_images": {
+       "minItems": 1
+      }
+     }
+    },
+    {
+     "required": [
+      "reference_videos"
+     ],
+     "properties": {
+      "reference_videos": {
+       "minItems": 1
+      }
+     }
+    },
+    {
+     "required": [
+      "reference_audios"
+     ],
+     "properties": {
+      "reference_audios": {
+       "minItems": 1
+      }
+     }
+    }
+   ],
+   "description": "At least one of reference_images, reference_videos or reference_audios is required.",
+   "properties": {
+    "model": {
+     "type": "string",
+     "default": "meta/muse-video-2/reference-to-video",
+     "enum": [
+      "meta/muse-video-2/reference-to-video"
+     ],
+     "description": "Model name."
+    },
+    "prompt": {
+     "type": "string",
+     "default": "The woman from @Image1 walks through a neon-lit night market, looking around curiously. Street ambience, no music.",
+     "minLength": 1,
+     "maxLength": 10000,
+     "description": "Description of the subject, action, scene, camera, style and sound, up to 10,000 characters. Refer to each reference by its tag: @Image1, @Image2, ... for reference_images, @Video1, ... for reference_videos and @Audio1, ... for reference_audios. Each kind is numbered from 1 in the order sent, and tags are case-sensitive. Say what each reference is for, such as \"the man from @Image1\" or \"the camera move of @Video1\", and put dialogue in quotes with the speaker.",
+     "x-ui-component": "textarea"
+    },
+    "reference_images": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 20,
+     "description": "Up to 20 reference images (characters, outfits, objects, style, scenes), JPG, PNG or WEBP, as public URLs or Base64. Referred to in the prompt as @Image1, @Image2, ... in the order sent. Not billed.",
+     "x-ui-component": "uploaders",
+     "x-format": "image"
+    },
+    "reference_videos": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 5,
+     "description": "Up to 5 reference videos (motion, camera, rhythm), MP4 or MOV, as public URLs. Each clip at least 4 seconds and combined length at most 30 seconds; 24 fps at one of the output sizes listed under aspect_ratio. Referred to in the prompt as @Video1, @Video2, ... in the order sent. Billed at $0.08 per second of reference video.",
+     "x-ui-component": "uploaders",
+     "x-format": "video"
+    },
+    "reference_audios": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 5,
+     "description": "Up to 5 reference audio clips (music, rhythm, voice, sound style), MP3 or WAV, as public URLs. Referred to in the prompt as @Audio1, @Audio2, ... in the order sent. Not billed.",
+     "x-ui-component": "uploaders",
+     "x-format": "audio"
+    },
+    "duration": {
+     "type": "integer",
+     "default": 10,
+     "minimum": 4,
+     "maximum": 30,
+     "step": 1,
+     "description": "Length of the generated video in seconds, 4 to 30. Billed at $0.08 per requested second (audio included), plus $0.08 per second of reference video.",
+     "x-ui-component": "slider"
+    },
+    "aspect_ratio": {
+     "type": "string",
+     "default": "16:9",
+     "enum": [
+      "16:9",
+      "9:16",
+      "4:3",
+      "3:4",
+      "1:1",
+      "21:9"
+     ],
+     "description": "Aspect ratio of the output video. 720p sizes: 16:9 1280x720, 9:16 720x1280, 4:3 960x720, 3:4 720x960, 1:1 720x720, 21:9 1680x720.",
+     "x-ui-component": "select"
+    }
+   },
+   "x-order-properties": [
+    "model",
+    "prompt",
+    "reference_images",
+    "reference_videos",
+    "reference_audios",
+    "duration",
+    "aspect_ratio"
    ]
   }
  }

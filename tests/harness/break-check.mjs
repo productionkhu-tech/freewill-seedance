@@ -1,5 +1,5 @@
 // 시험을 시험한다 — 앱 코드의 사본을 일부러 한 곳씩 망가뜨리고, 맡은 시험이 잡는지 본다(글: 검사하는 것을 검사하기).
-//   node tests/harness/break-check.mjs [--only 이름] [--slots 2] [--plan]
+//   node tests/harness/break-check.mjs [--only 이름] [--slots 2] [--from 7] [--plan]   (--from: 이 슬롯부터 쓴다 — 전체 시험과 같이 돌릴 때)
 // 저장소는 건드리지 않는다(사본만). 실제로 났던 버그나 나면 크게 다치는 곳만 적는다. 못 잡으면 시험을 고친다.
 // 먼저 '안 망가뜨린 사본' 에서 그 시험이 통과하는지도 본다 — 원래 깨져 있던 걸 잡았다고 하지 않게.
 import fs from 'node:fs';
@@ -80,6 +80,12 @@ const BREAKS = [
   ['Kling 키가 없는 팀에 4.0 줄만 남음', 'kling', 'src/components/SettingsPanel.tsx', "pickRows.some(m => m.provider === 'kling') ?", "(true as boolean) ?"],
   ['4.0 을 서버에 바로 보내면 까닭이 딴 말', 'kling', 'server.ts', "if (klSoonName(model)) return res", "if (false as boolean) return res"],
   ['열려 있어도 3.0 이 계속 잠김', 'kling', 'src/store.ts', "(useAppStore.getState() as any).klingOpen !== true);", "true);"],
+  // Muse Video 2 를 Atlas 로(27.1.2~) — 'atlas-e2e' 는 개인판을 스스로 띄우는 시험(atlas/e2e.mjs)이다
+  ['Atlas 길에서는 Muse 영상을 맞추지 않음(거의 다 거절됨)', 'atlas-e2e', 'server.ts', '      if (museSrc.length) {\n', '      if (false as boolean) {\n'],
+  ['Atlas 길에서 영상을 맞추는 사이 카드를 지워도 보냄(받을 카드가 없는데 과금)', 'atlas-e2e', 'server.ts', 'if (res.destroyed) { fit.letGo();', 'if (false as boolean) { fit.letGo();'],
+  ['Atlas 로 만든 MiniMax 카드를 MiniMax 길로 받음(옛 버그 — 못 받음)', 'atlas-e2e', 'src/components/ChatArea.tsx', "const via = isAtlasTaskId(taskId) ? 'atlas' : modelProvider(msgModel);", 'const via = modelProvider(msgModel) as string;',
+    [['server.ts', "MM_TASK_RE.test(id) && !isAtlasTaskId(id) &&", 'MM_TASK_RE.test(id) &&']]],
+  ['Atlas 길 Muse 에 이어 만들기가 그대로 보임', 'atlas-e2e', 'src/store.ts', 'if (m?.atlasCaps?.modes && onAtlasRoute()) return m.atlasCaps.modes;', ''],
   // 창 접기(26.12.25~)
   ['받는 중에 접은 영상이 접힌 채 돌기 시작함', 'hide-pause', 'src/components/ChatArea.tsx', '    hiddenSeq++;\n    lastHovered = null;\n', '    hiddenSeq++;\n'],
   ['장면 캡처 도중에 접으면 접힌 채 다시 돎', 'hide-pause', 'src/components/ChatArea.tsx', ' && seq === hiddenSeq', ''],
@@ -100,9 +106,10 @@ makeFixtures();
 const queue = [];
 if (!arg('no-control', false)) for (const c of [...new Set(list.map((x) => x[1]))]) queue.push({ name: `(안 망가뜨림) ${c}`, c, want: 'pass' });
 for (const x of list) queue.push({ name: x[0], c: x[1], edits: editsOf(x), want: 'fail' });
-const runCase = (slot, c) => new Promise((r) => {
+const OWN = { 'atlas-e2e': ['atlas', 'e2e.mjs'] };   // 앱을 스스로 띄우는 시험 — 사본의 자리만 넘긴다
+const runCase = (slot, c, dir) => new Promise((r) => {
   let text = '';
-  const p = spawn(process.execPath, [path.join(HARNESS, 'cases', `${c}.mjs`)], { cwd: HARNESS, env: { ...process.env, HARNESS_SLOT: String(slot), HARNESS_EVIDENCE: '' }, windowsHide: true });
+  const p = spawn(process.execPath, [path.join(HARNESS, ...(OWN[c] || ['cases', `${c}.mjs`]))], { cwd: HARNESS, env: { ...process.env, HARNESS_SLOT: String(slot), HARNESS_EVIDENCE: '', ...(OWN[c] ? { HARNESS_APP_REPO: dir } : {}) }, windowsHide: true });
   p.stdout.on('data', (x) => { text += x; }); p.stderr.on('data', (x) => { text += x; });
   const t = setTimeout(() => { text += '\nTIMEOUT'; p.kill(); }, 15 * 60_000);
   p.on('close', (code) => { clearTimeout(t); r({ code, text }); });
@@ -112,14 +119,14 @@ const broken = new Set(), used = [];
 async function worker(n) {
   await new Promise((r) => setTimeout(r, n * 15_000));
   let slot = 0;
-  for (let s = 1; s <= 12 && !slot; s++) if (!used.includes(s) && await slotFree(s)) { used.push(s); slot = s; }
+  for (let s = Number(arg('from', 1)); s <= 12 && !slot; s++) if (!used.includes(s) && await slotFree(s)) { used.push(s); slot = s; }
   if (!slot) return;
   for (let q; (q = queue.shift());) {
     const dir = makeTree(`break-${slot}-${Date.now()}`);
     for (const [file, find, rep] of q.edits || []) mutate(dir, file, find, rep);
-    try { await startSlot(slot, { repo: dir }); } catch (e) { dropTree(dir); bad++; console.log(`--   ${q.name} → 시작 못 함 ${e.message}`); continue; }
-    const t0 = Date.now(), r = await runCase(slot, q.c);
-    await stopSlot(slot);
+    try { if (!OWN[q.c]) await startSlot(slot, { repo: dir }); } catch (e) { dropTree(dir); bad++; console.log(`--   ${q.name} → 시작 못 함 ${e.message}`); continue; }
+    const t0 = Date.now(), r = await runCase(slot, q.c, dir);
+    if (!OWN[q.c]) await stopSlot(slot);
     dropTree(dir);
     const ok = (r.text.match(/^ok /gm) || []).length, fails = r.text.split('\n').filter((l) => /^(FAIL|STOP|TIMEOUT)/.test(l));
     const sec = Math.round((Date.now() - t0) / 1000);

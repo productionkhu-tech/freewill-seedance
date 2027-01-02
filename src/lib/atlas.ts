@@ -7,6 +7,7 @@
 //   · 문서 /docs/en/predictions · /docs/en/errors · /docs/en/data-retention · /docs/billing/refunds.
 //   · MAGI-2 프롬프트: Sand AI 공식 가이드(sand.ai/resource/magi-2-prompt-guide) · 원본 API 예시(sandbase) — @Image1 · @Video1 · @Audio1.
 //   · MiniMax H3(26.12.14 받음): minimax/h3/* · minimax/h3-fast/* 모델 페이지 스키마(같은 schemas.json). 아래 ATLAS_MM 주석.
+//   · Muse Video 2(27.1.2 받음): meta/muse-video-2/* 스키마 · 설명(같은 schemas.json). 아래 ATLAS_MUSE 주석.
 //
 // 흐름: POST https://api.atlascloud.ai/api/v1/model/generateVideo { model: '<회사>/<모델>/<작업>', ...칸 }
 //       → { code:200, data:{ id, status } }  (문서 예시는 data 로 감싸고, 모델 페이지 스키마는 맨 위 — 둘 다 읽는다)
@@ -15,6 +16,7 @@
 //
 import { mmPromptText, MM_TEXT_MAX, MM_CAPS } from './minimax';
 import { swapTags, hwPromptText } from './prompt-tags';
+import { mtPayload, mtPromptText } from './meta';
 
 // 앱 카드의 작업 번호는 'atlas-<예측 id>' 다 — 이 접두어 하나로 조회 · 본편이 Atlas 로 간다(토글을 나중에 바꿔도 그 카드는 Atlas 에 묻는다).
 
@@ -28,7 +30,7 @@ export const atlasTaskIdOf = (pid: string): string => ATLAS_ID_PREFIX + pid.repl
 export const atlasPidOf = (taskId: string): string => taskId.slice(ATLAS_ID_PREFIX.length).replace(/~/g, ':');
 
 /** 앱 모델 id → Atlas 모델 묶음. 여기 없는 모델(옴니)은 Atlas 로 못 보낸다 — Atlas 모드에서 목록에 안 보인다. */
-type Kind = 'seedance' | 'happywan' | 'magi' | 'minimax';
+type Kind = 'seedance' | 'happywan' | 'magi' | 'minimax' | 'muse';
 const FAMILY: Record<string, { family: string; kind: Kind; v25?: boolean; draft?: boolean }> = {
   'dreamina-seedance-2-5-260628': { family: 'bytedance/seedance-2.5', kind: 'seedance', v25: true, draft: true },
   'dreamina-seedance-2-5-flash-261115': { family: 'bytedance/seedance-2.5-flash', kind: 'seedance', v25: true },
@@ -42,6 +44,8 @@ const FAMILY: Record<string, { family: string; kind: Kind; v25?: boolean; draft?
   // Atlas 에만 있는 H3 Max($0.38/초 · 즉시) · H3-Developer(자체 호스팅)는 앱 모델이 아니라 넣지 않는다.
   'MiniMax-H3': { family: 'minimax/h3', kind: 'minimax' },
   'MiniMax-H3-Highspeed': { family: 'minimax/h3-fast', kind: 'minimax' },
+  // Muse Video 2(Meta, 27.1.2~) — 작업은 글→영상 · 레퍼런스 둘뿐(이어 만들기 · 프레임 작업이 없다).
+  'muse-video-2.0': { family: 'meta/muse-video-2', kind: 'muse' },
 };
 
 // ── MiniMax 를 Atlas 로(26.12.14~, 모델 페이지 스키마 2026-12-14 — tests/harness/atlas/schemas.json) ───────────────────────────
@@ -62,20 +66,32 @@ export const ATLAS_MM: Record<string, { res: Record<string, string>; dur: [numbe
   'MiniMax-H3-Highspeed': { res: { '480p': '480P' }, dur: [5, 15], noAdaptive: ['text_to_video', 'multimodal_reference'] },
 };
 const MM_T2V_RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
+
+// ── Muse Video 2 를 Atlas 로(27.1.2~, 스키마 static.atlascloud.ai/model/schema/meta-muse-video-2-*.json · 설명 …/readme/*.md) ──────────────────────
+//   요청 칸: prompt(필수 · 10,000자 — 메타 직통은 32,000) · duration 4~30 정수 · aspect_ratio 여섯(adaptive 없음) · 레퍼런스면 reference_images[20] · reference_videos[5] ·
+//   reference_audios[5](주소 글자 목록 — 셋 가운데 하나는 꼭). 그 밖의 칸은 없다: 해상도(늘 720p) · 소리(늘 들어감) · 시드 · 앞 영상(previous_video — 이어 만들기) · 첫 · 끝 프레임.
+//   편집은 메타 문서대로 레퍼런스 영상 하나 + 글이라 같은 작업으로 간다(메타 직통과 같은 요청). Atlas 설명에는 편집 이야기가 없다 — 진짜 결과는 아직 못 봤다.
+//   넣는 영상은 메타와 같이 24fps · 여섯 크기 정확히 · 하나 4초부터 · 합계 30초 — 서버(server.ts mtFitAll)가 보내기 직전에 맞춘다. 편집 비율은 'auto' 로 두고 서버가 맞춘 영상의 비율을 적는다.
+//   안 넣은 번호(@Image3)를 불러도 Atlas 는 거절하지 않고 만들어 청구한다(설명 글) → mtPayload 가 보내기 전에 막는다.
+//   값: 만든 초 + 넣은 영상의 초(사진 · 소리는 없음). 4초에 2~4분쯤.
+export const ATLAS_MUSE = { modes: ['text_to_video', 'multimodal_reference', 'edit_video'], textMax: 10_000 };
+/** Atlas 로 가는 Muse 요청인가 — 서버가 넣는 영상을 맞출지 가른다. */
+export const isAtlasMuse = (atlasModel: string): boolean => atlasModel.startsWith('meta/muse-video-2/');
 export const ATLAS_DRAFT_COMPLETE = 'bytedance/seedance-2.5/draft-complete';
 
 export function atlasHasModel(model: string): boolean { return !!FAMILY[model]; }
-/** 프롬프트 태그가 여러 장일 때 띄어 쓰는가(@이름 사진 여러 장) — MAGI-2 는 @Image8 @Image9, HappyWan 은 Image 8 Image 9, MiniMax 는 원천과 같게 띄운다. 시댄스는 원천과 같게 붙인다. */
-export function atlasSpacedTags(model: string): boolean { const k = FAMILY[model]?.kind; return k === 'magi' || k === 'happywan' || k === 'minimax'; }
+/** 프롬프트 태그가 여러 장일 때 띄어 쓰는가(@이름 사진 여러 장) — MAGI-2 는 @Image8 @Image9, HappyWan 은 Image 8 Image 9, MiniMax · Muse 는 원천과 같게 띄운다. 시댄스는 원천과 같게 붙인다. */
+export function atlasSpacedTags(model: string): boolean { const k = FAMILY[model]?.kind; return !!k && k !== 'seedance'; }
 
 /** 모드 → Atlas 작업 이름. 그 모델이 그 모드를 Atlas 에서 못 하면 null. */
 export function atlasEndpoint(model: string, mode: string): string | null {
   const f = FAMILY[model];
   if (!f) return null;
+  if (f.kind === 'muse' && !ATLAS_MUSE.modes.includes(mode)) return null;
   const ep = mode === 'text_to_video' ? 'text-to-video'
     : mode === 'image_to_video_first' || mode === 'image_to_video_first_last' ? 'image-to-video'
     : mode === 'multimodal_reference' ? 'reference-to-video'
-    : mode === 'edit_video' ? (f.kind === 'seedance' ? 'reference-to-video' : f.kind === 'happywan' ? 'video-edit' : null)
+    : mode === 'edit_video' ? (f.kind === 'seedance' || f.kind === 'muse' ? 'reference-to-video' : f.kind === 'happywan' ? 'video-edit' : null)
     : mode === 'extend_video' ? (f.kind === 'seedance' ? 'reference-to-video' : f.kind === 'happywan' ? 'video-extend' : null)
     : null;
   return ep ? `${f.family}/${ep}` : null;
@@ -108,6 +124,8 @@ export function atlasPromptText(model: string, text: string): string {
   }
   // MiniMax 는 원천(MiniMax 직통) 길과 같은 글 — reference image 1 · the first frame(src/lib/minimax.ts mmPromptText 그대로).
   if (k === 'minimax') return mmPromptText(text);
+  // Muse 도 원천(메타 직통)과 같은 글 — @Image1(src/lib/meta.ts).
+  if (k === 'muse') return mtPromptText(text);
   if (k === 'happywan') {
     // 원천(알리바바 직통) 길과 같은 글 — 같은 모델이 받는다(send-request hwPayload 와 같은 규칙).
     return hwPromptText(text);
@@ -126,10 +144,11 @@ type ContentItem = { type?: string; role?: string; text?: string; [k: string]: a
  * 앱의 BytePlus 모양 요청(content: 0번 글 + 패널 순서 항목 + @이름 사진)을 Atlas 요청으로 바꾼다.
  * 같은 목록에서 바꾸므로 [Image N] 번호와 배열 순서가 어긋나지 않는다(종류마다 센다 — 이미지 · 영상 · 오디오 따로).
  * refTaskType = 원천 길이 보냈을 omni_reference_task_type(refTaskTypeFor) — 2.5 · 2.5 Flash 만 싣는다.
+ * videoSecs = 넣은 영상들의 길이(패널에서 잰 값, 모르면 0) — Muse 만 본다. 답의 duration = 앱이 정한 길이(Muse 편집 — 원본에 맞춘 초)라 카드 기록에 남긴다.
  * error = 이 조합은 Atlas 로 못 보낸다(보내지 말고 그 글을 보여 준다).
  */
 export function atlasPayload(model: string, mode: string, s: AtlasSettings, content: ContentItem[],
-  opt: { outFmt?: string; refTaskType?: string } = {}): { body?: Record<string, unknown>; error?: string } {
+  opt: { outFmt?: string; refTaskType?: string; videoSecs?: number[] } = {}): { body?: Record<string, unknown>; error?: string; duration?: number } {
   const f = FAMILY[model];
   const id = atlasEndpoint(model, mode);
   if (!f || !id) return { error: f ? '이 모드는 Atlas Cloud 로 보낼 수 없어요.' : '이 모델은 Atlas Cloud 에 없어요.' };
@@ -247,6 +266,20 @@ export function atlasPayload(model: string, mode: string, s: AtlasSettings, cont
     body.duration = dur;
     body.prompt_expansion = false;   // 켜면 회당 값이 더 붙고 프롬프트가 바뀐다 — 원천 길에도 없는 칸
     return { body };
+  }
+
+  if (f.kind === 'muse') {
+    // 개수 · 길이 · 비율 · 안 넣은 번호 검사는 메타 직통과 같은 함수로 — 두 길의 규칙이 갈라지지 않게. 칸 이름만 Atlas 것으로 바꾼다.
+    if (text.length > ATLAS_MUSE.textMax) return { error: `Atlas Cloud 의 Muse Video 2 프롬프트는 ${ATLAS_MUSE.textMax.toLocaleString('en-US')}자까지예요(지금 ${text.length.toLocaleString('en-US')}자).` };
+    const made = mtPayload({ model, mode, resolution: s.resolution, ratio: s.ratio, duration: s.duration }, content, opt.videoSecs);
+    if (!made.body || !made.used) return { error: made.error || 'Muse Video 2 로 보낼 수 없는 조합이에요.' };
+    body.prompt = made.body.prompt;
+    if (refImgs.length) body.reference_images = refImgs;
+    if (videos.length) body.reference_videos = videos;
+    if (audios.length) body.reference_audios = audios;
+    body.duration = made.body.duration;
+    body.aspect_ratio = made.body.ratio;
+    return { body, duration: made.used.duration };
   }
 
   // MAGI-2 — 1080p 고정 · 소리 늘 포함 · 길이 5~30(자동 없음) · 비율 6가지(첫 프레임이면 그 사진 비율). 프롬프트는 늘 필요.

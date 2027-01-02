@@ -16,7 +16,7 @@ import os from 'node:os';
 import { museInvalid, museVideosInvalid, MUSE_SIZES } from './muse-rules.mjs';
 
 const probe = (file) => new Promise((r) => execFile('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_streams', '-show_format', '-of', 'json', file], { windowsHide: true, timeout: 20000 }, (_e, out) => { try { r(JSON.parse(out)); } catch { r(null); } }));
-async function videoInfo(url, { fs, path, crypto }) {
+export async function videoInfo(url, { fs, path, crypto }) {
   const r = await fetch(url).catch(() => null);
   if (!r || !r.ok) return { url, error: `cannot fetch (HTTP ${r ? r.status : 'none'})` };
   const buf = Buffer.from(await r.arrayBuffer()), f = path.join(os.tmpdir(), `fw-muse-${crypto.randomBytes(6).toString('hex')}.mp4`);

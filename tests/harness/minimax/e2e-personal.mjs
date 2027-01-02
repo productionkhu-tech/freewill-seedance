@@ -225,7 +225,7 @@ try {
   const w8b = await send('MMP-FLZ 키 없음');
   ok('8 키를 지움 → 숨음 · 보내면 "내 키 에서 …" · 안 나감', (await flAllowed()) === 'false,false' && w8b.some((m) => /FLUX 키가 없어요/.test(m) && /내 키/.test(m)) && (await flx()).seen.length === n8, w8b);
 
-  // ── 9. 메타 Muse Video 2(26.12.25~) — 내 키로: 틀린 키 거절 · 맞는 키 저장 → 보임 → 영상을 맞춰 보내기 → 재생 · 받기(키는 서버만) · Atlas 길이면 숨고 쉬는 키 · 키를 지우면 숨음
+  // ── 9. 메타 Muse Video 2(26.12.25~) — 내 키로: 틀린 키 거절 · 맞는 키 저장 → 보임 → 영상을 맞춰 보내기 → 재생 · 받기(키는 서버만) · Atlas 길이면 이 키는 쉬고 Atlas 키로만(27.1.2~) · 키를 지우면 숨음
   const MV = 'muse-video-2.0', mtx = async () => (await (await fetch(FAKE + '/__mt')).json());
   const mtAllowed = () => S(`const st = S.getState(); return M.isModelAllowed('${MV}', { billingProjectKey: st.billingProjectKey, billingProjects: st.billingProjects });`);
   ok('9 키 없음 → Muse Video 2 숨음 · 목록 후보에는 있음', (await mtAllowed()) === false && await S(`return M.PICKABLE_MODELS.some((m) => m.id === '${MV}');`) === true);
@@ -249,8 +249,8 @@ try {
   ok('9 키 창(원천 길): Meta 칸 · 저장된 끝 네 글자', /Meta/.test(card9) && /••••0003/.test(card9) && /\[칸\]/.test(card9), card9);
   await main.ev(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); 1`);
   await post('/api/personal/keys', { route: 'atlas' }); await refresh(); await waitFor(() => S(`return S.getState().personalRoute;`), (v) => v === 'atlas', 15000);
-  const n9 = (await mtx()).seen.length, g9 = await post('/api/meta/tasks', { model: MV, prompt: 'x', resolution: '720p', ratio: '16:9', duration: 5 }), why9 = await S(`return M.modelOnRoute('${MV}') + '|' + M.routeBlockReason('${MV}');`);
-  ok('9 Atlas 길 → 숨음 · 서버도 409 route_mismatch · 안 나감 · 이미 낸 카드 조회는 됨', why9.startsWith('false|') && g9.st === 409 && g9.j?.error?.code === 'route_mismatch' && g9.j?.charged === 'none' && (await mtx()).seen.length === n9 && (await j(`/api/meta/tasks/${c9.task}?model=${MV}`)).j?.status === 'succeeded', { why9, g9 });
+  const n9 = (await mtx()).seen.length, g9 = await post('/api/meta/tasks', { model: MV, prompt: 'x', resolution: '720p', ratio: '16:9', duration: 5 }), why9 = await S(`return M.modelOnRoute('${MV}') + '|' + M.routeBlockReason('${MV}') + '|' + M.modelModes('${MV}').includes('extend_video');`);
+  ok('9 Atlas 길 → 목록에는 있고 이어 만들기만 없음 · 메타 직통으로 보내면 서버가 409 route_mismatch · 안 나감 · 이미 낸 카드 조회는 됨', why9 === 'true||false' && g9.st === 409 && g9.j?.error?.code === 'route_mismatch' && g9.j?.charged === 'none' && (await mtx()).seen.length === n9 && (await j(`/api/meta/tasks/${c9.task}?model=${MV}`)).j?.status === 'succeeded', { why9, g9 });
   await main.ev(`(async () => { (await import('/src/lib/personal-keys.ts')).openPersonalKeys(); return 1; })()`);
   const rest9 = await waitFor(() => main.ev(`document.querySelector('[data-personal-keys-dialog] [data-resting-keys]')?.textContent || ''`), (v) => /Meta/.test(v), 10000);
   ok('9 키 창(Atlas 길): Meta 키는 "쉬는 키"', /Meta ••••0003/.test(rest9), rest9);

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
-import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, modelRatios4k, ratioFitsAt, ratioLabelAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn, modelRefTotalFor, modelRefSumSec } from '../store';
+import { useAppStore, AssetRole, Asset, GenerationMode, defaultSettings, MODELS, modelOutputFormats, modelOutputFormatsAt, modelHdrAt, modelRatios4k, ratioFitsAt, ratioLabelAt, resolveOutputFormat, allowedResolutions, clampResolution, isFourKAllowed, modelProvider, modelDurationRange, modelImageMax, modelVideoMax, modelAudioMax, modelRefVideoMaxPx, modelRefVideoSec, modelRefAudioSec, modelAllowsAudioOnly, ratioLockedFor, durationLockedFor, settingsDefaultsFor, isModelAllowed, modelOmniTasks, resolveOmniTask, modelResolutions, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor, modelSupportsDraft, draftEffective, modeRefCaps, billingKeyOf, findBillingProject, modelMediaShape, GENERATION_MODES, SEEDANCE_RATIOS, OMNI_RATIO_IDS, OMNI_TASK_NAMES, OUTPUT_FORMAT_LABEL, RETURN_LAST_FRAME_MODES, OUTPUT_COUNT_MAX, modelOnRoute, routeBlockReason, modelModes, modeRouteReason, modelRatios, modelHasAutoDuration, modelRatiosFor, providerKeyOn, modelRefTotalFor, modelRefSumSec } from '../store';
 import { fileBaseName, modelAudioAlways, modelComingSoon, modelNoAdaptive, providerKeySig } from '../store';
 import { PICKABLE_MODELS, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHasFirstLastFrame } from '../store';
 import { settingsForModel, refFit, ensureAssetMeta, type GenerationSettings } from '../store';
@@ -658,6 +658,8 @@ export function SettingsPanel() {
       </div>
     );
   })() : null;
+  // 원천 길에서 골라 둔 모드가 Atlas 길에는 없나(Muse 이어 만들기, 27.1.2~) — 칸이 첫 모드를 고른 것처럼 보이지 않게 이름과 까닭을 보인다.
+  const modeWhy = isOmni ? '' : modeRouteReason(settings.model, settings.mode);
   // 키가 있어야 보이는 회사(HappyWan · MiniMax)의 키가 지금 없나 — 자리 글 · 안내가 같이 본다(Atlas 길은 Atlas 키 하나라 안 따진다).
   const keyOff = (model: string) => personalRoute !== 'atlas' && !providerKeyOn(model);
   const modelMeta = MODELS.find(m => m.id === settings.model);
@@ -1549,7 +1551,9 @@ export function SettingsPanel() {
             <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85 tracking-[-0.12px]">{isOmni ? 'Video task' : 'Generation Mode'}</label>
             {isOmni
               ? <CustomSelect value={resolveOmniTask(settings.model, settings.omniTask)} onChange={handleOmniTaskChange} options={omniTaskOptions(settings.model)} />
-              : <CustomSelect value={settings.mode} onChange={(val) => handleModeChange(val as GenerationMode)} options={MODES.filter(m => modelModes(settings.model).includes(m.id))} />}
+              : <CustomSelect value={settings.mode} onChange={(val) => handleModeChange(val as GenerationMode)} options={MODES.filter(m => modelModes(settings.model).includes(m.id))}
+                  placeholder={modeWhy ? `${MODES.find(m => m.id === settings.mode)?.name} (사용 불가)` : undefined} />}
+            {modeWhy && <p data-mode-route className="text-[11px] text-amber-600 leading-snug break-keep">{modeWhy}</p>}
           </div>
 
           <div className="grid grid-cols-2 gap-4">

@@ -26,7 +26,7 @@ import {
   resolveOmniTask, modelResolutions, modelHasFirstLastFrame, modelExtendMaxSrcSec, modelExtendMaxOutSec, refVideoMinSecFor,
   modeRefCaps, omniTaskRefCaps, OMNI_VIDEO_MAX_MB, OUTPUT_COUNT_MAX, projectBilling, billingOf, boundCollectionOf,
   taskApiBase, flushPersist, modelRefTaskType, modelMediaShape,
-  sendRoute, modelOnRoute, routeBlockReason, modelModes, type SendRoute, modelRefTotalFor, modelRefSumSec,
+  sendRoute, modelOnRoute, routeBlockReason, modelModes, modeRouteReason, type SendRoute, modelRefTotalFor, modelRefSumSec,
 } from '../store';
 import { modelAudioAlways, modelDurationRange, modelExtendAddRange, modelFirstLastMaxSec, omniRefVideoMax, modelEditMaxSrcSec, modelHdrAt, modelComingSoon, refFit } from '../store';
 import {
@@ -574,7 +574,7 @@ async function prepareSend(input: SendInput, io: SendIO, dual = false): Promise<
     return;
   }
   if (!modelModes(settings.model).includes(settings.mode)) {
-    warn(`${MODELS.find(m => m.id === settings.model)?.name || '이 모델'} 에는 이 모드가 없어요 — Generation Mode 를 다시 골라 주세요.`);
+    warn(modeRouteReason(settings.model, settings.mode) || `${MODELS.find(m => m.id === settings.model)?.name || '이 모델'} 에는 이 모드가 없어요 — Generation Mode 를 다시 골라 주세요.`);
     return;
   }
   // 개인판 시댄스(BytePlus) 키(12/20) — 아래 HappyWan · MiniMax 와 같이 이유를 따로 말한다. 두 모델 같이 보내기도 이 검사를 둘 다 지나야 나간다.
@@ -933,7 +933,7 @@ function providerBodyProblem(prep: PreparedSend, content: any[]): string | undef
   const outFmt = resolveOutputFormat(currentSettings.model, currentSettings.output_format, currentSettings.resolution);
   if (isAtlas) {
     const ab = atlasPayload(currentSettings.model, currentSettings.mode, { ...currentSettings }, content,
-      { outFmt, refTaskType: refTaskTypeFor(currentSettings.model, currentSettings.mode, content) });
+      { outFmt, refTaskType: refTaskTypeFor(currentSettings.model, currentSettings.mode, content), videoSecs: videoSecsOf(currentAssets) });
     if (!ab.body) return ab.error || 'Atlas Cloud 로 보낼 수 없는 조합이에요.';
   }
   if (isMm) {
@@ -1147,12 +1147,13 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
     let atlasBody: Record<string, unknown> | undefined;
     if (isAtlas) {
       const ab = atlasPayload(currentSettings.model, currentSettings.mode, currentSettings, content,
-        { outFmt, refTaskType: refTaskTypeFor(currentSettings.model, currentSettings.mode, content) });
+        { outFmt, refTaskType: refTaskTypeFor(currentSettings.model, currentSettings.mode, content), videoSecs: videoSecsOf(currentAssets) });
       if (!ab.body) {
         for (const sid of systemMessageIds) useAppStore.getState().updateMessage(project.id, sid, { content: '영상 생성 실패', status: 'failed', error: ab.error || 'Atlas Cloud 로 보낼 수 없는 조합이에요.', endTime: Date.now(), charged: 'none' } as any);
         return systemMessageIds;
       }
       atlasBody = ab.body;
+      if (ab.duration !== undefined) currentSettings.duration = ab.duration;   // Muse 편집 — 원본을 재서 정한 초(27.1.2~, 아래 메타 직통과 같게)
     }
     // MiniMax(26.12.12~): 같은 content · 같은 설정에서 MiniMax 모양으로(src/lib/minimax.ts). 못 보내는 조합이면 Atlas 와 같이 카드를 그 이유로 닫는다(나가지 않음 — 과금 없음).
     let mmBody: Record<string, unknown> | undefined;
@@ -1238,8 +1239,8 @@ async function executeSend(prep: PreparedSend, io: SendIO, shared?: SendShared):
 
     // charged: BytePlus 가 거절이라고 답했으면(4xx · 코드) 생성 전 거절이라 none, 서버가 끊김을 알려 왔으면 그 값(store ChatMessage.charged)
     const post = async (cardId: string): Promise<{ taskId?: string; error?: string; busy?: boolean; charged?: 'none' | 'unknown' }> => {
-      // Muse 는 서버가 보내기 전에 넣은 영상을 규격에 맞추느라 몇 초 ~ 몇 분 걸린다 — 그 사이 카드를 지우면 연결을 끊는다(서버는 끊긴 요청을 메타로 보내지 않는다 → 과금 없음).
-      const stop = isMt ? new AbortController() : undefined;
+      // Muse 는 서버가 보내기 전에 넣은 영상을 규격에 맞추느라 몇 초 ~ 몇 분 걸린다 — 그 사이 카드를 지우면 연결을 끊는다(서버는 끊긴 요청을 메타 · Atlas 로 보내지 않는다 → 과금 없음).
+      const stop = isMt || (isAtlas && modelProvider(currentSettings.model) === 'meta') ? new AbortController() : undefined;
       const watch = stop && setInterval(() => { if (!cardOf(cardId)) stop.abort(); }, 500);
       try { return await postOnce(stop?.signal); } finally { if (watch) clearInterval(watch); }
     };

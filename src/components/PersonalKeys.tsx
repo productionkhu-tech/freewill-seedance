@@ -42,7 +42,7 @@ function RouteToggle({ route, onError }: { route: Route; onError?: (m: string) =
   );
 }
 const routeHint = (r: Route) => r === 'atlas'
-  ? 'Atlas Cloud 키 하나로 시댄스 · HappyWan · MiniMax · MAGI-2 를 보내요. 회사마다 따로 넣은 본인 키는 쓰지 않아요(옴니 · Kling · FLUX · Muse Video 2 는 Atlas 에 없어 원천 API 에서만).'
+  ? 'Atlas Cloud 키 하나로 시댄스 · HappyWan · MiniMax · Muse Video 2 · MAGI-2 를 보내요. 회사마다 따로 넣은 본인 키는 쓰지 않아요(옴니 · Kling · FLUX 는 원천 API 에서만).'
   : '본인 BytePlus · 알리바바 · MiniMax · Kling · FLUX · Meta · Google 키로 각 회사에 바로 보내요. Atlas Cloud 키는 쓰지 않아요(MAGI-2 는 Atlas Cloud 에서만).';
 
 const card = 'bg-white dark:bg-[#1c1c1e] p-4 rounded-[12px] shadow-[0_3px_15px_rgba(0,0,0,0.03)] space-y-2';
@@ -217,7 +217,7 @@ export function PersonalKeysDialog() {
 
         {route === 'atlas' && (
         <div className={card} data-atlas-card>
-          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Atlas Cloud <span className="text-black/40 dark:text-white/40 font-normal">시댄스 · HappyWan · MiniMax · MAGI-2</span></label>
+          <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Atlas Cloud <span className="text-black/40 dark:text-white/40 font-normal">시댄스 · HappyWan · MiniMax · Muse Video 2 · MAGI-2</span></label>
           {savedLine(!!s?.atlas?.set, ` ••••${s?.atlas?.tail || ''}`, 'atlas')}
           <input type="password" autoComplete="off" spellCheck={false} value={at} onChange={(e) => setAt(e.target.value)} placeholder={s?.atlas?.set ? '바꾸려면 새 키를 넣으세요' : 'Atlas Cloud API Key (apikey-…)'} className={input} data-key-input="atlas" />
           <p className="text-[11px] text-black/45 dark:text-white/45">atlascloud.ai › Console › API Keys 에서 만들어요(관리 키 mgmt-… 말고 apikey-…). 선불 잔액에서 빠져요. 레퍼런스를 보내려면 아래 R2 도 필요해요.</p>
@@ -295,7 +295,7 @@ export function PersonalKeysDialog() {
           <label className="block text-[12px] font-semibold text-black/80 dark:text-white/85">Meta <span className="text-black/40 dark:text-white/40 font-normal">선택 · Muse Video 2 모델용</span></label>
           {savedLine(!!s?.meta?.set, ` ••••${s?.meta?.tail || ''}`, 'meta')}
           <input type="password" autoComplete="off" spellCheck={false} value={mt} onChange={(e) => setMt(e.target.value)} placeholder={s?.meta?.set ? '바꾸려면 새 키를 넣으세요' : 'Meta API Key (LLM_…)'} className={input} data-key-input="meta" />
-          <p className="text-[11px] text-black/45 dark:text-white/45">dev.meta.ai › API keys 에서 만들고 결제 수단을 등록해요. Atlas Cloud 길에는 Muse Video 2 가 없어요. 레퍼런스를 보내려면 위 R2 도 필요해요.</p>
+          <p className="text-[11px] text-black/45 dark:text-white/45">dev.meta.ai › API keys 에서 만들고 결제 수단을 등록해요. Atlas Cloud 길에서는 이 키 대신 Atlas 키로 보내요(이어 만들기만 이 키로). 레퍼런스를 보내려면 위 R2 도 필요해요.</p>
           <Result r={results.meta} />
         </div>
 

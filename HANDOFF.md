@@ -1164,7 +1164,7 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   회사판에서 개인판 MAGI-2 영상을 끌어다 놓으면 '모르는 모델' 로 둔다(`knownModel` — 그 판에서 고를 수 없는 모델).
 - **카드는 자기 길을 안다**: Atlas 로 보낸 카드의 작업 번호는 `atlas-<예측 id>` — 조회 · 취소가 이 접두어로 Atlas 에 간다(store `taskApiBase(model, taskId)`).
   토글을 원천으로 바꿔도 그 카드는 Atlas 에서 끝난다. 만들기 단계에서 실패한 카드(번호 없음)는 `via:'atlas'` 로 안다(오류 글을 Atlas 문구로).
-- **길마다 모델**: Atlas 길 = 시댄스 2.5 · 2.5 Flash · 2.0 · 2.0 Fast · 2.0 Mini · HappyWan · Prime · **MAGI-2** · **MiniMax H3 · H3 Highspeed**(26.12.1402~, 아래)(옴니 ✗ — 앱의 옴니 길은 따로라 안 붙임).
+- **길마다 모델**: Atlas 길 = 시댄스 2.5 · 2.5 Flash · 2.0 · 2.0 Fast · 2.0 Mini · HappyWan · Prime · **MAGI-2** · **MiniMax H3 · H3 Highspeed**(26.12.1402~, 아래) · **Muse Video 2**(27.1.2~, 아래)(옴니 · Kling · FLUX ✗ — 앱의 옴니 길은 따로라 안 붙임).
   원천 길 = 예전 그대로(MAGI-2 ✗). 한 곳에서 가른다 — store `modelOnRoute` → `isModelAllowed`(패널 목록 · 보내기 · 보내기 직전 확인이 따라온다).
   Atlas 길에서는 HappyWan 원천 키를 보지 않는다(Atlas 키 하나).
 - **요청**: 화면이 BytePlus 모양 `content` 에서 Atlas 모양으로 바꾼다 — `src/lib/atlas.ts` `atlasPayload`(같은 목록이라 [Image N] 번호와 배열 순서가 안 어긋남).
@@ -1190,6 +1190,16 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
   보낼 때 480p · 5초로 맞추고(`clampResolution` · `applyModeConstraints` 의 noAutoDuration 길이 맞춤) 카드도 그 값. 원천 길로 돌아가면 예전 한도 그대로.
   단가(Atlas 모델 페이지, 12/14): H3 768P $0.08/초(원천과 같음) · H3 Fast 480P $0.0437/초(원천 Highspeed 480p $0.04) · **2K 는 페이지에 안 보여 미확인** — 앱 견적은 원천 단가 그대로.
   안 붙인 것: H3 Max($0.38/초) · H3-Developer(자체 호스팅 — 1440p-sr · 4k-sr) · i2v · r2v 의 `-esr` 해상도(1080p · 1440p · 4k 업스케일). **진짜 Atlas 로 한 편도 안 만듦**(사용자 "실측은 나중에").
+- **Muse Video 2 를 Atlas 로(27.1.2~ — 사용자 요청)**: 앱 `muse-video-2.0` → `meta/muse-video-2/text-to-video` · `/reference-to-video`(Atlas 에 작업이 이 둘뿐).
+  키는 Atlas 키 하나(Meta 키가 없어도 보인다). 한도 · 까닭은 `src/lib/atlas.ts ATLAS_MUSE` 주석이 원본, 요청은 메타 직통(§5-15)과 **같은 함수** `mtPayload` 를 거쳐 칸 이름만 바꾼다
+  (주소 글자 목록 `reference_images/videos/audios` · `aspect_ratio` · `duration` — 해상도 · 소리 · 워터마크 칸이 없다).
+  직통과 다른 것: **이어 만들기 없음**(앞 영상 칸이 없다 — store `atlasCaps.modes`, `modelModes` 가 길을 본다) · 프롬프트 10,000자(직통 32,000) · 분당 한도 줄 없음 · 결과 보관 14일.
+  원천 길에서 이어 만들기를 골라 둔 프로젝트는 모드 칸이 "Extend Video (사용 불가)" 으로 남고 까닭을 보인다(`data-mode-route`, `modeRouteReason`) — 말없이 다른 모드로 바꾸지 않는다.
+  ★ **넣는 영상은 여기서도 맞춰 보낸다** — Atlas 문서도 24fps · 여섯 크기 정확히 · 하나 4초부터 · 합계 30초. 메타 직통과 같은 `mtFitForSend`(server.ts)를 거치고, 편집의 비율 `auto` 는 맞춘 영상의 비율로 바꿔 적는다.
+  맞추는 사이 카드를 지우면 보내지 않는다. ★ **안 넣은 번호(`@Image3`)를 불러도 Atlas 는 거절하지 않고 만들어 청구한다**(문서) → 앱이 보내기 전에 막는다(`mtMissingTag`).
+  넣은 영상의 초도 값에 들어간다(사진 · 소리는 없음). **편집은 미확인** — Atlas 문서에 편집 이야기가 없고, 메타 문서대로 '레퍼런스 영상 하나 + 글' 로 보낸다. **진짜 Atlas 로 한 편도 안 만듦**(승인 전).
+- **Atlas 로 만든 카드는 모델의 회사를 보지 않는다(27.1.2 고침)**: 받기 버튼이 모델 이름으로 길을 골라, Atlas 로 만든 MiniMax 카드가 MiniMax 에 물어보는 길(`/api/media` → `mmFreshUrl`)로 가 **못 받았다**(재생 · 자동 다운로드는 됐다).
+  이제 번호가 `atlas-` 면 Atlas 가 준 주소로 바로 받고(`ChatArea downloadClip` 의 `via`, 14일), 서버도 그 번호를 MiniMax · 메타 것으로 보지 않는다(`isMmTask` · `isMtTask`). 새 회사를 Atlas 에 붙일 때 이 두 곳을 볼 것.
 - **서버**(`server.ts` Atlas 절): 키는 `SEEDANCE_ATLAS_KEY`(내 키 파일에서만 — 켤 때 지움 목록에도), 주소는 `https://api.atlascloud.ai` 하나(시험만
   `SEEDANCE_ATLAS_BASE=http://127.0.0.1:포트`). 만들기 `POST /api/v1/model/generateVideo`(fetchUnlessSent — 보내던 중 끊기면 다시 안 보냄) → 응답이
   `{code:200,data:{id}}`(문서) 든 맨 위 예측(모델 페이지)이든 읽는다(`atlasPrediction`). 조회 `GET /api/v1/model/prediction/{id}` → `atlasNormalize`:
@@ -1209,7 +1219,7 @@ lib/bp-assets.ts 가 처리 중이면 몇 초마다 /api/bp-assets/status ─▶
 - **링크 · 초안 기간**: Atlas 결과 파일은 기본 14일(/docs/en/data-retention) → 카드 원본 링크를 13일까지 쓴다(`originMaybeAlive`, 원천은 20시간).
   2.5 초안 → 본편은 Atlas `bytedance/seedance-2.5/draft-complete`(draft_id · 1080p/4k) — 초안 7일(`draftDaysOf`). 서버가 초안 결과에 `draft_id` 가 따로
   있으면 그것으로 바꿔 보낸다(문서: "the draft's prediction id, returned as draft_id").
-- **시험**: `tests/harness/atlas/` — `schemas.json`(모델 페이지의 원본 Input 스키마 — 12/9 29개 + 12/14 MiniMax 6개 = 35개, 페이지 RSC 의 `components.schemas` 에서 뽑음) · `payload-check.ts`(앱이 만들 수 있는 요청 9,960가지를
+- **시험**: `tests/harness/atlas/` — `schemas.json`(모델 페이지의 원본 Input 스키마 — 12/9 29개 + 12/14 MiniMax 6개 + 27/1/2 Muse 2개 = 37개, 페이지 RSC 의 `components.schemas` 에서 뽑음 · Muse 는 `static.atlascloud.ai/model/schema/<id>.json`) · `payload-check.ts`(앱이 만들 수 있는 요청 1만여 가지를
   원본 스키마에 대 봄 · 응답 바꾸기 · 태그) · `e2e.mjs`(개인판 앱 + 가짜 Atlas(`fakes/byteplus.mjs` — 스키마를 어기면 400) — 키 · 토글 클릭 · 모드별 요청 ·
   초안 → 본편 버튼 · 응답 두 모양 · 1039 · 402 · 취소 없음 · 길을 바꿔도 끝남 · 썸네일). verify.mjs 가 늘 돌린다(`atlas` · `atlas-e2e`). 개인판 시험 실행기 `fakes/app-personal.cjs`.
   12/9 오후 더한 것(3-13~3-17): @이름 어셋(라이브러리 사진도 R2 주소 · MAGI-2 는 `@Image2 @Image3` 띄어 씀) · 'URL / Asset ID로 추가' 칸이 Atlas 길에서 숨고
@@ -1540,7 +1550,7 @@ FLUX(§5-14)와 같은 짜임이다 — 화면은 시댄스 보내기 길을 그
 - **시트**: `usage_sec` 길, `provider:'meta'` · 만든 초(답의 `seconds`) · 넣은 영상의 초(맞춘 뒤 잰 값). 단가가 그 둘뿐이라 더 싣는 칸이 없다. ★ **트래커(GAS)가 `meta` 를 받도록 먼저 바꾼 뒤 배포한다**(§5-14 와 같은 까닭). 같은 `task_id` 는 거를 것.
 - **키**: 게이트웨이 `PC_SEEDANCE_META_KEY[__<팀>]` → PC 의 `SEEDANCE_META_KEY`. 넣는 스크립트 `worker/setup-meta-keys.mjs`(**26.12.25 에 15팀 넣음** — AFX · T10 은 키가 없다. 영상 목록 조회로 15개 모두 200). 키가 있는 팀에만 보인다(`/api/team` 의 `meta` → `metaOn`).
   `SEEDANCE_META_BASE` 는 시험의 `http://127.0.0.1:<포트>` 만 받고 설치본은 지운다.
-- **개인판**: 회사 키를 지우고 '내 키' 의 본인 Meta 키만. 넣을 때 만든 영상 목록을 하나 조회해 확인한다(만들지 않음). 원천 길에서만 — Atlas 길이면 숨고 서버도 막는다. 영상은 30일 안이면 언제든 서버가 받아 준다.
+- **개인판**: 회사 키를 지우고 '내 키' 의 본인 Meta 키만. 넣을 때 만든 영상 목록을 하나 조회해 확인한다(만들지 않음). Atlas 길이면 이 키는 쉬고 Atlas 키로 나간다(27.1.2~, §5-10 — 이어 만들기만 없음). 메타 직통 만들기는 원천 길에서만(서버가 409). 영상은 30일 안이면 언제든 서버가 받아 준다.
 - **약관(쓰기 전에 확인)**: 18세 이상 · 워터마크와 출처 표시를 지우지 않음 · 막힌 지역 있음 · **외부에 모델을 되파는 용도 금지**(허가 필요). 이 앱은 회사 안에서 쓰는 도구라 넣었다.
 - **시험**: `mt-payload`(요청 조합을 문서 규칙에 대 봄 · 영상 맞춤을 정말 돌림) · `cases/meta`(앱을 띄워 끝까지) · `fakes/muse-fake.mjs`(넣은 영상을 받아 `ffprobe` 로 잰다) · 개인판 `minimax/e2e-personal.mjs` 9 절.
 - **같이 고친 것(모든 회사)**: ① 비율을 원본에 맞추는 모드에서 저장된 `adaptive` 를 새 모델의 비율로 바꿔 '비율이 바뀜' 으로 알리고 동시 생성까지 막던 것(`store.ts settingsForModel` 의 srcRatio) ·

@@ -19,7 +19,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { MODEL_GRANTS, FOUR_K_GRANTS, brandOf } from './src/lib/model-access';
 import { AgentInputError, agentText, findPowerShellObject, kindOf, AGENT_LIMITS, POWERSHELL_HINT } from './src/lib/agent-input';
 import { PERSONAL_BILLING } from './src/lib/edition';
-import { atlasModelAllowed, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
+import { atlasModelAllowed, isAtlasMuse, appModelOfAtlas, atlasNormalize, atlasPrediction, isAtlasTaskId, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE, ATLAS_DRAFT_COMPLETE } from './src/lib/atlas';
 import { MM_MODEL_RE, MM_TASK_RE, MM_KEEP_MS, mmNormalize, mmErrorOf, mmNotFound, mmCreateCharged, mmResultHostOk, type MmUsage } from './src/lib/minimax';
 import { KL_MODEL_RE, KL_TASK_RE, KL_KEEP_MS, KL_BASE_DEFAULT, klSoonName, klSoonText, klOpenFrom, klKindOk, klNormalize, klErrorOf, klCreateCharged, klResultHostOk, type KlReq } from './src/lib/kling';
 import { FL_MODEL_RE, FL_TASK_RE, FL_BASE_DEFAULT, FL_PATH, FL_KEEP_MS, FL_URL_MS, flHostOk, flPollUrlOk, flSendBody, flNormalize, flHasStatus, flNotFound, flLost, FL_STALE_MS, flFailTrusted, flErrorMessage, flKeyBad, flCreateCharged, type FlReq } from './src/lib/flux';
@@ -639,7 +639,9 @@ let mmRefreshAt = 0;
 const mmUrlTask = new Map<string, string>();   // 결과 주소(쿼리 뺌) → 작업 번호. 자동 다운로드(/api/download?url=)가 죽은 주소를 받을 때 쓴다(이 실행 안)
 const urlKeyOf = (u: string) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return ''; } };
 const mmEndLogged = new Set<string>();   // '[MiniMax] 끝' 로그를 한 번만(이 실행 안)
-const isMmTask = (id: string, hint?: unknown) => MM_TASK_RE.test(id) && (taskToProject.get(id)?.provider === 'minimax' || hint === 'minimax');
+// hint 는 카드의 모델에서 온 이름이라 Atlas 로 만든 MiniMax · Muse 카드(번호 atlas-…)도 'minimax' · 'meta' 로 온다 — 그 번호는 그 회사 것이 아니다(27.1.2~, 아래 isMtTask 도).
+// 예전엔 MiniMax 에 물어보고 '주소가 만료됐다' 고 답해 개인판에서 Atlas 로 만든 MiniMax 영상을 받기 버튼으로 못 받았다.
+const isMmTask = (id: string, hint?: unknown) => MM_TASK_RE.test(id) && !isAtlasTaskId(id) && (taskToProject.get(id)?.provider === 'minimax' || hint === 'minimax');
 async function mmQuery(taskId: string, timeoutMs: number): Promise<MmQ> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
@@ -842,7 +844,7 @@ let mtRefreshAt = 0, mtHoldUntil = 0;
 const mtEndLogged = new Set<string>();
 const mtSeenAt = new Map<string, number>();    // 성공을 처음 본 때(이 실행 안) — 답에 끝난 시각이 없을 때만 쓴다
 const mtMissAt = new Map<string, number>();    // '없는 작업' 이라는 답을 처음 본 때(이 실행 안)
-const isMtTask = (id: string, hint?: unknown) => MT_TASK_RE.test(id) && (taskToProject.get(id)?.provider === 'meta' || hint === 'meta');
+const isMtTask = (id: string, hint?: unknown) => MT_TASK_RE.test(id) && !isAtlasTaskId(id) && (taskToProject.get(id)?.provider === 'meta' || hint === 'meta');
 const mtHold = (r: Response) => {
   const s = Number(r.headers.get('retry-after'));
   mtHoldUntil = Math.max(mtHoldUntil, Date.now() + Math.min(120, Math.max(5, Number.isFinite(s) && s > 0 ? s : 30)) * 1000);
@@ -4927,6 +4929,20 @@ async function startServer() {
       return out;
     } finally { for (const v of vids) if (v.temp) fs.promises.unlink(v.file).catch(() => { /* 없음 */ }); }
   }
+  /** 보내기 직전 맞추기 — 메타 직통과 개인판 Atlas 길(27.1.2~)이 같이 쓴다. 못 맞추면 여기서 까닭을 답하고 null(요청이 나가지 않았으니 과금 없음).
+   *  맞춘 사본은 이 요청이 끝날 때까지 붙잡는다 — 영상이 여럿이고 줄이 길면 앞의 것이 10분(MT_FIT_KEEP_MS)을 넘겨 보내기 전에 지워질 수 있다. */
+  async function mtFitForSend(res: express.Response, videos: string[], follow: boolean): Promise<{ fits: MtFit[]; letGo: () => void } | null> {
+    const rid = crypto.randomBytes(6).toString('hex'), held: string[] = [];
+    const letGo = () => { for (const h of held.splice(0)) releaseR2(h, true); };
+    res.once('close', letGo);
+    try { return { fits: await mtFitAll(videos, follow, (u) => { const h = `mtreq:${rid}:${held.length}`; held.push(h); holdR2(h, [u]); }), letGo }; }
+    catch (e: any) {
+      const mine = e instanceof MtRefuse;
+      console.warn(`[Meta] 영상 맞추기 ${mine ? '거절' : '실패'}: ${String(e?.message || e).replace(/https?:\/\/\S+/g, '(주소)').slice(0, 200)}`);
+      res.status(mine ? 400 : 500).json({ error: { code: mine ? 'bad_video' : 'fit_failed', message: mine ? e.message : '넣은 영상을 Muse Video 2 규격(720p 크기 · 24fps)으로 맞추지 못했어요 — mp4 로 다시 저장해 넣어 주세요. 보내지 않아 과금이 없어요.' }, charged: 'none' });
+      return null;
+    }
+  }
   app.post('/api/meta/tasks', async (req, res) => {
     const psIn = findPowerShellObject(req.body);
     if (psIn) return res.status(400).json({ error: { message: `${psIn} 칸이 PowerShell 객체입니다 — 글자로 보내 주세요. ${POWERSHELL_HINT}`, code: 'powershell_object' }, charged: 'none' });
@@ -4941,17 +4957,9 @@ async function startServer() {
     const gate = await billingGate(billingProject, billingProjectId, model, '720p');
     if (gate) return res.status(gate.status).json({ error: { message: gate.message }, charged: 'none' });
     // 보내기 전에 넣은 영상을 규격에 맞춘다 — 여기서 멈추면 요청이 나가지 않았으니 과금이 없다.
-    // 맞춘 사본은 이 요청이 끝날 때까지 붙잡는다 — 영상이 여럿이고 줄이 길면 앞의 것이 10분(MT_FIT_KEEP_MS)을 넘겨 보내기 전에 지워질 수 있다.
-    const rid = crypto.randomBytes(6).toString('hex'), held: string[] = [];
-    const letGo = () => { for (const h of held.splice(0)) releaseR2(h, true); };
-    res.once('close', letGo);
-    let fits: MtFit[] = [];
-    try { fits = await mtFitAll(made.videos || [], !!made.follow, (u) => { const h = `mtreq:${rid}:${held.length}`; held.push(h); holdR2(h, [u]); }); }
-    catch (e: any) {
-      const mine = e instanceof MtRefuse;
-      console.warn(`[Meta] 영상 맞추기 ${mine ? '거절' : '실패'}: ${String(e?.message || e).replace(/https?:\/\/\S+/g, '(주소)').slice(0, 200)}`);
-      return res.status(mine ? 400 : 500).json({ error: { code: mine ? 'bad_video' : 'fit_failed', message: mine ? e.message : '넣은 영상을 Muse Video 2 규격(720p 크기 · 24fps)으로 맞추지 못했어요 — mp4 로 다시 저장해 넣어 주세요. 보내지 않아 과금이 없어요.' }, charged: 'none' });
-    }
+    const fit = await mtFitForSend(res, made.videos || [], !!made.follow);
+    if (!fit) return;
+    const { fits, letGo } = fit;
     const fin = mtFinish(made.send, !!made.follow, fits);
     if (!fin.send || !fin.req) return res.status(400).json({ error: { code: 'bad_request', message: fin.error || 'Muse Video 2 로 보낼 수 없는 요청이에요.' }, charged: 'none' });
     const send = fin.send, mt: MtReq = fin.req;
@@ -5226,6 +5234,24 @@ async function startServer() {
       const d = q.ok ? atlasPrediction(q.json)?.draft_id : undefined;
       if (typeof d === 'string' && ATLAS_PID_RE.test(d)) send.draft_id = d;
     }
+    // Muse Video 2(27.1.2~) — 넣는 영상은 Atlas 도 메타와 같이 정확한 크기 · 24fps 만 받는다. 메타 직통과 같은 맞춤을 거치고, 비율 'auto'(편집)는 맞춘 영상의 비율로 적는다.
+    const museSrc: string[] = [];
+    if (isAtlasMuse(model)) {
+      const list = send.reference_videos, follow = send.aspect_ratio === 'auto';
+      if (list !== undefined && (!Array.isArray(list) || list.some((u: unknown) => typeof u !== 'string'))) return res.status(400).json({ error: { code: 'bad_request', message: '레퍼런스 모양이 맞지 않아요.' }, charged: 'none' });
+      museSrc.push(...(list || []));
+      if (follow && museSrc.length !== 1) return res.status(400).json({ error: { code: 'bad_request', message: '비율을 따를 영상 하나가 있어야 해요.' }, charged: 'none' });
+      if (museSrc.length) {
+        const fit = await mtFitForSend(res, museSrc, follow);
+        if (!fit) return;
+        const fin = mtFinish({ duration: send.duration, ratio: send.aspect_ratio, reference_videos: [] }, follow, fit.fits);
+        if (!fin.send) return res.status(400).json({ error: { code: 'bad_request', message: fin.error || 'Muse Video 2 로 보낼 수 없는 요청이에요.' }, charged: 'none' });
+        send.reference_videos = fit.fits.map(f => f.url);
+        send.aspect_ratio = fin.send.ratio;
+        // 맞추는 동안 카드를 지웠거나 창을 새로 고쳤다 — 받을 카드가 없으니 보내지 않는다(메타 직통과 같음). 여기부터 만들기 요청까지 await 를 넣지 말 것.
+        if (res.destroyed) { fit.letGo(); console.log('[Atlas] 영상을 맞추는 사이 화면이 요청을 끊어 보내지 않음(과금 없음)'); return; }
+      }
+    }
     try {
       const create = () => fetchUnlessSent(() => fetch(`${atlasBase()}/api/v1/model/generateVideo`, {
         method: 'POST',
@@ -5268,6 +5294,7 @@ async function startServer() {
         else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x, d + 1);
       };
       walk(send);
+      urls.push(...museSrc);   // 맞추기 전 원본도 이 작업이 끝날 때 지운다(Muse)
       const keys = [...new Set(urls.filter(u => isR2Url(u)).map(u => extractR2Key(u)).filter((k): k is string => !!k))];
       if (keys.length) {
         taskToR2Keys.set(taskId, keys);

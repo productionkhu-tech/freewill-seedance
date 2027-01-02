@@ -6,7 +6,8 @@ import crypto from 'node:crypto';
 import { mmInvalid } from './minimax-rules.mjs';
 import { klingRoute } from './kling-fake.mjs';
 import { fluxRoute } from './flux-fake.mjs';
-import { museRoute } from './muse-fake.mjs';
+import { museRoute, videoInfo } from './muse-fake.mjs';
+import { museVideosInvalid } from './muse-rules.mjs';
 const DIR = process.env.FAKE_CLIPS;   // 결과 영상(fixtures 가 만든다)
 const FAKE_PORT = Number(process.env.FAKE_PORT || 3946);   // 슬롯(병렬 시험, 11/24)
 const state = { delayMs: 3500, queue: [], tasks: {}, n: 0, seen: [] };
@@ -60,6 +61,7 @@ function atlasInvalid(p) {
   const sch = ATLAS_SCHEMAS[String(p && p.model)];
   if (!sch) return `model ${p && p.model} not found`;
   for (const r of sch.required || []) if (p[r] === undefined || p[r] === '') return `${r} is required`;
+  if (sch.anyOf && !sch.anyOf.some((a) => (a.required || []).every((r) => p[r]?.length > 0))) return 'at least one reference is required';
   for (const [k, v] of Object.entries(p)) {
     const s = sch.properties[k];
     if (!s) return `unknown field ${k}`;
@@ -213,7 +215,14 @@ const server = http.createServer(async (req, res) => {
       if (state.atlas402 > 0) { state.atlas402--; return send(res, 402, { code: 402, msg: 'insufficient balance', request_id: 'fake' }); }
       if (state.atlas429 > 0) { state.atlas429--; return send(res, 429, { code: 429, msg: 'rate limit', request_id: 'fake' }); }
       if (state.atlas5xx > 0) { state.atlas5xx--; return send(res, 500, { code: 500, msg: 'internal error', request_id: 'fake' }); }
-      const why = atlasInvalid(p);
+      let why = atlasInvalid(p);
+      // Muse Video 2(27.1.2~) — 넣은 영상을 정말 받아 재고 메타와 같은 규칙(24fps · 여섯 크기 · 4초 · 30초)에 댄다. 안 넣은 번호(@Image3)는 진짜처럼 거절하지 않는다(문서: 만들어 청구한다).
+      if (!why && /^meta\/muse-video-2\//.test(p.model)) {
+        const videos = await Promise.all((p.reference_videos || []).map((x) => videoInfo(x, { fs, path, crypto })));
+        (state.atlasMuse ||= []).push({ prompt: p.prompt, videos });
+        const dead = videos.find((v) => v.error);
+        why = dead ? `reference_videos: ${dead.error}` : museVideosInvalid(videos, { ratio: p.aspect_ratio })?.error.message || '';
+      }
       if (why) return send(res, 400, { code: 400, msg: why, request_id: 'fake' });
       // state.atlasBodyCode — HTTP 200 인데 몸통 code 가 플랫폼 오류(예: 1039)이고 작업 번호가 없다(한 번)
       if (state.atlasBodyCode) { const c = state.atlasBodyCode; state.atlasBodyCode = 0; return send(res, 200, { code: c, msg: 'Input rejected by content moderation', request_id: 'fake' }); }
@@ -248,7 +257,7 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 404, { code: 404, msg: 'not found' });
   }
-  if (u.pathname === '/__atlas') return send(res, 200, { seen: state.atlasSeen || [] });
+  if (u.pathname === '/__atlas') return send(res, 200, { seen: state.atlasSeen || [], muse: state.atlasMuse || [] });
   // ── 가짜 MiniMax(26.12.12~) — 문서 규칙(fakes/minimax-rules.mjs)을 어기면 400 + 코드 2013. 키는 'Bearer mm-test…' 만(아니면 401 · 1004).
   //   만들기 → queued(mmPendMs) → running(mmRunMs) → succeeded. 프롬프트 MMFAIL → failed(1027 결과 검수) · MMPEND → 2분 queued.
   //   결과 주소는 조회할 때마다 새로 — 만료 시각(exp)이 지나면 403(서명 만료 흉내). state.mmUrlTtlMs(기본 60초) · state.mmExpireFirst 면 그 작업의 첫 주소는 이미 죽어 있다.

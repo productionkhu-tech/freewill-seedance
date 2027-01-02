@@ -14,6 +14,7 @@ import { portsOf } from '../lib/ports.mjs';
 import { REPO, HARNESS } from '../lib/app.mjs';
 
 const P = portsOf(Number(process.env.HARNESS_SLOT || 9));
+const APP = process.env.HARNESS_APP_REPO || REPO;   // 띄울 앱 코드 — break-check 가 일부러 망가뜨린 사본을 넘긴다(27.1.2~)
 const at = (n) => `http://127.0.0.1:${n}`;
 const API = at(P.app), FAKE = at(P.fake);
 makeFixtures();
@@ -23,7 +24,7 @@ const R = (f) => path.join(FIX, f);
 const procs = [];
 const launch = (name, exe, args, env) => {
   const out = fs.openSync(path.join(LOG, `${name}.log`), 'w');
-  const c = spawn(exe, args, { cwd: REPO, env, stdio: ['ignore', out, out], windowsHide: true });
+  const c = spawn(exe, args, { cwd: APP, env, stdio: ['ignore', out, out], windowsHide: true });
   c.on('error', () => {}); procs.push(c); return c;
 };
 // 끝낼 때: 우리가 켠 것(나무째)만. 앱이 먼저 죽어 서버가 남으면 그 포트를 쥔 node 중 명령줄에 이 시험 폴더가 있는 것만.
@@ -47,7 +48,7 @@ const bin = path.join(ROOT, 'bin'); fs.mkdirSync(bin, { recursive: true });
 // ★ 경로를 파일에 적지 않는다 — cmd 는 .cmd 를 OEM 코드 페이지로 읽어 한글 경로가 깨진다(12/9 '모듈을 못 찾음'). 환경변수 %REPO% 로 넘긴다(lib/app.mjs 와 같음).
 fs.writeFileSync(path.join(bin, 'npx.cmd'), ['@"%FW_NODE%" "%REPO%', 'node_modules', 'tsx', 'dist', 'cli.mjs" %2 %3 %4'].join(String.fromCharCode(92)) + '\r\n');
 const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') || 'Path';
-const appEnv = { ...process.env, REPO, HARNESS_ROOT: ROOT, HARNESS_FAKE: FAKE, HARNESS_APP_PORT: String(P.app), HARNESS_HOOK_PORT: String(P.hook), HARNESS_CDP_PORT: String(P.cdp), DISABLE_HMR: 'true', FW_NODE: process.execPath, [pathKey]: `${bin}${path.delimiter}${process.env[pathKey] || ''}` };
+const appEnv = { ...process.env, REPO: APP, HARNESS_ROOT: ROOT, HARNESS_FAKE: FAKE, HARNESS_APP_PORT: String(P.app), HARNESS_HOOK_PORT: String(P.hook), HARNESS_CDP_PORT: String(P.cdp), DISABLE_HMR: 'true', FW_NODE: process.execPath, [pathKey]: `${bin}${path.delimiter}${process.env[pathKey] || ''}` };
 delete appEnv.ELECTRON_RUN_AS_NODE;
 const ELECTRON = path.join(REPO, 'node_modules', 'electron', 'dist', 'electron.exe');
 let appProc = launch('app', ELECTRON, [path.join(HARNESS, 'fakes', 'app-personal.cjs')], appEnv);
@@ -572,6 +573,84 @@ try {
   ok('3-25(마) 원천 길: MiniMax 키 없음 → 숨김 · Highspeed 480p · 768p · 4~15초 · 소리 켬/끔 · 레퍼런스 adaptive 있음(예전 그대로)',
     mmDirect.allowed === false && JSON.stringify(mmDirect.hsRes) === '["480p","768p"]' && JSON.stringify(mmDirect.hsDur) === '[4,15]' && mmDirect.audio === false && mmDirect.hsRefAdaptive === true, mmDirect);
   await clickRoute('atlas'); await routeIs('atlas');
+
+  // 3-26 Muse Video 2 를 Atlas 로(27.1.2~) — Meta 키 없이 Atlas 키 하나로 · 넣는 영상은 서버가 맞춰 보냄(가짜 Atlas 가 받아 재 본다) · 이어 만들기는 없음 · 받기는 Atlas 주소로
+  const MV = 'muse-video-2.0';
+  const museOf = async (tag) => ((await (await fetch(FAKE + '/__atlas')).json()).muse || []).filter((x) => String(x.prompt || '').includes(tag));
+  const clip = (f, size, fps, sec, more = []) => { const out = path.join(ROOT, f); execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=${size}:r=${fps}:d=${sec}`, ...more, '-c:v', 'libx264', '-g', '24', '-pix_fmt', 'yuv420p', out]); return out; };
+  const cHd = await cacheOf(clip('mu-hd30.mp4', '1920x1080', 30, 5, ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=5', '-c:a', 'aac']), 'mu-hd30.mp4'), cVert = await cacheOf(clip('mu-vert.mov', '1080x1920', 60, 6.4), 'mu-vert.mov');
+  const c2s = await cacheOf(clip('mu-2s.mp4', '1280x720', 24, 2), 'mu-2s.mp4'), cLong = await cacheOf(clip('mu-long.mp4', '1920x1080', 30, 25), 'mu-long.mp4');
+  const measured = () => waitFor(() => S(`return S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).assets.filter(a => a.type !== 'image_url').every(a => Number(a.durationSec) > 0);`), (v) => v === true, 15000);
+  const exact = (v, w0, h0) => !!v && v.width === w0 && v.height === h0 && Math.abs(v.fps - 24) < 0.001 && !v.rotate;
+  const see = await S(`return JSON.stringify({ meta: S.getState().metaOn, on: M.isModelAllowed('${MV}', { billingProjectKey: '', billingProjects: [] }), modes: M.modelModes('${MV}') });`).then(JSON.parse);
+  ok('3-26 Atlas 길: Meta 키가 없어도 Muse 가 보임 · 모드 셋(이어 만들기 없음)', see.meta === false && see.on === true && see.modes.join() === 'text_to_video,multimodal_reference,edit_video', see);
+  // (가) 글 → 영상
+  await clear(); await setS({ model: MV, mode: 'text_to_video', resolution: '720p', ratio: '21:9', duration: 4 });
+  w = await send('AT-MU1 바닷가의 여우');
+  const mu1 = (await waitFor(() => req('AT-MU1'), (r) => r.length >= 1, 20000))[0];
+  ok('3-26(가) 글→영상: meta/muse-video-2/text-to-video · 4초 · 21:9 · 다른 칸 없음', mu1 && mu1.model === 'meta/muse-video-2/text-to-video' && mu1.duration === 4 && mu1.aspect_ratio === '21:9' && keysOf(mu1) === 'aspect_ratio,duration,model,prompt', { mu1, w });
+  const mu1c = (await settle('AT-MU1'))[0];
+  ok('3-26(가) 카드 성공 · atlas- 번호 · 영상 주소는 Atlas 것', mu1c?.st === 'succeeded' && mu1c.task.startsWith('atlas-') && mu1c.via === 'atlas' && mu1c.video.startsWith(FAKE + '/v/'), mu1c);
+  // (나) 레퍼런스 — 1080p 30fps 를 1280x720 24fps 로 맞춰 보낸다 · 태그
+  await clear(); await setS({ model: MV, mode: 'multimodal_reference', resolution: '720p', ratio: '9:16', duration: 7 });
+  await add('image_url', 'reference_image', cA, 'a.png'); await add('video_url', 'reference_video', cHd, 'mu-hd30.mp4'); await add('audio_url', 'reference_audio', cAu, 'a.wav'); await measured();
+  const puts0 = (await (await fetch(FAKE + '/__puts')).json()).length;
+  w = await send('AT-MU2 [Image 1]이 [Video 1] 처럼 걷고 [Audio 1] 이 깔린다');
+  const mu2 = (await waitFor(() => req('AT-MU2'), (r) => r.length >= 1, 60000))[0], mu2v = (await waitFor(() => museOf('AT-MU2'), (r) => r.length >= 1, 20000))[0];
+  ok('3-26(나) 레퍼런스: 이미지 · 영상 · 오디오 주소 목록 · @Image1 태그 · 9:16 · 7초', mu2 && mu2.model === 'meta/muse-video-2/reference-to-video' && keysOf(mu2) === 'aspect_ratio,duration,model,prompt,reference_audios,reference_images,reference_videos'
+    && mu2.reference_images.length === 1 && mu2.reference_audios.length === 1 && mu2.aspect_ratio === '9:16' && mu2.duration === 7 && /@Image1이 @Video1 처럼 걷고 @Audio1 이/.test(mu2.prompt), { mu2: mu2 && { ...mu2, reference_videos: mu2.reference_videos?.length }, w });
+  ok('3-26(나) 넣은 영상이 1280x720 · 24fps 로 나감(1080p 30fps 원본 → 맞춤)', mu2v?.videos.length === 1 && exact(mu2v.videos[0], 1280, 720) && Math.abs(mu2v.videos[0].sec - 5) < 0.2, mu2v?.videos);
+  const mu2c = (await settle('AT-MU2'))[0];
+  ok('3-26(나) 카드 성공', mu2c?.st === 'succeeded', mu2c);
+  // 이 요청 동안 올라간 것 넷 = 이미지 · 오디오 · 영상 원본 · 맞춘 사본. 앞의 셋은 끝나면 지우고, 맞춘 사본은 10분 기억했다가 지운다(×N · 다시 보내기가 또 만들지 않게 — MT_FIT_KEEP_MS).
+  const put2 = (await (await fetch(FAKE + '/__puts')).json()).slice(puts0).map((p) => decodeURIComponent(p.path)), fit2 = mu2 ? decodeURIComponent(new URL(mu2.reference_videos[0]).pathname) : '';
+  const gone2 = await waitFor(async () => (await (await fetch(FAKE + '/__dels')).json()), (d) => put2.every((k) => k === fit2 || d.includes(k)), 20000);
+  ok('3-26(나) 끝나면 R2 의 레퍼런스 원본을 지움(맞추기 전 영상까지 · 맞춘 사본은 10분 뒤)', put2.length === 4 && put2.includes(fit2) && put2.every((k) => k === fit2 || gone2.includes(k)), { put2, fit2, gone: gone2?.slice(-6) });
+  // (다) 편집 — 비율 · 길이는 원본을 따른다(세로 60fps 6.4초 → 9:16 · 24fps · 정수 초)
+  await clear(); await setS({ model: MV, mode: 'edit_video', resolution: '720p', ratio: '16:9', duration: 12 }); await add('video_url', 'reference_video', cVert, 'mu-vert.mov'); await measured();
+  w = await send('AT-MU3 [Video 1] 의 하늘을 노을로 바꾼다');
+  const mu3 = (await waitFor(() => req('AT-MU3'), (r) => r.length >= 1, 60000))[0], mu3v = (await waitFor(() => museOf('AT-MU3'), (r) => r.length >= 1, 20000))[0];
+  const mu3c = (await settle('AT-MU3'))[0], mu3u = await usedOf('AT-MU3');
+  ok('3-26(다) 편집: reference-to-video · 비율 9:16(원본) · 원본에 맞춘 초 · 720x1280 24fps 로 맞춤', mu3 && mu3.model === 'meta/muse-video-2/reference-to-video' && mu3.aspect_ratio === '9:16' && [6, 7].includes(mu3.duration) && exact(mu3v?.videos[0], 720, 1280), { mu3: mu3 && { ...mu3, reference_videos: mu3.reference_videos?.length }, v: mu3v?.videos, w });
+  ok('3-26(다) 카드 성공 · 기록은 실제로 나간 초 · 원본 비율', mu3c?.st === 'succeeded' && mu3u?.duration === mu3?.duration && mu3u?.ratio === 'adaptive', { st: mu3c?.st, mu3u });
+  // (라) 원천 길에서 골라 둔 이어 만들기가 남아 있음 → 칸 · 안내 · 보내기 막음(첫 모드를 고른 것처럼 보이지 않게)
+  await setS({ model: MV, mode: 'extend_video' });
+  const why4 = await waitFor(() => main.ev(`document.querySelector('[data-mode-route]')?.textContent || ''`), (v) => /Atlas Cloud/.test(v), 10000);
+  const box4 = await main.ev(`document.querySelector('[data-mode-route]')?.parentElement?.textContent || ''`);
+  w = await send('AT-MU4 이어서');
+  ok('3-26(라) 이어 만들기: 칸에 "사용 불가" · 까닭 · 안 나감', /Extend Video \(사용 불가\)/.test(box4) && /원천 API/.test(why4) && w.some((m) => /Atlas Cloud 에 없어요/.test(m)) && (await req('AT-MU4')).length === 0, { box4: box4.slice(0, 200), w });
+  // (마) 안 넣은 번호 · 2초 영상 → 안 나감(Atlas 는 번호가 틀려도 만들어 청구한다)
+  await clear(); await setS({ model: MV, mode: 'multimodal_reference', ratio: '16:9', duration: 5 }); await add('image_url', 'reference_image', cA, 'a.png');
+  const w5 = await send('AT-MU5 [Image 1] 과 @Image3'), c5 = await cards('AT-MU5');
+  ok('3-26(마) 안 넣은 번호를 부름 → 안 나감 · 까닭', (await req('AT-MU5')).length === 0 && /@Image3/.test(JSON.stringify([w5, c5.map((c) => c.err)])), { w5, c5 });
+  await clear(); await add('video_url', 'reference_video', c2s, 'mu-2s.mp4'); await measured();
+  const w6 = await send('AT-MU6 [Video 1] 처럼'), c6 = await cards('AT-MU6');
+  ok('3-26(마) 2초 영상 → 안 나감 · 4초부터', (await req('AT-MU6')).length === 0 && /4/.test(JSON.stringify([w6, c6.map((c) => c.err)])), { w6, c6 });
+  // (바) 서버만 두드려도 — 짧은 영상 · 따를 영상 없는 'auto' · 없는 작업 이름은 과금 없이 거절
+  const srvMu = (b) => post('/api/atlas/tasks', { prompt: 'AT-MU7 x', duration: 5, aspect_ratio: '16:9', model: 'meta/muse-video-2/reference-to-video', ...b });
+  const put2s = await (async () => { const f = clip('mu-3s.mp4', '1280x720', 24, 3); const r = await fetch(FAKE + '/fake/refs/mu-3s.mp4', { method: 'PUT', body: fs.readFileSync(f) }); return r.ok ? FAKE + '/fake/refs/mu-3s.mp4' : ''; })();
+  const s1 = await srvMu({ reference_videos: [put2s] }), s2 = await srvMu({ reference_images: [put2s], aspect_ratio: 'auto' }), s3 = await srvMu({ reference_videos: put2s }), n7 = (await req('AT-MU7')).length, s4 = await srvMu({ model: 'meta/muse-video-2/video-extend' });
+  ok('3-26(바) 서버: 3초 영상 · 영상 없는 auto · 목록이 아닌 영상 → 400 · 과금 없음 · Atlas 에 안 나감', [s1, s2, s3].every((r) => r.st === 400 && r.j?.charged === 'none') && /4초/.test(s1.j.error.message) && n7 === 0, { s1, s2, s3, n7 });
+  ok('3-26(바) 없는 작업(video-extend)은 Atlas 가 거절 · 과금 없음', s4.st === 400 && s4.j?.charged === 'none', s4);
+  // (사) 맞추는 사이 카드를 지움 → 보내지 않는다(받을 카드가 없는데 과금만 된다)
+  await clear(); await setS({ model: MV, mode: 'multimodal_reference', ratio: '16:9', duration: 5 }); await add('video_url', 'reference_video', cLong, 'mu-long.mp4'); await measured();
+  await S(`const pr = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}); window.__p26 = R.sendRequest({ projectId: pr.id, promptHtml: 'AT-MU8 [Video 1] 처럼', settings: pr.settings, assets: pr.assets }, { warn: () => {} }); return 1;`);
+  const d8 = await waitFor(() => cards('AT-MU8'), (c) => c.length === 1, 20000, 100); await sleep(700); const d8n = (await req('AT-MU8')).length;
+  await S(`S.getState().deleteMessage(${JSON.stringify(pid)}, ${JSON.stringify(d8[0]?.id || '')}); return 1;`);
+  await main.ev(`(async () => { await window.__p26; return 1; })()`);
+  const s8 = await srvMu({ prompt: 'AT-MU9 @Video1', reference_videos: [await (async () => { await fetch(FAKE + '/fake/refs/mu-again.mp4', { method: 'PUT', body: fs.readFileSync(path.join(ROOT, 'mu-long.mp4')) }); return FAKE + '/fake/refs/mu-again.mp4'; })()] });
+  ok('3-26(사) 맞추는 사이 카드를 지움 → Atlas 로 보내지 않음 · 다음 요청은 나감', d8.length === 1 && d8n === 0 && (await req('AT-MU8')).length === 0 && s8.st === 200, { card: d8.length, before: d8n, after: (await req('AT-MU8')).length, s8 });
+  // (아) 받기 — Atlas 로 만든 카드는 어느 회사 모델이든 Atlas 주소로(14일). 예전엔 MiniMax 카드가 MiniMax 에 물어보는 길로 가 못 받았다.
+  const getIt = async (c) => { await S(`const C = await import('/src/components/ChatArea.tsx'); await C.downloadClip(${JSON.stringify(c.id)}, ${JSON.stringify(c.video)}, ${JSON.stringify(c.task)}); return 1;`);
+    return waitFor(() => S(`const m = S.getState().projects.find(x => x.id === ${JSON.stringify(pid)}).messages.find(x => x.id === ${JSON.stringify(c.id)}); return m?.downloadedPath || '';`), (v) => !!v, 15000); };
+  const gotMu = mu1c ? await getIt(mu1c) : '', gotMm = mm1c ? await getIt(mm1c) : '';
+  const sizeOf = (f) => { try { return fs.statSync(f).size; } catch { return 0; } };
+  ok('3-26(아) 받기 버튼: Muse · MiniMax(Atlas 로 만든 것) 모두 파일로 받아짐', [gotMu, gotMm].every((f) => f.startsWith(path.join(ROOT, 'downloads')) && sizeOf(f) > 1000), { gotMu, gotMm });
+  const keep = await S(`const C = await import('/src/components/ChatArea.tsx'); const a = (days, taskId) => C.originMaybeAlive({ endTime: Date.now() - days * 86400e3, taskId, usedSettings: { model: '${MV}' } }); return [a(12, 'atlas-x'), a(14, 'atlas-x'), a(20, 'video_x')].join();`);
+  ok('3-26(아) 받을 수 있는 기간: Atlas 카드는 14일 · 메타 직통 카드는 30일', keep === 'true,false,true', keep);
+  const med = await Promise.all([[mu1c, 'meta'], [mm1c, 'minimax']].map(async ([c, p]) => { const r = await fetch(`${API}/api/media/${c?.task}?provider=${p}&ext=.mp4`); return `${r.status} ${r.headers.get('content-type') || ''} ${r.ok ? '' : (await r.json().catch(() => ({}))).code}`; }));
+  ok('3-26(아) /api/media: Atlas 번호를 메타 · MiniMax 에 묻지 않음("주소가 만료" 라고 하지 않음)', med.every((x) => !/url_expired/.test(x)), med);
+  await clear();
 
   // 3-11 Atlas 키를 지우면 보내지 않는다(이유 · '내 키')
   await post('/api/personal/keys', { clear: ['atlas'] });

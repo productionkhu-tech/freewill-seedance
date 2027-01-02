@@ -1238,12 +1238,13 @@ async function capturePoster(video: HTMLVideoElement, m: { taskId?: string; used
  */
 export function originMaybeAlive(m: { endTime?: number; timestamp?: number; taskId?: string; usedSettings?: { model?: string } }): boolean {
   const at = m.endTime || m.timestamp || 0;
+  // Atlas Cloud 결과(작업 번호 atlas-…, 개인판 26.12.9~)는 만든 때부터 14일 남는다(Atlas 문서 data-retention) — 하루 여유를 둔 13일. 모델의 회사와 상관없다(Muse 도 — 27.1.2~).
+  if (isAtlasTaskId(m.taskId)) return at > 0 && Date.now() - at < ATLAS_MEDIA_KEEP_MS;
   // FLUX(26.12.25~) 결과 주소는 1시간뿐이다 — 그 뒤에는 서버(/api/media)가 보관본이나 새 주소로.
   if (modelProvider(m.usedSettings?.model || '') === 'bfl') return at > 0 && Date.now() - at < FL_URL_MS - 5 * 60_000;
   // Muse Video 2(26.12.25~)는 주소가 이 PC 서버(/api/media)다 — 메타 보관 30일 안이면 서버가 키를 붙여 받아 준다.
   if (modelProvider(m.usedSettings?.model || '') === 'meta') return at > 0 && Date.now() - at < MT_KEEP_MS - 3600_000;
-  // Atlas Cloud 결과(작업 번호 atlas-…, 개인판 26.12.9~)는 만든 때부터 14일 남는다(Atlas 문서 data-retention) — 하루 여유를 둔 13일.
-  return at > 0 && Date.now() - at < (isAtlasTaskId(m.taskId) ? ATLAS_MEDIA_KEEP_MS : 20 * 60 * 60 * 1000);
+  return at > 0 && Date.now() - at < 20 * 60 * 60 * 1000;
 }
 
 // MiniMax 결과(26.12.12~)를 아직 받을 수 있나 — 링크 자체는 시간 제한이지만 서버가 작업을 다시 물어 새 주소를 받는다(작업 기록 7일, 한 시간 여유).
@@ -1539,14 +1540,16 @@ export async function downloadClip(msgId: string, videoUrl: string, taskId: stri
     if (msg) pinMessageReferences(msg);
     const meta = msg ? await downloadMetaFor(msg) : undefined;
     // 개인판(26.10.2006~)은 보관본이 없다 — 24시간 링크(옴니는 앱 안 파일)로 받는다. 링크가 지났으면 받을 것이 없다고 말한다.
+    // Atlas 로 만든 카드(번호 atlas-…)는 어느 회사 모델이든 Atlas 가 준 주소로 바로 받는다(14일) — 아래 회사별 길은 그 회사에 직접 보낸 카드 것이다(27.1.2~).
+    const via = isAtlasTaskId(taskId) ? 'atlas' : modelProvider(msgModel);
     // MiniMax(26.12.12~)는 링크가 시간 제한이라 서버(/api/media)가 작업을 다시 물어 새 주소로 받는다 — 작업 기록 7일 안이면.
-    const mmCard = modelProvider(msgModel) === 'minimax';
+    const mmCard = via === 'minimax';
     // Kling(26.12.15~)도 같은 길 — 결과 보관 30일 안이면 서버가 다시 물어 새 주소로.
-    const klCard = modelProvider(msgModel) === 'kling';
+    const klCard = via === 'kling';
     // FLUX(26.12.25~)도 — 결과 주소가 1시간이라 늘 서버를 거친다(회사판은 보관본 · 개인판은 이 PC 에 받아 둔 사본). 없으면 서버가 까닭을 말한다.
-    const flCard = modelProvider(msgModel) === 'bfl';
+    const flCard = via === 'bfl';
     // Muse Video 2(26.12.25~)도 — 결과를 받을 때 키가 필요해 늘 서버를 거친다. 결과 보관 30일.
-    const mtCard = modelProvider(msgModel) === 'meta';
+    const mtCard = via === 'meta';
     const src = PERSONAL ? (mmCard ? (msg && mmMaybeAlive(msg) ? masterSrc : '') : klCard ? (msg && klMaybeAlive(msg) ? masterSrc : '') : flCard ? masterSrc : mtCard ? (msg && mtMaybeAlive(msg) ? masterSrc : '') : videoUrl.startsWith('/') || (msg && originMaybeAlive(msg)) ? videoUrl : '') : (masterSrc || videoUrl);
     if (!src) {
       window.dispatchEvent(new CustomEvent('seedance:toast', { detail: { msg: `이 영상은 ${isAtlasTaskId(msg?.taskId) ? 'Atlas 보관 기간(14일)' : mmCard ? 'MiniMax 작업 기록 기간(7일)' : klCard ? 'Kling 결과 보관 기간(30일)' : mtCard ? 'Meta 결과 보관 기간(30일)' : '24시간 링크'}이 지나 받을 수 없어요 — 남은 것은 첫 장면 이미지예요.`, ok: false } }));

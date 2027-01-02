@@ -3,12 +3,13 @@
 //      필수 칸 · 모르는 칸(보내면 안 됨) · 값 목록(enum) · 범위 · 배열 개수 · 글 길이.
 //   ② 프롬프트 태그 바꾸기(MAGI-2 @Image1 · HappyWan Image 1 · MiniMax reference image 1 · 시댄스 그대로).
 //   MiniMax H3 · H3 Fast(26.12.14~ — Highspeed 자리): 앱 한도는 src/lib/atlas.ts ATLAS_MM 를 그대로 읽는다(store 의 atlasCaps 도 거기서 온다).
+//   Muse Video 2(27.1.2~): 메타 직통과 같은 규칙(src/lib/meta.ts)을 거치고 칸 이름만 다르다 — 안 넣은 번호를 부르면 Atlas 는 만들어 청구하므로 앱이 막는지도 본다.
 //   ③ 응답 바꾸기(data 로 감쌈 · 맨 위 · 상태 7가지 · 결과 주소 고르기).
 // 실행: node_modules/.bin/tsx tests/harness/atlas/payload-check.ts  (verify.mjs 의 units 가 부른다)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ATLAS_MM, atlasPayload, atlasPromptText, atlasNormalize, atlasEndpoint, atlasModelAllowed, appModelOfAtlas, atlasDraftCompletePayload, ATLAS_DRAFT_COMPLETE, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE } from '../../../src/lib/atlas';
+import { ATLAS_MM, ATLAS_MUSE, atlasSpacedTags, isAtlasMuse, atlasPayload, atlasPromptText, atlasNormalize, atlasEndpoint, atlasModelAllowed, appModelOfAtlas, atlasDraftCompletePayload, ATLAS_DRAFT_COMPLETE, atlasTaskIdOf, atlasPidOf, ATLAS_PID_RE } from '../../../src/lib/atlas';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMAS: Record<string, any> = JSON.parse(fs.readFileSync(path.join(here, 'schemas.json'), 'utf8')).schemas;
@@ -21,6 +22,7 @@ function validate(body: Record<string, any>): string[] {
   const sch = SCHEMAS[String(body.model)];
   if (!sch) return [`스키마 없음: ${body.model}`];
   for (const r of sch.required || []) if (body[r] === undefined || body[r] === '') errs.push(`필수 칸 없음 ${r}`);
+  if (sch.anyOf && !sch.anyOf.some((a: any) => (a.required || []).every((r: string) => (body[r] as any)?.length >= (a.properties?.[r]?.minItems ?? 1)))) errs.push('셋 가운데 하나는 꼭(anyOf) 없음');
   for (const [k, v] of Object.entries(body)) {
     const p = sch.properties?.[k];
     if (!p) { errs.push(`모르는 칸 ${k}`); continue; }
@@ -76,14 +78,17 @@ const MODELS: Record<string, M> = {
   'dreamina-seedance-2-0-fast-260128': { ...S20, res: ['480p', '720p'] },
   'dreamina-seedance-2-0-mini-260615': { ...S20, res: ['480p', '720p'] },
   'happywan': HW, 'happywan-prime': HW, 'magi-2': MAGI,
+  'muse-video-2.0': { res: ['720p'], dur: [4, 30], auto: false, img: 20, vid: 5, aud: 5, outFmts: [], adaptiveOnly: ['edit_video'], autoDur: ['edit_video'], ratios: ['16:9', '9:16', '21:9', '4:3', '3:4', '1:1'], modes: ATLAS_MUSE.modes, editVid: 1 },
 };
+const MUSE = 'muse-video-2.0';
 
 const img = (n: number, role?: string) => ({ type: 'image_url', image_url: { url: `https://r2.example/i${n}.png` }, ...(role ? { role } : {}) });
 const vid = (n: number) => ({ type: 'video_url', video_url: { url: `https://r2.example/v${n}.mp4` }, role: 'reference_video' });
 const aud = (n: number) => ({ type: 'audio_url', audio_url: { url: `https://r2.example/a${n}.mp3` }, role: 'reference_audio' });
 
 function contentFor(m: M, mode: string, n: { i: number; v: number; a: number }) {
-  const text = { type: 'text', text: 'A fox [Image 1] walks; camera follows [Video 1] with [Audio 1].' };
+  // Muse 는 안 넣은 번호를 부르면 막는다 — 넣은 것만 부른다.
+  const text = { type: 'text', text: m === MODELS[MUSE] ? `A fox walks${n.i ? ' like [Image 1]' : ''}${n.v ? '; camera follows [Video 1]' : ''}${n.a ? ' with [Audio 1]' : ''}.` : 'A fox [Image 1] walks; camera follows [Video 1] with [Audio 1].' };
   if (mode === 'text_to_video') return [text];
   if (mode === 'image_to_video_first') return [text, img(1)];
   if (mode === 'image_to_video_first_last') return [text, img(1, 'first_frame'), img(2, 'last_frame')];
@@ -113,8 +118,10 @@ for (const [model, m] of Object.entries(MODELS)) {
         const duration = m.autoDur.includes(mode) ? -1 : dur0;
         const resolution = draft ? '480p' : res;
         const refTaskType = m.refTask ? ({ multimodal_reference: 'reference', edit_video: 'edit', extend_video: 'extend' } as any)[mode] : undefined;
-        const r = atlasPayload(model, mode, { resolution, ratio, duration, generate_audio: audio, return_last_frame: lf, draft }, contentFor(m, mode, refs), { outFmt, refTaskType });
+        const r = atlasPayload(model, mode, { resolution, ratio, duration, generate_audio: audio, return_last_frame: lf, draft }, contentFor(m, mode, refs), { outFmt, refTaskType, videoSecs: Array(refs.v).fill(6) });
         built++;
+        // Muse 편집의 비율 'auto' 는 서버가 영상을 재서 바꾸는 표시다(server.ts) — 여기서는 그 표시인지 보고 아무 비율로 바꿔 댄다.
+        if (model === MUSE && mode === 'edit_video' && r.body) { ok(r.body.aspect_ratio === 'auto' && r.duration === 6, 'Muse 편집: 비율은 서버가 · 길이는 원본(6초)', JSON.stringify(r)); r.body.aspect_ratio = '9:16'; }
         const name = `${model} ${mode} ${JSON.stringify(refs)} ${resolution} ${ratio} ${duration}s audio=${audio} lf=${lf} draft=${draft}`;
         if (!r.body) { ok(false, name, r.error || '몸통 없음'); continue; }
         const errs = validate(r.body as any);
@@ -185,6 +192,40 @@ ok(atlasEndpoint('magi-2', 'edit_video') === null && atlasEndpoint('magi-2', 'ex
   ok(!!atlasPayload('MiniMax-H3', 'image_to_video_first_last', st, [t('x'), img(1, 'first_frame')]).error, '첫+끝인데 한 장 → 막음');
   ok(appModelOfAtlas('minimax/h3-fast/text-to-video') === 'MiniMax-H3-Highspeed' && appModelOfAtlas('minimax/h3/reference-to-video') === 'MiniMax-H3', 'Fast 를 H3 로 잘못 읽지 않음');
   ok(atlasModelAllowed('minimax/h3/image-to-video') && !atlasModelAllowed('minimax/h3-max/text-to-video') && !atlasModelAllowed('minimax/h3-developer/text-to-video'), 'H3 Max · Developer 는 허용 밖');
+}
+
+// ── Muse Video 2(Atlas, 27.1.2~) — 칸 모양 · 막는 조합 ──
+{
+  const t = (text: string) => ({ type: 'text', text });
+  const st = { resolution: '720p', ratio: '16:9', duration: 5, generate_audio: false, return_last_frame: true };
+  const go = (mode: string, content: any[], o: any = {}, videoSecs: number[] = []) => atlasPayload(MUSE, mode, { ...st, ...o }, content, { videoSecs });
+  const b: any = go('multimodal_reference', [t('[Image 1]이 [Video 1] 처럼 [Audio 1]2번'), img(1, 'reference_image'), vid(1), aud(1)], {}, [5]).body;
+  ok(b && JSON.stringify(b) === JSON.stringify({ model: 'meta/muse-video-2/reference-to-video', prompt: '@Image1이 @Video1 처럼 @Audio1 2번', reference_images: ['https://r2.example/i1.png'], reference_videos: ['https://r2.example/v1.mp4'], reference_audios: ['https://r2.example/a1.mp3'], duration: 5, aspect_ratio: '16:9' }), 'Muse 레퍼런스: 칸 · 주소 글자 목록 · @Image1 태그(다른 칸 없음)', JSON.stringify(b));
+  const g: any = go('text_to_video', [t('x')], { ratio: '21:9', duration: 30 });
+  ok(JSON.stringify(g.body) === JSON.stringify({ model: 'meta/muse-video-2/text-to-video', prompt: 'x', duration: 30, aspect_ratio: '21:9' }) && g.duration === 30, 'Muse 글→영상: 넷뿐(해상도 · 소리 · 워터마크 칸 없음)', JSON.stringify(g));
+  const no = (r: { body?: unknown; error?: string }, re: RegExp, name: string) => ok(!r.body && re.test(String(r.error)), name, JSON.stringify(r).slice(0, 300));
+  no(go('multimodal_reference', [t('[Image 2] 가 걷는다'), img(1, 'reference_image')]), /@Image2/, 'Muse 안 넣은 번호 → 막음(Atlas 는 만들어 청구한다)');
+  no(go('text_to_video', [t('[Image 1] 이 걷는다')]), /@Image1/, 'Muse 글→영상에서 번호를 부름 → 막음');
+  no(go('text_to_video', [t('x'), img(1)]), /레퍼런스/, 'Muse 글→영상에 레퍼런스 → 막음');
+  no(go('multimodal_reference', [t('x')]), /레퍼런스가 없어요/, 'Muse 레퍼런스 0개 → 막음');
+  no(go('text_to_video', [t('  ')]), /비어/, 'Muse 빈 프롬프트 → 막음');
+  no(go('text_to_video', [t('가'.repeat(10_001))]), /10,000자/, 'Muse 10,001자 → 막음');
+  ok(!!go('text_to_video', [t('가'.repeat(10_000))]).body, 'Muse 10,000자 → 됨');
+  ok(!!go('multimodal_reference', [t('[Image 1]' + 'a'.repeat(9_992)), img(1, 'reference_image')]).body && !go('multimodal_reference', [t('[Image 1]' + 'a'.repeat(9_993)), img(1, 'reference_image')]).body, 'Muse 길이는 태그를 바꾼 뒤로 잰다(10,000자까지)');
+  no(go('multimodal_reference', [t('x'), ...Array.from({ length: 21 }, (_, i) => img(i + 1, 'reference_image'))]), /20장/, 'Muse 이미지 21장 → 막음');
+  no(go('multimodal_reference', [t('x'), ...Array.from({ length: 6 }, (_, i) => aud(i + 1))]), /5개/, 'Muse 오디오 6개 → 막음');
+  no(go('multimodal_reference', [t('x'), vid(1)], {}, [3]), /4초 이상/, 'Muse 3초 영상 → 막음');
+  no(go('multimodal_reference', [t('x'), vid(1), vid(2)], {}, [16, 16]), /30초까지/, 'Muse 영상 합계 32초 → 막음');
+  no(go('edit_video', [t('x'), vid(1), vid(2)], {}, [5, 5]), /영상 하나/, 'Muse 편집 영상 2개 → 막음');
+  no(go('edit_video', [t('x'), vid(1)], {}, [0]), /길이를 읽지 못/, 'Muse 편집 — 영상 길이를 모름 → 막음');
+  no(go('text_to_video', [t('x')], { duration: -1 }), /정수/, 'Muse 자동 길이 → 막음');
+  no(go('text_to_video', [t('x')], { duration: 31 }), /4~30초/, 'Muse 31초 → 막음');
+  no(go('text_to_video', [t('x')], { ratio: 'adaptive' }), /비율/, 'Muse 글→영상 adaptive → 막음');
+  no(go('text_to_video', [t('x')], { resolution: '1080p' }), /720p/, 'Muse 1080p → 막음');
+  for (const m of ['extend_video', 'image_to_video_first', 'image_to_video_first_last']) { ok(atlasEndpoint(MUSE, m) === null, `Muse ${m}: Atlas 에 없음`); ok(!go(m, [t('x'), vid(1)], {}, [5]).body, `Muse ${m}: 몸통을 만들지 않음`); }
+  ok(atlasModelAllowed('meta/muse-video-2/text-to-video') && atlasModelAllowed('meta/muse-video-2/reference-to-video') && appModelOfAtlas('meta/muse-video-2/reference-to-video') === MUSE, 'Muse 허용 · 앱 모델로 되돌림');
+  ok(!atlasModelAllowed('meta/muse-video-3/text-to-video') && !atlasModelAllowed('meta/muse-video-2') && !atlasModelAllowed('meta/muse-image/text-to-video'), 'Muse 다른 모델은 허용 밖');
+  ok(isAtlasMuse('meta/muse-video-2/text-to-video') && !isAtlasMuse('minimax/h3/text-to-video') && atlasSpacedTags(MUSE) && !atlasSpacedTags('dreamina-seedance-2-5-260628') && !atlasSpacedTags('gemini-omni-1.2-flash'), 'Muse 가르기 · 태그 띄우기');
 }
 
 // ── 프롬프트 ──

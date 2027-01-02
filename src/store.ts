@@ -9,7 +9,7 @@ import type { MediaShape } from './lib/utils';
 import { MODEL_GRANTS, FOUR_K_GRANTS, resolveModelId , brandOf } from './lib/model-access';
 import { PERSONAL, PERSONAL_BILLING, BACKUP_FOLDER } from './lib/edition';
 import { klSoonName } from './lib/kling';
-import { atlasHasModel, isAtlasTaskId, ATLAS_DRAFT_DAYS, ATLAS_MM } from './lib/atlas';
+import { atlasHasModel, isAtlasTaskId, ATLAS_DRAFT_DAYS, ATLAS_MM, ATLAS_MUSE } from './lib/atlas';
 import { createBackupClock } from './lib/backup-clock';
 import { buildSettingsPayload, type SettingsPayload } from './lib/settings-box';
 import { pointAt, openAt, focusSlot, swapSides, closeSlot, afterRemoval, sanitizeSplit, repairSplit, splitValid, visibleProjectIds, type SplitLayout, type PaneSide, type PaneSlot, type PaneState } from './lib/split';
@@ -1772,12 +1772,13 @@ const FLUX = {
   adaptiveOnly: ['edit_video'] as GenerationMode[], autoDurationOnly: ['edit_video'] as GenerationMode[],
   defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
 };
-// ── Muse Video 2 (Meta, 26.12.25~) — 일곱 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키). Atlas 길에는 없다 ─────────────────────────
+// ── Muse Video 2 (Meta, 26.12.25~) — 일곱 번째 제공처, 원천 길(회사판 팀 키 · 개인판 내 키) · 개인판 Atlas 길(27.1.2~) ─────────────────────────
 // 요청 · 응답 · 미확인은 src/lib/meta.ts 머리 주석이 원본.
 //   모드: 글→영상 · 레퍼런스(이미지 20 · 영상 5 · 오디오 5) · 편집(영상 하나) · 이어 만들기(앞 영상 하나 — 결과는 새로 만든 부분만). 첫 · 끝 프레임 · 초안 · 마지막 프레임 반환 없음.
 //   720p 하나 · 길이 4~30초 정수(자동 없음) · 비율 여섯(adaptive 없음) · 소리는 늘 들어간다.
 //   편집은 길이 · 비율을, 이어 만들기는 비율을 넣은 영상에 맞춘다(autoDurationOnly · adaptiveOnly — 길이는 mtEditSec, 비율은 서버가 영상을 보고 적는다).
 //   넣는 영상: 메타는 정확한 크기 · 24fps 만 받지만 서버(server.ts mtFitVideo)가 맞춰 보내므로 여기서는 비율(여섯 가운데 하나, 5% 안)과 길이(하나 4초부터 · 합계 30초)만 본다.
+//   개인판 Atlas 길(27.1.2~, src/lib/atlas.ts ATLAS_MUSE): 이어 만들기가 없다(앞 영상 칸이 없음). 나머지 한도는 같다.
 //   사진은 변 16~16,384px(문서). 가로세로비 한도는 문서에 없다. 소리의 길이 한도도 없다 — 결과가 30초까지라 30초로 둔다.
 const META = {
   provider: 'meta' as const,
@@ -1791,6 +1792,7 @@ const META = {
   audioAlways: true, noLastFrame: true,
   adaptiveOnly: ['edit_video', 'extend_video'] as GenerationMode[], autoDurationOnly: ['edit_video'] as GenerationMode[],
   defaults: { resolution: '720p', ratio: '16:9', duration: 5 },
+  atlasCaps: { modes: ATLAS_MUSE.modes as GenerationMode[] },
 };
 export const MODELS: {
   id: string; name: string; provider?: 'byteplus' | 'gemini' | 'alibaba' | 'sandai' | 'minimax' | 'kling' | 'bfl' | 'meta';
@@ -1804,11 +1806,11 @@ export const MODELS: {
   //   modes        고를 수 있는 모드. 없으면 GENERATION_MODES 6개 전부.
   //   ratios       고를 수 있는 비율. 없으면 SEEDANCE_RATIOS(adaptive 포함).
   //   audioAlways  소리가 늘 들어간다(끄는 칸이 API 에 없다) · noLastFrame 마지막 프레임 반환 없음 · noAutoDuration 길이 자동(-1) 없음.
-  //   atlasCaps    Atlas 길에서만 다른 한도(HappyWan 편집 · 연장 영상 1개 — Atlas 는 video 칸 하나 · MiniMax 해상도 · 길이 · 늘 소리, 26.12.14~).
+  //   atlasCaps    Atlas 길에서만 다른 한도(HappyWan 편집 · 연장 영상 1개 — Atlas 는 video 칸 하나 · MiniMax 해상도 · 길이 · 늘 소리, 26.12.14~ · Muse 모드, 27.1.2~).
   //                읽는 곳은 modeRefCaps · modelResolutions · modelDurationRange · modelAudioAlways · modelNoAdaptive 다섯.
   atlasOnly?: boolean; modes?: GenerationMode[]; ratios?: string[];
   audioAlways?: boolean; noLastFrame?: boolean; noAutoDuration?: boolean;
-  atlasCaps?: { editVidMax?: number; extendVidMax?: number; res?: string[]; dur?: [number, number]; audioAlways?: boolean; noAdaptive?: GenerationMode[] };
+  atlasCaps?: { editVidMax?: number; extendVidMax?: number; res?: string[]; dur?: [number, number]; audioAlways?: boolean; noAdaptive?: GenerationMode[]; modes?: GenerationMode[] };
   res?: string[]; dur?: [number, number]; imgMax?: number; vidMax?: number; audMax?: number;
   refVideoSec?: number; refAudioSec?: number; refVideoMaxPx?: number;
   // 레퍼런스 파일 모양(변 · 비율)이 BytePlus 와 다른 모델만(26.12.08~ HappyWan). 없으면 utils API_LIMITS.
@@ -2574,7 +2576,16 @@ function applyModeConstraints<T extends { ratio: string; duration: number }>(
 }
 // 고를 수 있는 모드 · 비율 · 자동 길이(26.12.9~ MAGI-2). 안 적은 모델은 예전 그대로(6모드 · SEEDANCE_RATIOS · 자동 있음).
 export function modelModes(model: string): GenerationMode[] {
-  return MODELS.find(m => m.id === model)?.modes ?? GENERATION_MODES.map(x => x.id);
+  const m = MODELS.find(x => x.id === model);
+  if (m?.atlasCaps?.modes && onAtlasRoute()) return m.atlasCaps.modes;   // Atlas 길에만 없는 모드(Muse 이어 만들기, 27.1.2~)
+  return m?.modes ?? GENERATION_MODES.map(x => x.id);
+}
+/** 지금 보내는 길(Atlas Cloud)에만 없는 모드면 그 까닭, 아니면 '' — 원천 길에서 골라 둔 모드가 길을 바꾼 뒤 남은 것. 패널 안내 · 보내기 경고가 같이 쓴다. */
+export function modeRouteReason(model: string, mode: GenerationMode): string {
+  if (modelModes(model).includes(mode)) return '';
+  const m = MODELS.find(x => x.id === model);
+  return onAtlasRoute() && (m?.modes ?? GENERATION_MODES.map(x => x.id)).includes(mode)
+    ? `${m?.name || model} 의 ${GENERATION_MODES.find(x => x.id === mode)?.name || mode} 는 Atlas Cloud 에 없어요 — 다른 모드를 고르거나, 설정 › 내 키 에서 보내는 길을 '원천 API' 로 바꿔 주세요.` : '';
 }
 export function modelRatios(model: string): string[] {
   return MODELS.find(m => m.id === model)?.ratios ?? SEEDANCE_RATIOS;
